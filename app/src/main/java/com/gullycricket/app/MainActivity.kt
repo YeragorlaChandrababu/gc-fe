@@ -69,7 +69,7 @@ private enum class Tab(val label:String) { MATCHES("Matches"),TOURNAMENTS("Event
                 Tab.MATCHES->Matches(vm,s)
                 Tab.TOURNAMENTS->Tournaments(vm,s)
                 Tab.CLUBS->Clubs(vm,s){tab=Tab.ACCOUNT}
-                Tab.ACCOUNT->if(s.account==null)AuthScreen(vm,s.busy || s.restoring) else AccountScreen(vm,s)
+                Tab.ACCOUNT->if(s.account==null)AuthScreen(vm,s.busy || s.restoring) else AccountManagementScreen(vm,s)
             }
         }
     }
@@ -93,7 +93,7 @@ private enum class Tab(val label:String) { MATCHES("Matches"),TOURNAMENTS("Event
 }
 @Composable private fun Matches(vm:CricketViewModel,s:CricketState) {
     val detail=s.detail
-    if(detail!=null){ScoreDetail(detail){vm.closeDetail()};return}
+    if(detail!=null){ScoreDetail(detail,{vm.closeDetail()},if(s.account!=null && !s.busy){{vm.followMatch(detail.getJSONObject("match").getString("id"),true)}} else null);return}
     LazyColumn(Modifier.fillMaxSize(),contentPadding=PaddingValues(12.dp),verticalArrangement=Arrangement.spacedBy(8.dp)){
         item{Section("Match center","Browse public matches without an account.")}
         item{Row(horizontalArrangement=Arrangement.spacedBy(6.dp)){
@@ -106,11 +106,11 @@ private enum class Tab(val label:String) { MATCHES("Matches"),TOURNAMENTS("Event
         items(s.matches,key={it.id}){m->MatchCard(m,!s.busy){vm.match(m.id)}}
     }
 }
-@Composable private fun ScoreDetail(o:JSONObject,back:()->Unit) {
+@Composable private fun ScoreDetail(o:JSONObject,back:()->Unit,follow:(()->Unit)?=null) {
     val match=o.optJSONObject("match")
     val innings=o.optJSONArray("innings")
     LazyColumn(Modifier.fillMaxSize(),contentPadding=PaddingValues(12.dp),verticalArrangement=Arrangement.spacedBy(8.dp)){
-        item{TextButton(onClick=back){Text("Back to matches")}}
+        item{Row{TextButton(onClick=back){Text("Back to matches")};if(follow!=null)TextButton(onClick=follow){Text("Follow")}}}
         item{Section(match?.optString("home").orEmpty()+" vs "+match?.optString("away").orEmpty(),match?.optString("status")?.replace('_',' '))}
         items(innings?.length()?:0){i->
             val a=innings!!.getJSONObject(i)

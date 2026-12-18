@@ -14,11 +14,11 @@ import org.json.JSONObject
 import org.json.JSONArray
 
 data class Organization(val id:String,val name:String,val role:String,val kind:String)
-data class Account(val name:String,val email:String,val username:String,val theme:String)
+data class Account(val name:String,val email:String,val username:String,val theme:String,val id:String,val bio:String)
 data class CricketState(val busy:Boolean=false,val account:Account?=null,val restoring:Boolean=true,
     val message:String?=null,val error:String?=null,val matches:List<PublicMatch> = emptyList(),
     val filter:String="LIVE",val organizations:List<Organization> = emptyList(),val theme:String="SYSTEM",
-    val detail:JSONObject?=null,val publicTournaments:List<JSONObject> = emptyList(),val workspace:Workspace?=null)
+    val detail:JSONObject?=null,val publicTournaments:List<JSONObject> = emptyList(),val workspace:Workspace?=null,val extras:AccountExtras=AccountExtras())
 
 class CricketViewModel(app:Application):AndroidViewModel(app) {
     private val prefs=app.getSharedPreferences("appearance",Context.MODE_PRIVATE)
@@ -49,13 +49,13 @@ class CricketViewModel(app:Application):AndroidViewModel(app) {
             try{block()}catch(e:Exception){
                 if(e is CancellationException)throw e
                 val session=try{api.hasSession()}catch(_:Exception){false}
-                mutable.update{it.copy(error=describe(e),account=if(session)it.account else null,organizations=if(session)it.organizations else emptyList(),workspace=if(session)it.workspace else null)}
+                mutable.update{it.copy(error=describe(e),account=if(session)it.account else null,organizations=if(session)it.organizations else emptyList(),workspace=if(session)it.workspace else null,extras=if(session)it.extras else AccountExtras())}
             }finally{mutable.update{it.copy(busy=false)}}
         }
     }
     private suspend fun loadAccount() {
         val o=JSONObject(api.authorized("users/me/profile"))
-        val a=Account(o.getString("displayName"),o.getString("email"),o.getString("username"),o.getString("theme"))
+        val a=Account(o.getString("displayName"),o.getString("email"),o.getString("username"),o.getString("theme"),o.getString("id"),o.optString("bio"))
         prefs.edit().putString("theme",a.theme).apply()
         mutable.update{it.copy(account=a,theme=a.theme)}
     }
@@ -85,7 +85,7 @@ class CricketViewModel(app:Application):AndroidViewModel(app) {
     }
     fun logout()=run {
         val revoked=api.logout()
-        mutable.update{it.copy(account=null,organizations=emptyList(),workspace=null,message=if(revoked)"Signed out." else "Signed out locally. The server session could not be confirmed revoked.")}
+        mutable.update{it.copy(account=null,organizations=emptyList(),workspace=null,extras=AccountExtras(),message=if(revoked)"Signed out." else "Signed out locally. The server session could not be confirmed revoked.")}
     }
     fun refreshAccount()=run{if(api.hasSession()){loadAccount();loadOrganizations()}}
     fun refreshMatches(filter:String=mutable.value.filter)=run {
@@ -174,6 +174,45 @@ class CricketViewModel(app:Application):AndroidViewModel(app) {
         api.authorized(path,method,if(method=="DELETE")null else body)
         loadWorkspace(w)
         mutable.update{it.copy(message="Saved successfully.")}
+    }
+    private suspend fun loadExtras() {
+        val inbox=JSONObject(api.authorized("users/me/notifications?limit=50"))
+        val prefs=JSONObject(api.authorized("users/me/notification-preferences"))
+        val rows=jsonRows(api.authorized("organization-invitations?limit=50"))
+        val sessions=jsonRows(api.authorized("sessions"))
+        val follows=jsonRows(api.authorized("users/me/followed-matches?limit=50"))
+        val security=jsonRows(api.authorized("users/me/security-activity?limit=50"))
+        val notifications=inbox.getJSONArray("notifications")
+        mutable.update{it.copy(extras=AccountExtras((0 until notifications.length()).map{i->notifications.getJSONObject(i)},
+            inbox.getLong("unread"),listOf(prefs.getBoolean("invitations"),prefs.getBoolean("claims"),prefs.getBoolean("matchResults")),rows,sessions,follows,security))}
+    }
+    fun refreshExtras()=run{loadExtras()}
+    fun saveNotifications(values:List<Boolean>)=run{
+        require(values.size==3)
+        api.authorized("users/me/notification-preferences","PUT",JSONObject().put("invitations",values[0]).put("claims",values[1]).put("matchResults",values[2]))
+        loadExtras();mutable.update{it.copy(message="Notification preferences saved.")}
+    }
+    fun readNotification(id:String?)=run{
+        api.authorized(if(id==null)"users/me/notifications/read-all" else "users/me/notifications/"+safeId(id)+"/read","POST")
+        loadExtras()
+    }
+    fun decideInvitation(id:String,accept:Boolean)=run{
+        api.authorized("organization-invitations/"+safeId(id)+"/decision","POST",JSONObject().put("accept",accept))
+        loadOrganizations();loadExtras()
+    }
+    fun revokeDevice(id:String,current:Boolean)=run{
+        api.authorized("sessions/"+safeId(id),"DELETE")
+        if(current){api.logout();mutable.update{it.copy(account=null,organizations=emptyList(),workspace=null,extras=AccountExtras(),message="Device signed out.")}}
+        else loadExtras()
+    }
+    fun changePassword(current:String,replacement:String)=run{
+        api.authorized("users/me/password","POST",JSONObject().put("currentPassword",current).put("newPassword",replacement))
+        api.logout();mutable.update{it.copy(account=null,organizations=emptyList(),workspace=null,extras=AccountExtras(),message="Password changed. Sign in again.")}
+    }
+    fun followMatch(id:String,follow:Boolean)=run{
+        api.authorized("users/me/followed-matches/"+safeId(id),if(follow)"PUT" else "DELETE")
+        if(!follow)loadExtras()
+        mutable.update{it.copy(message=if(follow)"Match followed." else "Match unfollowed.")}
     }
     fun dismiss(){mutable.update{it.copy(message=null,error=null)}}
 }

@@ -1,0 +1,7 @@
+package com.gullycricket.app
+
+import org.json.JSONObject
+
+data class AccountExtras(val notifications:List<JSONObject> = emptyList(),val unread:Long=0,
+    val preferences:List<Boolean> = listOf(true,true,true),val invitations:List<JSONObject> = emptyList(),
+    val sessions:List<JSONObject> = emptyList(),val followed:List<JSONObject> = emptyList(),val security:List<JSONObject> = emptyList())

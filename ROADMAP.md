@@ -15,3 +15,5 @@ Batch 10: HTTPS API client, encrypted Keystore session persistence and serialize
 Batch 10: connected Compose match center with filters and aggregate scorecard, public tournament list, native login/register/verify/resend/recovery/reset, account and organization listing/creation, local theme switch and session logout. Real backend URL, live device tests, server-backed profile editing, notifications, management detail screens, Room, WorkManager, WebSockets and scoring UI remain pending.
 
 Batch 11: organization workspace with paginated players, teams, venues, members and claims; create, claim/review, invite, roster membership, squads and selection. Backend authorization remains authoritative. Selection lists bounded to first 500 records; squad lists server cap 100. Match setup and offline scoring next.
+
+Batch 11 account: profile and server theme save, notifications/preferences, invitation decisions, followed matches, session management, password change and own security history. Account lists currently first 50; further pagination, media picker and device testing pending.
