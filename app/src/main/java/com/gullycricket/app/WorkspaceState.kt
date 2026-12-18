@@ -5,7 +5,7 @@ import org.json.JSONObject
 
 enum class WorkspacePage(val title:String,val path:String) {
     PLAYERS("Players","players"), TEAMS("Teams","teams"), VENUES("Venues","venues"),
-    MEMBERS("Members","members"), CLAIMS("Claims","player-claims"), MATCHES("Matches","matches"), ROSTER("Roster","roster"), SQUADS("Squads","squads"), SQUAD_PLAYERS("Squad players","players")
+    MEMBERS("Members","members"), CLAIMS("Claims","player-claims"), MATCHES("Matches","matches"), TOURNAMENTS("Tournaments","tournaments"), ROSTER("Roster","roster"), SQUADS("Squads","squads"), SQUAD_PLAYERS("Squad players","players")
 }
 data class Workspace(val org:Organization,val page:WorkspacePage=WorkspacePage.PLAYERS,
     val rows:List<JSONObject> = emptyList(),val teamId:String?=null,val teamName:String?=null,

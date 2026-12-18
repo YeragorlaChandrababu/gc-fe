@@ -25,7 +25,7 @@ data class Account(val name:String,val email:String,val username:String,val them
 data class CricketState(val busy:Boolean=false,val account:Account?=null,val restoring:Boolean=true,
     val message:String?=null,val error:String?=null,val matches:List<PublicMatch> = emptyList(),
     val filter:String="LIVE",val organizations:List<Organization> = emptyList(),val theme:String="SYSTEM",
-    val detail:JSONObject?=null,val publicTournaments:List<JSONObject> = emptyList(),val workspace:Workspace?=null,val extras:AccountExtras=AccountExtras(),val matchWorkspace:MatchWorkspace=MatchWorkspace(),val recoverable:List<RecoverableMatch> = emptyList(),val offlineIdentity:Boolean=false)
+    val detail:JSONObject?=null,val publicTournaments:List<JSONObject> = emptyList(),val workspace:Workspace?=null,val extras:AccountExtras=AccountExtras(),val matchWorkspace:MatchWorkspace=MatchWorkspace(),val recoverable:List<RecoverableMatch> = emptyList(),val offlineIdentity:Boolean=false,val tournamentWorkspace:TournamentWorkspace=TournamentWorkspace(),val publicTournamentDetail:JSONObject?=null)
 
 class CricketViewModel(app:Application):AndroidViewModel(app) {
     private val prefs=app.getSharedPreferences("appearance",Context.MODE_PRIVATE)
@@ -65,7 +65,7 @@ class CricketViewModel(app:Application):AndroidViewModel(app) {
             try{block()}catch(e:Exception){
                 if(e is CancellationException)throw e
                 val session=try{api.hasSession()}catch(_:Exception){false}
-                mutable.update{it.copy(error=describe(e),account=if(session)it.account else null,organizations=if(session)it.organizations else emptyList(),workspace=if(session)it.workspace else null,extras=if(session)it.extras else AccountExtras(),matchWorkspace=if(session)it.matchWorkspace else MatchWorkspace(),recoverable=if(session)it.recoverable else emptyList(),offlineIdentity=session && it.offlineIdentity)}
+                mutable.update{it.copy(error=describe(e),account=if(session)it.account else null,organizations=if(session)it.organizations else emptyList(),workspace=if(session)it.workspace else null,extras=if(session)it.extras else AccountExtras(),matchWorkspace=if(session)it.matchWorkspace else MatchWorkspace(),recoverable=if(session)it.recoverable else emptyList(),offlineIdentity=session && it.offlineIdentity,tournamentWorkspace=if(session)it.tournamentWorkspace else TournamentWorkspace())}
             }finally{mutable.update{it.copy(busy=false)}}
         }
     }
@@ -131,7 +131,7 @@ class CricketViewModel(app:Application):AndroidViewModel(app) {
         val pending=if(account!=null)scoring.hasPending(account.id) else false
         if(pending)throw JournalConflict("Unsynchronized deliveries remain. Synchronize them before signing out.")
         val revoked=api.logout()
-        mutable.update{it.copy(account=null,organizations=emptyList(),workspace=null,extras=AccountExtras(),matchWorkspace=MatchWorkspace(),recoverable=emptyList(),offlineIdentity=false,message=if(revoked)"Signed out." else "Signed out locally. The server session could not be confirmed revoked.")}
+        mutable.update{it.copy(account=null,organizations=emptyList(),workspace=null,extras=AccountExtras(),matchWorkspace=MatchWorkspace(),recoverable=emptyList(),offlineIdentity=false,tournamentWorkspace=TournamentWorkspace(),message=if(revoked)"Signed out." else "Signed out locally. The server session could not be confirmed revoked.")}
     }
     fun refreshAccount()=run{if(api.hasSession()){loadAccount();loadOrganizations()}}
     fun refreshMatches(filter:String=mutable.value.filter)=run {
@@ -164,6 +164,7 @@ class CricketViewModel(app:Application):AndroidViewModel(app) {
     }
     private suspend fun loadWorkspace(w:Workspace,append:Boolean=false) {
         if(w.page==WorkspacePage.MATCHES){loadMatchWorkspace(w,append);return}
+        if(w.page==WorkspacePage.TOURNAMENTS){loadTournamentList(w,append);return}
         val paged=w.page !in setOf(WorkspacePage.SQUADS,WorkspacePage.SQUAD_PLAYERS)
         val offset=if(append)w.offset+50 else 0
         val rows=jsonRows(api.authorized(workspacePath(w)+(if(paged)"?limit=50&offset=$offset" else "")))
@@ -250,13 +251,13 @@ class CricketViewModel(app:Application):AndroidViewModel(app) {
     fun revokeDevice(id:String,current:Boolean)=run{
         if(current && mutable.value.account?.let{scoring.hasPending(it.id)}==true)throw JournalConflict("Synchronize deliveries before revoking this device.")
         api.authorized("sessions/"+safeId(id),"DELETE")
-        if(current){api.logout();mutable.update{it.copy(account=null,organizations=emptyList(),workspace=null,extras=AccountExtras(),matchWorkspace=MatchWorkspace(),recoverable=emptyList(),offlineIdentity=false,message="Device signed out.")}}
+        if(current){api.logout();mutable.update{it.copy(account=null,organizations=emptyList(),workspace=null,extras=AccountExtras(),matchWorkspace=MatchWorkspace(),recoverable=emptyList(),offlineIdentity=false,tournamentWorkspace=TournamentWorkspace(),message="Device signed out.")}}
         else loadExtras()
     }
     fun changePassword(current:String,replacement:String)=run{
         if(mutable.value.account?.let{scoring.hasPending(it.id)}==true)throw JournalConflict("Synchronize deliveries before changing password.")
         api.authorized("users/me/password","POST",JSONObject().put("currentPassword",current).put("newPassword",replacement))
-        api.logout();mutable.update{it.copy(account=null,organizations=emptyList(),workspace=null,extras=AccountExtras(),matchWorkspace=MatchWorkspace(),recoverable=emptyList(),offlineIdentity=false,message="Password changed. Sign in again.")}
+        api.logout();mutable.update{it.copy(account=null,organizations=emptyList(),workspace=null,extras=AccountExtras(),matchWorkspace=MatchWorkspace(),recoverable=emptyList(),offlineIdentity=false,tournamentWorkspace=TournamentWorkspace(),message="Password changed. Sign in again.")}
     }
     fun followMatch(id:String,follow:Boolean)=run{
         api.authorized("users/me/followed-matches/"+safeId(id),if(follow)"PUT" else "DELETE")
@@ -440,12 +441,83 @@ class CricketViewModel(app:Application):AndroidViewModel(app) {
                 mutable.update{s->
                     val old=s.detail?.optJSONObject("match")
                     val new=next.optJSONObject("match")
-                    if(old?.optString("id")==id && new?.optString("id")==id && new.optLong("revision")>=old.optLong("revision"))s.copy(detail=next) else s
+                    if(old!=null && new!=null && old.optString("id")==id && new.optString("id")==id && new.optLong("revision")>=old.optLong("revision"))s.copy(detail=next) else s
                 }
             }catch(e:CancellationException){throw e}
             catch(e:ApiError){if(e.status==404){mutable.update{s->if(s.detail?.optJSONObject("match")?.optString("id")==id)s.copy(detail=null,error="Match is no longer public.") else s};return}}
             catch(_:Exception){}
         }
     }
+    private suspend fun loadTournamentList(w:Workspace,append:Boolean=false){
+        val previous=mutable.value.tournamentWorkspace
+        val offset=if(append)previous.offset+50 else 0
+        val rows=jsonRows(api.authorized(orgBase(w)+"/tournaments?limit=50&offset=$offset"))
+        val teams=allRows(orgBase(w)+"/teams");val venues=allRows(orgBase(w)+"/venues")
+        mutable.update{it.copy(workspace=w,tournamentWorkspace=TournamentWorkspace(
+            if(append)previous.tournaments+rows else rows,offset,rows.size==50,teams=teams,venues=venues))}
+    }
+    private suspend fun loadTournament(w:Workspace,id:String,append:Boolean=false){
+        val p=orgBase(w)+"/tournaments/"+safeId(id)
+        val previous=mutable.value.tournamentWorkspace
+        val offset=if(append)previous.fixtureOffset+50 else 0
+        val detail=JSONObject(api.authorized(p))
+        val entries=jsonRows(api.authorized(p+"/entries"))
+        val fixtures=jsonRows(api.authorized(p+"/fixtures?limit=50&offset=$offset"))
+        val standings=if(detail.getString("competition_type")=="KNOCKOUT")emptyList() else jsonRows(api.authorized(p+"/standings"))
+        mutable.update{it.copy(tournamentWorkspace=previous.copy(detail=detail,entries=entries,
+            fixtures=if(append)previous.fixtures+fixtures else fixtures,standings=standings,fixtureOffset=offset,moreFixtures=fixtures.size==50,attempts=null))}
+    }
+    fun tournamentOpen(id:String)=run{mutable.value.workspace?.let{loadTournament(it,id)}}
+    fun tournamentBack()=run{
+        val w=mutable.value.workspace?:return@run
+        val t=mutable.value.tournamentWorkspace
+        if(t.attempts!=null)mutable.update{it.copy(tournamentWorkspace=t.copy(attempts=null))}
+        else if(t.detail!=null)loadTournamentList(w)
+        else loadWorkspace(Workspace(w.org))
+    }
+    fun tournamentRefresh(more:Boolean=false)=run{
+        val w=mutable.value.workspace?:return@run
+        val id=mutable.value.tournamentWorkspace.detail?.optString("id")
+        if(id==null)loadTournamentList(w,more) else loadTournament(w,id,more)
+    }
+    fun tournamentTeam(id:String)=run{
+        val w=mutable.value.workspace?:return@run
+        val squads=jsonRows(api.authorized(orgBase(w)+"/teams/"+safeId(id)+"/squads"))
+        mutable.update{it.copy(tournamentWorkspace=it.tournamentWorkspace.copy(selectedTeam=id,squads=squads))}
+    }
+    fun tournamentWrite(action:String,body:JSONObject=JSONObject(),target:String?=null)=run{
+        val w=mutable.value.workspace?:return@run
+        val p=orgBase(w)+"/tournaments"
+        if(action=="create"){
+            val id=JSONObject(api.authorized(p,"POST",body)).getString("id")
+            loadTournamentList(w);loadTournament(w,id)
+        }else{
+            val id=mutable.value.tournamentWorkspace.detail?.getString("id")?:return@run
+            val suffix=when(action){
+                "review"->"entries/"+safeId(requireNotNull(target))+"/review"
+                "schedule"->"fixtures/"+safeId(requireNotNull(target))+"/schedule"
+                else->action.also{require(it in setOf("entries","generate","advance","finish","visibility"))}
+            }
+            api.authorized(p+"/"+safeId(id)+"/"+suffix,if(action=="visibility")"PUT" else "POST",body)
+            loadTournament(w,id)
+        }
+        mutable.update{it.copy(message="Tournament saved.")}
+    }
+    fun tournamentAttempts(fixture:String)=run{
+        val w=mutable.value.workspace?:return@run
+        val id=mutable.value.tournamentWorkspace.detail?.getString("id")?:return@run
+        val rows=jsonRows(api.authorized(orgBase(w)+"/tournaments/"+safeId(id)+"/fixtures/"+safeId(fixture)+"/attempts"))
+        mutable.update{it.copy(tournamentWorkspace=it.tournamentWorkspace.copy(attempts=rows))}
+    }
+    fun tournamentMatch(id:String)=run{
+        val w=mutable.value.workspace?:return@run
+        val matches=Workspace(w.org,WorkspacePage.MATCHES)
+        loadMatchWorkspace(matches);loadMatchDetail(matches,id)
+    }
+    fun publicTournament(id:String)=run{
+        val d=JSONObject(api.publicGet("tournaments/"+safeId(id)+"?limit=50"))
+        mutable.update{it.copy(publicTournamentDetail=d)}
+    }
+    fun closePublicTournament(){mutable.update{it.copy(publicTournamentDetail=null)}}
     fun dismiss(){mutable.update{it.copy(message=null,error=null)}}
 }

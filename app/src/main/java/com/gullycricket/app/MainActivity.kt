@@ -148,11 +148,13 @@ private enum class Tab(val label:String) { MATCHES("Matches"),TOURNAMENTS("Event
     }
 }
 @Composable private fun Tournaments(vm:CricketViewModel,s:CricketState){
+    val d=s.publicTournamentDetail
+    if(d!=null){PublicTournamentDetail(d,vm::closePublicTournament);return}
     LazyColumn(Modifier.fillMaxSize(),contentPadding=PaddingValues(12.dp),verticalArrangement=Arrangement.spacedBy(8.dp)){
         item{Section("Tournaments","Explore published competitions.")}
         item{TextButton(onClick=vm::tournaments,enabled=!s.busy && !s.restoring){Text("Refresh tournaments")}}
         if(s.publicTournaments.isEmpty() && !s.busy)item{Text("No tournaments loaded.")}
-        items(s.publicTournaments){t->OutlinedCard(Modifier.fillMaxWidth()){Column(Modifier.padding(12.dp)){
+        items(s.publicTournaments){t->OutlinedCard(onClick={vm.publicTournament(t.getString("id"))},enabled=!s.busy,modifier=Modifier.fillMaxWidth()){Column(Modifier.padding(12.dp)){
             Text(t.optString("name"),style=MaterialTheme.typography.titleMedium)
             Text(t.optString("season")+" · "+t.optString("format"))
             Text(t.optString("competition_type").replace('_',' '),style=MaterialTheme.typography.labelMedium)
