@@ -9,3 +9,5 @@
 - [ ] Configurable themes, compact layouts, localization, accessibility and offline tests.
 - [ ] Release signing, privacy, performance and end-to-end integration.
 Initial Compose shell committed; builds and feature implementation remain pending.
+
+Batch 10: HTTPS API client, encrypted Keystore session persistence and serialized token refresh. Native account/public UI follows; device and server integration verification pending.
