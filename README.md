@@ -1,7 +1,5 @@
 # Gully Cricket Pro — Android
-
-Fresh Android client for [gc-be](https://github.com/YeragorlaChandrababu/gc-be). Planned stack: Kotlin, Jetpack Compose, Room, REST and WebSockets.
-
-Offline-first scoring, durable synchronization, native account authentication, tournament and team management, and live public scores. Backend is authoritative; local events must be retained until acknowledged.
-
-This is a standalone Android project. Implementation follows the backend API contracts.
+Independent Android app for [gc-be](https://github.com/YeragorlaChandrababu/gc-be).
+Kotlin, Jetpack Compose, Material 3, Room (planned), REST and WebSockets (planned).
+Java 17, Android SDK 35, Gradle 8.11.1. Build with gradle :app:assembleDebug.
+See ROADMAP.md. This initial shell does not authenticate or display live data.

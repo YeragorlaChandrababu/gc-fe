@@ -1,0 +1,11 @@
+<resources>
+    <string name="app_name">Gully Cricket Pro</string>
+    <string name="home_title">Your cricket, organized.</string>
+    <string name="home_description">Manage teams, play matches and follow tournaments in one place.</string>
+    <string name="foundation_notice">Project foundation — account and cricket features are not connected yet.</string>
+    <string name="matches">Matches</string>
+    <string name="teams">Teams</string>
+    <string name="tournaments">Tournaments</string>
+    <string name="players">Players</string>
+    <string name="coming_soon">Planned module</string>
+</resources>

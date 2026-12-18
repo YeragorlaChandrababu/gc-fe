@@ -1,0 +1,11 @@
+# Android roadmap
+- [ ] Foundation, build, design system, navigation and accessibility.
+- [ ] Native registration, verification, login, session refresh and secure token storage.
+- [ ] Player claims, organizations, teams, squads and venues.
+- [ ] Local Room scoring event journal, deterministic scoring and match setup.
+- [ ] Durable WorkManager synchronization with stable event IDs, server acknowledgments and conflict UI.
+- [ ] Live match scorecards, public browsing and WebSocket reconnect.
+- [ ] Tournament fixtures, standings, brackets, statistics and notifications.
+- [ ] Configurable themes, compact layouts, localization, accessibility and offline tests.
+- [ ] Release signing, privacy, performance and end-to-end integration.
+Initial Compose shell committed; builds and feature implementation remain pending.
