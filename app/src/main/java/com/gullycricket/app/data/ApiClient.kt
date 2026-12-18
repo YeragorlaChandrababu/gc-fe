@@ -1,5 +1,7 @@
 package com.gullycricket.app.data
 
+import android.content.Context
+import com.gullycricket.app.BuildConfig
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.sync.Mutex
@@ -17,6 +19,12 @@ import java.util.concurrent.TimeUnit
 class ApiError(val status:Int):IOException("Server response $status")
 class ServerNotConfigured:IOException("Configure the HTTPS server address in the build.")
 class ApiClient(private val origin:String,private val sessions:SessionStorage) {
+    companion object {
+        @Volatile private var instance:ApiClient?=null
+        fun shared(context:Context):ApiClient=instance?:synchronized(this){
+            instance?:ApiClient(BuildConfig.API_URL,SessionStore(context.applicationContext,BuildConfig.API_URL)).also{instance=it}
+        }
+    }
     private val lock=Mutex()
     private val http=OkHttpClient.Builder().connectTimeout(10,TimeUnit.SECONDS).readTimeout(20,TimeUnit.SECONDS)
         .callTimeout(30,TimeUnit.SECONDS).retryOnConnectionFailure(false).followRedirects(false).followSslRedirects(false).build()
@@ -46,9 +54,9 @@ class ApiClient(private val origin:String,private val sessions:SessionStorage) {
     }}
     suspend fun publicGet(path:String):String=withContext(Dispatchers.IO){request("/api/v1/public/"+path)}
     suspend fun authAction(action:String,body:JSONObject)=withContext(Dispatchers.IO){request("/api/v1/auth/"+action,"POST",body)}
-    suspend fun authorized(path:String,method:String="GET",body:JSONObject?=null):String=withContext(Dispatchers.IO){lock.withLock{
+    private fun authorizedLocked(path:String,method:String="GET",body:JSONObject?=null):String {
         val current=sessions.read()?:throw ApiError(401)
-        try{request("/api/v1/"+path,method,body,current.access)}catch(e:ApiError){
+        return try{request("/api/v1/"+path,method,body,current.access)}catch(e:ApiError){
             if(e.status!=401)throw e
             // Refresh rotates tokens; never retry a refresh whose response may have been lost.
             val fresh=try{tokens(request("/api/v1/auth/refresh","POST",JSONObject().put("token",current.refresh)))}
@@ -56,6 +64,12 @@ class ApiClient(private val origin:String,private val sessions:SessionStorage) {
             try{sessions.write(fresh)}catch(error:Exception){sessions.clear();throw error}
             request("/api/v1/"+path,method,body,fresh.access)
         }
+    }
+    suspend fun authorized(path:String,method:String="GET",body:JSONObject?=null):String=withContext(Dispatchers.IO){lock.withLock{authorizedLocked(path,method,body)}}
+    suspend fun forAccount(account:String,path:String,method:String="GET",body:JSONObject?=null):String=withContext(Dispatchers.IO){lock.withLock{
+        // Check identity and issue the command under the same session mutex.
+        if(JSONObject(authorizedLocked("users/me/profile")).getString("id")!=account)throw ApiError(403)
+        authorizedLocked(path,method,body)
     }}
     suspend fun hasSession():Boolean=withContext(Dispatchers.IO){lock.withLock{sessions.read()!=null}}
     suspend fun logout():Boolean=withContext(Dispatchers.IO){lock.withLock{

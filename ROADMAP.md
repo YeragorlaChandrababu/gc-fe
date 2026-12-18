@@ -21,3 +21,5 @@ Batch 11 account: profile and server theme save, notifications/preferences, invi
 Batch 12: match list, scheduling with team/venue/squad selectors, timezone validation, playing/substitute lineups, captain/vice captain, officials, readiness, toss, cancellation, visibility and aggregate scorecard. Tournament eligibility enforced by server; scoring entry and offline queue integration next.
 
 Batch 12: Room database and transactional scoring journal with account/origin isolation, stable event IDs, exact acknowledgments, conflict blocking and retained pending events. Offline scoring UI, WorkManager and conflict reconciliation remain to integrate.
+
+Batch 13: mirrored version-1 deterministic engine, JSON projection, shared API session coordinator, account-checked sync, WorkManager durable scheduling and conflict-preserving upload. Scoring UI integration follows.
