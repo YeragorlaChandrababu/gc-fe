@@ -19,3 +19,5 @@ Batch 11: organization workspace with paginated players, teams, venues, members 
 Batch 11 account: profile and server theme save, notifications/preferences, invitation decisions, followed matches, session management, password change and own security history. Account lists currently first 50; further pagination, media picker and device testing pending.
 
 Batch 12: match list, scheduling with team/venue/squad selectors, timezone validation, playing/substitute lineups, captain/vice captain, officials, readiness, toss, cancellation, visibility and aggregate scorecard. Tournament eligibility enforced by server; scoring entry and offline queue integration next.
+
+Batch 12: Room database and transactional scoring journal with account/origin isolation, stable event IDs, exact acknowledgments, conflict blocking and retained pending events. Offline scoring UI, WorkManager and conflict reconciliation remain to integrate.

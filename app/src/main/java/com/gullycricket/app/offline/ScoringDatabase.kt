@@ -1,0 +1,119 @@
+package com.gullycricket.app.offline
+
+import android.content.Context
+import androidx.room.*
+import kotlinx.coroutines.flow.Flow
+import org.json.JSONObject
+import java.util.UUID
+
+// All queries are isolated by server origin, account and match. No bearer secrets are stored.
+@Entity(tableName="match_snapshots",primaryKeys=["origin","accountId","matchId"])
+data class MatchSnapshot(val origin:String,val accountId:String,val matchId:String,val organizationId:String,
+    val revision:Long,val generation:Long,val scorecard:String,val blocked:Boolean=false)
+
+@Entity(tableName="delivery_journal",primaryKeys=["origin","accountId","matchId","eventId"],
+    indices=[Index(value=["origin","accountId","matchId","expectedRevision"],unique=true)],
+    foreignKeys=[ForeignKey(entity=MatchSnapshot::class,parentColumns=["origin","accountId","matchId"],
+        childColumns=["origin","accountId","matchId"],onDelete=ForeignKey.RESTRICT)])
+data class JournalDelivery(val origin:String,val accountId:String,val matchId:String,val eventId:String,
+    val expectedRevision:Long,val generation:Long,val body:String,val createdAt:Long,val acknowledgedRevision:Long?=null)
+
+data class DeliveryAck(val eventId:String,val acceptedRevision:Long)
+class JournalConflict(message:String):IllegalStateException(message)
+
+@Dao
+abstract class ScoringJournal {
+    @Query("SELECT * FROM match_snapshots WHERE origin=:origin AND accountId=:account AND matchId=:match")
+    abstract suspend fun snapshot(origin:String,account:String,match:String):MatchSnapshot?
+    @Query("SELECT * FROM delivery_journal WHERE origin=:origin AND accountId=:account AND matchId=:match AND acknowledgedRevision IS NULL ORDER BY expectedRevision")
+    abstract suspend fun pending(origin:String,account:String,match:String):List<JournalDelivery>
+    @Query("SELECT * FROM delivery_journal WHERE origin=:origin AND accountId=:account AND matchId=:match ORDER BY expectedRevision")
+    abstract fun observe(origin:String,account:String,match:String):Flow<List<JournalDelivery>>
+    @Query("SELECT * FROM delivery_journal WHERE origin=:origin AND accountId=:account AND matchId=:match AND eventId=:event")
+    abstract suspend fun event(origin:String,account:String,match:String,event:String):JournalDelivery?
+    @Insert(onConflict=OnConflictStrategy.ABORT)
+    protected abstract suspend fun insertSnapshot(snapshot:MatchSnapshot)
+    @Update
+    protected abstract suspend fun updateSnapshot(snapshot:MatchSnapshot):Int
+    @Insert(onConflict=OnConflictStrategy.ABORT)
+    protected abstract suspend fun insertDelivery(delivery:JournalDelivery)
+    @Query("UPDATE delivery_journal SET acknowledgedRevision=:revision WHERE origin=:origin AND accountId=:account AND matchId=:match AND eventId=:event AND acknowledgedRevision IS NULL")
+    protected abstract suspend fun markAcknowledged(origin:String,account:String,match:String,event:String,revision:Long):Int
+    @Query("UPDATE match_snapshots SET blocked=1 WHERE origin=:origin AND accountId=:account AND matchId=:match")
+    abstract suspend fun block(origin:String,account:String,match:String):Int
+
+    @Transaction
+    open suspend fun install(server:MatchSnapshot):Boolean {
+        validateSnapshot(server)
+        require(!server.blocked)
+        val existing=snapshot(server.origin,server.accountId,server.matchId)
+        if(existing==null){insertSnapshot(server);return true}
+        require(existing.organizationId==server.organizationId)
+        if(server.revision<existing.revision || server.generation<existing.generation)return false
+        val queue=pending(server.origin,server.accountId,server.matchId)
+        if(queue.isNotEmpty()){
+            if(existing.revision!=server.revision || existing.generation!=server.generation){
+                updateSnapshot(existing.copy(blocked=true));return false
+            }
+            return !existing.blocked
+        }
+        updateSnapshot(server)
+        return true
+    }
+    @Transaction
+    open suspend fun enqueue(origin:String,account:String,match:String,eventId:String,deliveryJson:String):JournalDelivery {
+        require(UUID.fromString(eventId).toString()==eventId)
+        val saved=snapshot(origin,account,match)?:throw JournalConflict("Restore match before scoring")
+        val delivery=JSONObject(deliveryJson)
+        val duplicate=event(origin,account,match,eventId)
+        if(duplicate!=null){
+            // Preserve original bytes for network retries; mismatched input is never reinterpreted.
+            if(JSONObject(duplicate.body).getJSONObject("delivery").toString()!=delivery.toString())throw JournalConflict("Event ID already used")
+            return duplicate
+        }
+        if(saved.blocked)throw JournalConflict("Resolve synchronization conflict first")
+        val queue=pending(origin,account,match)
+        if(queue.size>=10000)throw JournalConflict("Pending queue limit reached; synchronize first")
+        val revision=queue.lastOrNull()?.expectedRevision?.plus(1)?:saved.revision
+        val body=JSONObject().put("eventId",eventId).put("expectedRevision",revision).put("delivery",delivery).toString()
+        val row=JournalDelivery(origin,account,match,eventId,revision,saved.generation,body,System.currentTimeMillis())
+        insertDelivery(row)
+        return row
+    }
+    @Transaction
+    open suspend fun acknowledge(origin:String,account:String,match:String,acks:List<DeliveryAck>,server:MatchSnapshot):Boolean {
+        validateSnapshot(server)
+        require(server.origin==origin && server.accountId==account && server.matchId==match)
+        val saved=snapshot(origin,account,match)?:throw JournalConflict("Missing snapshot")
+        require(saved.organizationId==server.organizationId && acks.size in 1..100)
+        if(server.generation!=saved.generation || server.revision<saved.revision){updateSnapshot(saved.copy(blocked=true));return false}
+        val queue=pending(origin,account,match)
+        // Validate the entire acknowledgment before modifying any journal row.
+        if(acks.size>queue.size || acks.zip(queue).any{(ack,row)->ack.eventId!=row.eventId || ack.acceptedRevision!=row.expectedRevision+1} ||
+            server.revision<acks.last().acceptedRevision){
+            updateSnapshot(saved.copy(blocked=true));return false
+        }
+        acks.forEach{check(markAcknowledged(origin,account,match,it.eventId,it.acceptedRevision)==1)}
+        val remaining=queue.size>acks.size
+        val blocked=remaining && server.revision!=acks.last().acceptedRevision
+        updateSnapshot(server.copy(blocked=blocked))
+        return !blocked
+    }
+    private fun validateSnapshot(s:MatchSnapshot){
+        require(s.origin.startsWith("https://") && s.revision>=0 && s.generation>0)
+        UUID.fromString(s.accountId);UUID.fromString(s.matchId);UUID.fromString(s.organizationId)
+        val card=JSONObject(s.scorecard)
+        require(card.getString("matchId")==s.matchId && card.getLong("revision")==s.revision)
+    }
+}
+@Database(entities=[MatchSnapshot::class,JournalDelivery::class],version=1,exportSchema=true)
+abstract class ScoringDatabase:RoomDatabase(){
+    abstract fun journal():ScoringJournal
+    companion object{
+        @Volatile private var instance:ScoringDatabase?=null
+        fun get(context:Context):ScoringDatabase=instance?:synchronized(this){
+            instance?:Room.databaseBuilder(context.applicationContext,ScoringDatabase::class.java,"gc-scoring.db")
+                .build().also{instance=it}
+        }
+    }
+}
