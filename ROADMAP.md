@@ -29,3 +29,5 @@ Batch 13 scoring UI: device authorization and handover, innings opening, bowler 
 Batch 14 recovery: account-bound encrypted cached profile, offline restart of previously authorized scoring contexts and saved match discovery. Offline identity is limited to 24 hours after last successful server profile validation. Server permissions are rechecked on upload; cached permissions are provisional.
 
 Batch 14: exact event-history reconciliation verifies UUID, revision and delivery payload; only a coherent acknowledged prefix is marked. Divergent original journals remain blocked for official review. Local session marker prevents a new login from using a cached authorization to record deliveries.
+
+Batch 14 live reads: authenticated WebSocket score snapshots for private match detail, revision filtering, lifecycle cancellation and bounded reconnect backoff. Anonymous scorecard polls public REST every 10 seconds while visible. Scoring journal is isolated from spectator updates. Live device/server transport verification remains pending.

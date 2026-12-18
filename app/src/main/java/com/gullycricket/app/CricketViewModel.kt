@@ -13,6 +13,10 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.isActive
+import kotlinx.coroutines.flow.collect
 import org.json.JSONObject
 import org.json.JSONArray
 
@@ -397,6 +401,51 @@ class CricketViewModel(app:Application):AndroidViewModel(app) {
         api.forAccount(account.id,orgBase(w)+"/matches/"+safeId(id)+"/result/approve","POST",
             JSONObject().put("eventId",java.util.UUID.randomUUID().toString()).put("expectedRevision",card.getLong("revision")))
         loadMatchDetail(w,id);mutable.update{it.copy(message="Result approved.")}
+    }
+    suspend fun watchPrivateScore(account:String,org:String,id:String){
+        var retry=1000L
+        fun status(value:String){mutable.update{s->
+            val m=s.matchWorkspace
+            if(s.account?.id==account && s.workspace?.org?.id==org && m.detail?.optString("id")==id && !m.scoringOpen && !m.recovered)
+                s.copy(matchWorkspace=m.copy(liveStatus=value)) else s
+        }}
+        try{
+            while(currentCoroutineContext().isActive){
+                status("Connecting live scores")
+                try{
+                    api.scoreStream(account,org,id).collect{card->
+                        retry=1000L
+                        mutable.update{s->
+                            val m=s.matchWorkspace
+                            val d=m.detail
+                            if(s.account?.id!=account || s.workspace?.org?.id!=org || d?.optString("id")!=id || m.scoringOpen || m.recovered)s
+                            else if(card.getLong("revision")<(m.scorecard?.optLong("revision")?:-1L))s
+                            else s.copy(matchWorkspace=m.copy(scorecard=card,detail=JSONObject(d.toString()).put("status",card.getString("status")).put("revision",card.getLong("revision")),liveStatus="Live connection"))
+                        }
+                    }
+                }catch(e:CancellationException){throw e}
+                catch(_:AccountChanged){status("Account changed");return}
+                catch(e:ApiError){if(e.status in setOf(401,403,404)){status("Live access unavailable — refresh match");return}}
+                catch(_:Exception){}
+                status("Live connection interrupted · last received score")
+                delay(retry);retry=(retry*2).coerceAtMost(30000L)
+            }
+        }finally{status("Last received score")}
+    }
+    suspend fun watchPublicScore(id:String){
+        while(currentCoroutineContext().isActive){
+            delay(10000)
+            try{
+                val next=JSONObject(api.publicGet("matches/"+safeId(id)+"/scorecard"))
+                mutable.update{s->
+                    val old=s.detail?.optJSONObject("match")
+                    val new=next.optJSONObject("match")
+                    if(old?.optString("id")==id && new?.optString("id")==id && new.optLong("revision")>=old.optLong("revision"))s.copy(detail=next) else s
+                }
+            }catch(e:CancellationException){throw e}
+            catch(e:ApiError){if(e.status==404){mutable.update{s->if(s.detail?.optJSONObject("match")?.optString("id")==id)s.copy(detail=null,error="Match is no longer public.") else s};return}}
+            catch(_:Exception){}
+        }
     }
     fun dismiss(){mutable.update{it.copy(message=null,error=null)}}
 }

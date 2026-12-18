@@ -11,6 +11,9 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.repeatOnLifecycle
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import org.json.JSONArray
 import org.json.JSONObject
 import java.time.ZoneId
@@ -98,6 +101,11 @@ private fun teamName(m:MatchWorkspace,id:String)=m.teams.firstOrNull{it.optStrin
 }
 @Composable private fun MatchDetailScreen(vm:CricketViewModel,s:CricketState,admin:Boolean){
     val m=s.matchWorkspace;val d=m.detail?:return
+    val lifecycle=LocalLifecycleOwner.current.lifecycle
+    val account=s.account?.id
+    val org=s.workspace?.org?.id
+    val match=d.getString("id")
+    LaunchedEffect(lifecycle,account,org,match){if(account!=null && org!=null && !m.recovered)lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED){vm.watchPrivateScore(account,org,match)}}
     val status=d.getString("status");val home=d.getString("home_team_id");val away=d.getString("away_team_id")
     val teams=listOf(home to teamName(m,home),away to teamName(m,away))
     val scorer=m.officials.any{it.optString("user_id")==s.account?.id && it.optString("role")=="SCORER"}
@@ -138,7 +146,7 @@ private fun teamName(m:MatchWorkspace,id:String)=m.teams.firstOrNull{it.optStrin
         if(admin && status in setOf("SCHEDULED","READY","TOSS_COMPLETED"))item{OutlinedButton(onClick={action="Cancel match"},enabled=!s.busy){Text("Cancel match")}}
         if(admin)item{OutlinedButton(onClick={action="Visibility"},enabled=!s.busy){Text(if(d.optString("visibility")=="PUBLIC")"Make private" else "Publish match")}}
         val innings=m.scorecard?.optJSONArray("innings")
-        if(innings!=null && innings.length()>0)item{HorizontalDivider();Text("Scorecard",style=MaterialTheme.typography.titleMedium)}
+        if(innings!=null && innings.length()>0)item{HorizontalDivider();Text("Scorecard",style=MaterialTheme.typography.titleMedium);Text(m.liveStatus,style=MaterialTheme.typography.labelMedium)}
         items(innings?.length()?:0){i->val row=innings!!.getJSONObject(i);val balls=row.optInt("legalBalls")
             Card(Modifier.fillMaxWidth()){Column(Modifier.padding(12.dp)){
                 Text(teamName(m,row.optString("battingTeam")));Text(row.optInt("runs").toString()+"/"+row.optInt("wickets"),style=MaterialTheme.typography.headlineMedium);Text("Overs "+balls/6+"."+balls%6)

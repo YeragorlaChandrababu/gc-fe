@@ -24,6 +24,9 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.repeatOnLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.gullycricket.app.data.PublicMatch
 import org.json.JSONObject
@@ -94,6 +97,9 @@ private enum class Tab(val label:String) { MATCHES("Matches"),TOURNAMENTS("Event
 }
 @Composable private fun Matches(vm:CricketViewModel,s:CricketState) {
     val detail=s.detail
+    val lifecycle=LocalLifecycleOwner.current.lifecycle
+    val publicId=detail?.optJSONObject("match")?.optString("id")
+    LaunchedEffect(lifecycle,publicId){if(!publicId.isNullOrBlank())lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED){vm.watchPublicScore(publicId)}}
     if(detail!=null){ScoreDetail(detail,{vm.closeDetail()},if(s.account!=null && !s.busy){{vm.followMatch(detail.getJSONObject("match").getString("id"),true)}} else null);return}
     LazyColumn(Modifier.fillMaxSize(),contentPadding=PaddingValues(12.dp),verticalArrangement=Arrangement.spacedBy(8.dp)){
         item{Section("Match center","Browse public matches without an account.")}
@@ -126,7 +132,7 @@ private enum class Tab(val label:String) { MATCHES("Matches"),TOURNAMENTS("Event
     val innings=o.optJSONArray("innings")
     LazyColumn(Modifier.fillMaxSize(),contentPadding=PaddingValues(12.dp),verticalArrangement=Arrangement.spacedBy(8.dp)){
         item{Row{TextButton(onClick=back){Text("Back to matches")};if(follow!=null)TextButton(onClick=follow){Text("Follow")}}}
-        item{Section(match?.optString("home").orEmpty()+" vs "+match?.optString("away").orEmpty(),match?.optString("status")?.replace('_',' '))}
+        item{Section(match?.optString("home").orEmpty()+" vs "+match?.optString("away").orEmpty(),match?.optString("status")?.replace('_',' '));Text("Last received score · refreshes every 10 seconds when connected",style=MaterialTheme.typography.labelMedium)}
         items(innings?.length()?:0){i->
             val a=innings!!.getJSONObject(i)
             val balls=a.optInt("legalBalls")

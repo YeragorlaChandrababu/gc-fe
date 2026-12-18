@@ -8,6 +8,14 @@ import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import okhttp3.OkHttpClient
 import okhttp3.Request
+import okhttp3.WebSocket
+import okhttp3.WebSocketListener
+import okhttp3.Response
+import kotlinx.coroutines.channels.awaitClose
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.callbackFlow
+import kotlinx.coroutines.flow.flow
+import kotlinx.coroutines.flow.emitAll
 import okhttp3.HttpUrl.Companion.toHttpUrl
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.RequestBody.Companion.toRequestBody
@@ -84,6 +92,33 @@ class ApiClient(private val origin:String,private val sessions:SessionStorage) {
         val age=System.currentTimeMillis()-current.verifiedAt
         if(age !in 0L..86400000L)null else current.profile?.let{JSONObject(it)}
     }}
+    fun scoreStream(account:String,org:String,match:String):Flow<JSONObject> = flow {
+        val request=withContext(Dispatchers.IO){lock.withLock{
+            if(JSONObject(authorizedLocked("users/me/profile")).getString("id")!=account)throw AccountChanged()
+            val current=sessions.read()?:throw ApiError(401)
+            val base=origin.toHttpUrl()
+            require(base.isHttps && base.username.isEmpty() && base.password.isEmpty())
+            val url=requireNotNull(base.resolve("/ws/scores/"+java.util.UUID.fromString(org)+"/"+java.util.UUID.fromString(match)))
+            Request.Builder().url(url).header("Authorization","Bearer "+current.access).build()
+        }}
+        emitAll(callbackFlow {
+            val socket=http.newWebSocket(request,object:WebSocketListener(){
+                override fun onMessage(webSocket:WebSocket,text:String){
+                    try {
+                        val message=JSONObject(text)
+                        if(message.optString("type")=="scorecard"){
+                            val card=message.getJSONObject("scorecard")
+                            if(card.getString("matchId")==match)trySend(card)
+                        }
+                    }catch(e:Exception){close(IOException("Invalid score update"));webSocket.cancel()}
+                }
+                override fun onClosing(webSocket:WebSocket,code:Int,reason:String){webSocket.close(code,null);close()}
+                override fun onClosed(webSocket:WebSocket,code:Int,reason:String){close()}
+                override fun onFailure(webSocket:WebSocket,t:Throwable,response:Response?){close(response?.let{ApiError(it.code)}?:IOException("Live connection interrupted",t))}
+            })
+            awaitClose{socket.cancel()}
+        })
+    }
     suspend fun hasSession():Boolean=withContext(Dispatchers.IO){lock.withLock{sessions.read()!=null}}
     suspend fun logout():Boolean=withContext(Dispatchers.IO){lock.withLock{
         val current=sessions.read()
