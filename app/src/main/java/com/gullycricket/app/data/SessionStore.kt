@@ -11,7 +11,7 @@ import javax.crypto.SecretKey
 import javax.crypto.spec.GCMParameterSpec
 import org.json.JSONObject
 
-data class Tokens(val access:String,val refresh:String,val profile:String?=null,val verifiedAt:Long=0)
+data class Tokens(val access:String,val refresh:String,val profile:String?=null,val verifiedAt:Long=0,val marker:String="")
 interface SessionStorage {
     fun read():Tokens?
     fun write(tokens:Tokens)
@@ -37,14 +37,14 @@ class SessionStore(context:Context,private val origin:String):SessionStorage {
             cipher.init(Cipher.DECRYPT_MODE,key(),GCMParameterSpec(128,packed.copyOfRange(0,12)))
             cipher.updateAAD(origin.toByteArray(Charsets.UTF_8))
             val json=JSONObject(String(cipher.doFinal(packed.copyOfRange(12,packed.size)),Charsets.UTF_8))
-            Tokens(json.getString("access"),json.getString("refresh"),if(json.isNull("profile"))null else json.getString("profile"),json.optLong("verifiedAt"))
+            Tokens(json.getString("access"),json.getString("refresh"),if(json.isNull("profile"))null else json.getString("profile"),json.optLong("verifiedAt"),json.optString("marker"))
         } catch(_:Exception){clear();null}
     }
     @Synchronized override fun write(tokens:Tokens) {
         val cipher=Cipher.getInstance("AES/GCM/NoPadding")
         cipher.init(Cipher.ENCRYPT_MODE,key())
         cipher.updateAAD(origin.toByteArray(Charsets.UTF_8))
-        val payload=JSONObject().put("access",tokens.access).put("refresh",tokens.refresh).put("profile",tokens.profile?:JSONObject.NULL).put("verifiedAt",tokens.verifiedAt).toString().toByteArray()
+        val payload=JSONObject().put("access",tokens.access).put("refresh",tokens.refresh).put("profile",tokens.profile?:JSONObject.NULL).put("verifiedAt",tokens.verifiedAt).put("marker",tokens.marker).toString().toByteArray()
         check(cipher.iv.size==12)
         check(prefs.edit().putString("blob",Base64.encodeToString(cipher.iv+cipher.doFinal(payload),Base64.NO_WRAP)).commit())
     }

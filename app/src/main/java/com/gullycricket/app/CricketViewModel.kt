@@ -93,9 +93,10 @@ class CricketViewModel(app:Application):AndroidViewModel(app) {
     fun resumeCachedMatch(id:String)=run{
         val s=mutable.value;val account=s.account?:return@run
         val item=s.recoverable.firstOrNull{it.snapshot.matchId==id}?:return@run
+        val marker=api.sessionMarker()?:return@run
         val local=scoring.local(account.id,id)?:return@run
         mutable.update{it.copy(workspace=Workspace(item.org,WorkspacePage.MATCHES),
-            matchWorkspace=item.context.copy(localScore=local,recovered=true))}
+            matchWorkspace=item.context.copy(localScore=local,recovered=true,lease=if(recovery.matchesSession(account.id,id,marker))null else JSONObject().put("currentDevice",false)))}
     }
     private suspend fun loadOrganizations() {
         val list=JSONArray(api.authorized("organizations"))
@@ -330,7 +331,9 @@ class CricketViewModel(app:Application):AndroidViewModel(app) {
         val s=mutable.value;val account=s.account?:return@run
         val id=s.matchWorkspace.detail?.getString("id")?:return@run
         val local=scoring.local(account.id,id)
-        mutable.update{it.copy(matchWorkspace=it.matchWorkspace.copy(scoringOpen=true,localScore=local,lease=null))}
+        val marker=api.sessionMarker()
+        val authorized=marker!=null && recovery.matchesSession(account.id,id,marker)
+        mutable.update{it.copy(matchWorkspace=it.matchWorkspace.copy(scoringOpen=true,localScore=local,lease=if(local!=null && !authorized)JSONObject().put("currentDevice",false) else null))}
     }
     private suspend fun refreshLocal(account:String,id:String) {
         val local=scoring.local(account,id)
@@ -356,13 +359,14 @@ class CricketViewModel(app:Application):AndroidViewModel(app) {
         try {
             val lease=scoring.prepare(account.id,w.org.id,id,reason)
             mutable.update{it.copy(matchWorkspace=it.matchWorkspace.copy(lease=lease))}
-            if(lease.optBoolean("currentDevice")){recovery.save(account.id,w.org,mutable.value.matchWorkspace);refreshRecovery()}
+            if(lease.optBoolean("currentDevice")){recovery.save(account.id,w.org,mutable.value.matchWorkspace,requireNotNull(api.sessionMarker()));refreshRecovery()}
             if(!lease.optBoolean("currentDevice"))mutable.update{it.copy(message="Another session holds the scoring lease.")}
         }finally{refreshLocal(account.id,id)}
     }
     fun recordBall(delivery:Delivery)=run{
         val s=mutable.value;val account=s.account?:return@run
         val id=s.matchWorkspace.detail?.getString("id")?:return@run
+        if(!recovery.matchesSession(account.id,id,api.sessionMarker()?:throw JournalConflict("Sign in again")))throw JournalConflict("Reauthorize this scoring device first")
         scoring.enqueue(account.id,id,delivery);refreshLocal(account.id,id);refreshRecovery()
     }
     fun syncBalls()=run{
@@ -372,6 +376,11 @@ class CricketViewModel(app:Application):AndroidViewModel(app) {
             val ok=scoring.sync(account.id,id)
             mutable.update{it.copy(message=if(ok)"All queued deliveries acknowledged." else "Conflict: original deliveries retained.")}
         }finally{refreshLocal(account.id,id);refreshRecovery()}
+    }
+    fun reconcileBalls()=run{
+        val s=mutable.value;val a=s.account?:return@run;val id=s.matchWorkspace.detail?.getString("id")?:return@run
+        try{val message=scoring.reconcile(a.id,id);mutable.update{it.copy(message=message)}}
+        finally{refreshLocal(a.id,id);refreshRecovery()}
     }
     fun scoreCommand(suffix:String,body:JSONObject)=run{
         val s=mutable.value;val account=s.account?:return@run;val w=s.workspace?:return@run

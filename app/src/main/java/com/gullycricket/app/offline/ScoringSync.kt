@@ -78,6 +78,46 @@ class ScoringSync private constructor(context:Context) {
         }
         true
     }
+    suspend fun reconcile(account:String,match:String):String=mutex.withLock{
+        val saved=dao.snapshot(origin,account,match)?:throw JournalConflict("Missing saved match")
+        val queue=dao.pending(origin,account,match)
+        if(queue.isEmpty())return@withLock "No pending deliveries; refresh device authorization."
+        val p=path(saved.organizationId,match)
+        val lease=JSONObject(api.forAccount(account,p+"/scoring-device")).optJSONObject("lease")
+        val owns=lease?.optBoolean("currentDevice")==true
+        val accepted=mutableListOf<DeliveryAck>()
+        var after=queue.first().expectedRevision
+        var index=0
+        while(index<queue.size){
+            val events=JSONArray(api.forAccount(account,p+"/events?after=$after&limit=100"))
+            if(events.length()==0)break
+            var mismatch=false
+            for(i in 0 until events.length()){
+                if(index>=queue.size)break
+                val remote=events.getJSONObject(i);val row=queue[index];val body=JSONObject(row.body)
+                val request=remote.optJSONObject("request")
+                val exact=runCatching{
+                    remote.getString("kind")=="DELIVERY" && remote.getString("eventId")==row.eventId &&
+                    remote.getLong("revision")==row.expectedRevision+1 && request!=null &&
+                    request.getString("eventId")==row.eventId && request.getLong("expectedRevision")==row.expectedRevision &&
+                    decodeDelivery(request.getJSONObject("delivery"))==decodeDelivery(body.getJSONObject("delivery"))
+                }.getOrDefault(false)
+                if(!exact){mismatch=true;break}
+                after=remote.getLong("revision");accepted.add(DeliveryAck(row.eventId,after));index++
+            }
+            if(mismatch || events.length()<100)break
+        }
+        val card=JSONObject(api.forAccount(account,p+"/scorecard"))
+        val generation=lease?.getLong("generation")?:saved.generation
+        val server=saved.copy(revision=card.getLong("revision"),generation=generation,scorecard=card.toString())
+        val safe=dao.reconcile(origin,account,match,accepted,server,owns)
+        val remaining=dao.pending(origin,account,match).size
+        when{
+            remaining==0->"All original deliveries verified on server. Refresh authorization before scoring."
+            safe->"Server history matches; $remaining pending deliveries can be retried."
+            else->"Conflict remains: ${accepted.size} matching events found; original journal retained. Review with match officials."
+        }
+    }
     // Innings transitions and undo must be online, with no pending delivery events.
     suspend fun command(account:String,org:String,match:String,suffix:String,body:JSONObject):JSONObject=mutex.withLock {
         require(suffix in setOf("innings/start","events/undo"))

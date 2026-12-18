@@ -40,7 +40,10 @@ private fun overs(balls:Int)="${balls/6}.${balls%6}"
         item{OutlinedCard(Modifier.fillMaxWidth()){Column(Modifier.padding(12.dp),verticalArrangement=Arrangement.spacedBy(4.dp)){
             Text(when{local?.snapshot?.blocked==true->"Sync conflict — scoring blocked";m.lease?.optBoolean("currentDevice")==false->"Another device is authorized";local==null->"Authorization required";local.pending.isNotEmpty()->"Provisional score · ${local.pending.size} pending";else->"Last confirmed score"},style=MaterialTheme.typography.titleMedium,color=if(local?.snapshot?.blocked==true)MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.primary)
             if(local!=null)Text("Confirmed revision ${local.snapshot.revision} · Device generation ${local.snapshot.generation}")
-            if(local?.snapshot?.blocked==true)Text("Your original deliveries are retained on this device. Do not clear app data or take over from another device.")
+            if(local?.snapshot?.blocked==true){
+                Text("Your original deliveries are retained on this device. Do not clear app data or take over from another device.")
+                OutlinedButton(onClick=vm::reconcileBalls,enabled=!s.busy){Text("Check server event history")}
+            }
             if(local==null || local.pending.isEmpty())OutlinedButton(onClick={vm.authorizeScoring()},enabled=!s.busy){Text(if(local==null)"Authorize scoring device" else "Refresh authorization")}
             if(local!=null && local.pending.isNotEmpty())OutlinedButton(onClick=vm::syncBalls,enabled=!s.busy && !local.snapshot.blocked){Text("Sync pending deliveries")}
             if(m.lease?.optBoolean("currentDevice")==false && (local==null || local.pending.isEmpty())){

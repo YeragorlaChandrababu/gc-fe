@@ -51,7 +51,7 @@ class ApiClient(private val origin:String,private val sessions:SessionStorage) {
     }
     suspend fun login(identifier:String,password:String)=withContext(Dispatchers.IO){lock.withLock{
         val result=tokens(request("/api/v1/auth/login","POST",JSONObject().put("identifier",identifier).put("password",password).put("deviceLabel","Android")))
-        try{sessions.write(result)}catch(e:Exception){sessions.clear();throw e}
+        try{sessions.write(result.copy(marker=java.util.UUID.randomUUID().toString()))}catch(e:Exception){sessions.clear();throw e}
     }}
     suspend fun publicGet(path:String):String=withContext(Dispatchers.IO){request("/api/v1/public/"+path)}
     suspend fun authAction(action:String,body:JSONObject)=withContext(Dispatchers.IO){request("/api/v1/auth/"+action,"POST",body)}
@@ -62,7 +62,7 @@ class ApiClient(private val origin:String,private val sessions:SessionStorage) {
             // Refresh rotates tokens; never retry a refresh whose response may have been lost.
             val fresh=try{tokens(request("/api/v1/auth/refresh","POST",JSONObject().put("token",current.refresh)))}
                 catch(error:Exception){sessions.clear();throw ApiError(401)}
-            try{sessions.write(fresh.copy(profile=current.profile,verifiedAt=current.verifiedAt))}catch(error:Exception){sessions.clear();throw error}
+            try{sessions.write(fresh.copy(profile=current.profile,verifiedAt=current.verifiedAt,marker=current.marker))}catch(error:Exception){sessions.clear();throw error}
             request("/api/v1/"+path,method,body,fresh.access)
         }
     }
@@ -75,9 +75,10 @@ class ApiClient(private val origin:String,private val sessions:SessionStorage) {
     suspend fun profile():JSONObject=withContext(Dispatchers.IO){lock.withLock{
         val profile=JSONObject(authorizedLocked("users/me/profile"))
         val current=sessions.read()?:throw ApiError(401)
-        sessions.write(current.copy(profile=profile.toString(),verifiedAt=System.currentTimeMillis()))
+        sessions.write(current.copy(profile=profile.toString(),verifiedAt=System.currentTimeMillis(),marker=current.marker.ifBlank{java.util.UUID.randomUUID().toString()}))
         profile
     }}
+    suspend fun sessionMarker():String?=withContext(Dispatchers.IO){lock.withLock{sessions.read()?.marker?.takeIf{it.isNotBlank()}}}
     suspend fun cachedProfile():JSONObject?=withContext(Dispatchers.IO){lock.withLock{
         val current=sessions.read()?:return@withLock null
         val age=System.currentTimeMillis()-current.verifiedAt

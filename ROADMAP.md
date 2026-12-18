@@ -27,3 +27,5 @@ Batch 13: mirrored version-1 deterministic engine, JSON projection, shared API s
 Batch 13 scoring UI: device authorization and handover, innings opening, bowler selection, delivery/wicket/extras entry, provisional score, pending delivery display, manual/automatic batch sync, online undo and approval. Offline scoring works within opened authorized match; offline cold-start discovery, conflict adjudication and live socket client remain pending.
 
 Batch 14 recovery: account-bound encrypted cached profile, offline restart of previously authorized scoring contexts and saved match discovery. Offline identity is limited to 24 hours after last successful server profile validation. Server permissions are rechecked on upload; cached permissions are provisional.
+
+Batch 14: exact event-history reconciliation verifies UUID, revision and delivery payload; only a coherent acknowledged prefix is marked. Divergent original journals remain blocked for official review. Local session marker prevents a new login from using a cached authorization to record deliveries.

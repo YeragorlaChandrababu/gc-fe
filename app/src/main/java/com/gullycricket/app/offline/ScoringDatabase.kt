@@ -108,6 +108,29 @@ abstract class ScoringJournal {
         updateSnapshot(server.copy(blocked=blocked))
         return !blocked
     }
+    // Call only with a server-verified prefix, while the sync coordinator owns its mutex.
+    @Transaction
+    open suspend fun reconcile(origin:String,account:String,match:String,acks:List<DeliveryAck>,server:MatchSnapshot,ownsLease:Boolean):Boolean {
+        validateSnapshot(server)
+        require(server.origin==origin && server.accountId==account && server.matchId==match)
+        val saved=snapshot(origin,account,match)?:throw JournalConflict("Missing local snapshot")
+        require(saved.organizationId==server.organizationId && server.revision>=saved.revision)
+        val queue=pending(origin,account,match)
+        require(acks.size<=queue.size && acks.zip(queue).all{(a,r)->a.eventId==r.eventId && a.acceptedRevision==r.expectedRevision+1})
+        require(acks.isEmpty() || server.revision>=acks.last().acceptedRevision)
+        val remaining=queue.drop(acks.size)
+        val sameBase=remaining.isEmpty() || server.revision==remaining.first().expectedRevision
+        val safe=ownsLease && server.generation==saved.generation && sameBase
+        // Retain the last base projection if divergent commands remain. Never replay them on top of a different history.
+        if(remaining.isNotEmpty() && !sameBase) {
+            // Keep the entire original projection available for human review; no partial marks on divergence.
+            updateSnapshot(saved.copy(blocked=true))
+        }else {
+            acks.forEach{check(markAcknowledged(origin,account,match,it.eventId,it.acceptedRevision)==1)}
+            updateSnapshot(server.copy(blocked=!safe))
+        }
+        return safe
+    }
     private fun validateSnapshot(s:MatchSnapshot){
         require(s.origin.startsWith("https://") && s.revision>=0 && s.generation>0)
         UUID.fromString(s.accountId);UUID.fromString(s.matchId);UUID.fromString(s.organizationId)

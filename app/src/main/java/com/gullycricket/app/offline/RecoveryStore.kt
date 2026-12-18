@@ -15,9 +15,10 @@ class RecoveryStore(context:Context){
         val bytes=MessageDigest.getInstance("SHA-256").digest((BuildConfig.API_URL+"|"+safeId(account)+"|"+safeId(match)).toByteArray())
         return bytes.joinToString(""){"%02x".format(it.toInt() and 255)}
     }
-    fun save(account:String,org:Organization,m:MatchWorkspace){
+    fun matchesSession(account:String,match:String,marker:String):Boolean = runCatching{JSONObject(prefs.getString(key(account,match),null)?:return false).optString("marker")==marker && marker.isNotBlank()}.getOrDefault(false)
+    fun save(account:String,org:Organization,m:MatchWorkspace,marker:String){
         val d=m.detail?:return
-        val json=JSONObject().put("org",JSONObject().put("id",org.id).put("name",org.name).put("role",org.role).put("kind",org.kind))
+        val json=JSONObject().put("marker",marker).put("org",JSONObject().put("id",org.id).put("name",org.name).put("role",org.role).put("kind",org.kind))
             .put("detail",d).put("teams",JSONArray(m.teams)).put("lineups",JSONArray(m.lineups)).put("officials",JSONArray(m.officials))
         check(prefs.edit().putString(key(account,d.getString("id")),json.toString()).commit())
     }
