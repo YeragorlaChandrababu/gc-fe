@@ -62,7 +62,7 @@ class ApiClient(private val origin:String,private val sessions:SessionStorage) {
             // Refresh rotates tokens; never retry a refresh whose response may have been lost.
             val fresh=try{tokens(request("/api/v1/auth/refresh","POST",JSONObject().put("token",current.refresh)))}
                 catch(error:Exception){sessions.clear();throw ApiError(401)}
-            try{sessions.write(fresh)}catch(error:Exception){sessions.clear();throw error}
+            try{sessions.write(fresh.copy(profile=current.profile,verifiedAt=current.verifiedAt))}catch(error:Exception){sessions.clear();throw error}
             request("/api/v1/"+path,method,body,fresh.access)
         }
     }
@@ -71,6 +71,17 @@ class ApiClient(private val origin:String,private val sessions:SessionStorage) {
         // Check identity and issue the command under the same session mutex.
         if(JSONObject(authorizedLocked("users/me/profile")).getString("id")!=account)throw AccountChanged()
         authorizedLocked(path,method,body)
+    }}
+    suspend fun profile():JSONObject=withContext(Dispatchers.IO){lock.withLock{
+        val profile=JSONObject(authorizedLocked("users/me/profile"))
+        val current=sessions.read()?:throw ApiError(401)
+        sessions.write(current.copy(profile=profile.toString(),verifiedAt=System.currentTimeMillis()))
+        profile
+    }}
+    suspend fun cachedProfile():JSONObject?=withContext(Dispatchers.IO){lock.withLock{
+        val current=sessions.read()?:return@withLock null
+        val age=System.currentTimeMillis()-current.verifiedAt
+        if(age !in 0L..86400000L)null else current.profile?.let{JSONObject(it)}
     }}
     suspend fun hasSession():Boolean=withContext(Dispatchers.IO){lock.withLock{sessions.read()!=null}}
     suspend fun logout():Boolean=withContext(Dispatchers.IO){lock.withLock{

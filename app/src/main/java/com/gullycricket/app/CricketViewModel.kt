@@ -2,6 +2,8 @@ package com.gullycricket.app
 
 import android.app.Application
 import android.content.Context
+import android.net.ConnectivityManager
+import android.net.NetworkCapabilities
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.gullycricket.app.data.*
@@ -19,12 +21,15 @@ data class Account(val name:String,val email:String,val username:String,val them
 data class CricketState(val busy:Boolean=false,val account:Account?=null,val restoring:Boolean=true,
     val message:String?=null,val error:String?=null,val matches:List<PublicMatch> = emptyList(),
     val filter:String="LIVE",val organizations:List<Organization> = emptyList(),val theme:String="SYSTEM",
-    val detail:JSONObject?=null,val publicTournaments:List<JSONObject> = emptyList(),val workspace:Workspace?=null,val extras:AccountExtras=AccountExtras(),val matchWorkspace:MatchWorkspace=MatchWorkspace())
+    val detail:JSONObject?=null,val publicTournaments:List<JSONObject> = emptyList(),val workspace:Workspace?=null,val extras:AccountExtras=AccountExtras(),val matchWorkspace:MatchWorkspace=MatchWorkspace(),val recoverable:List<RecoverableMatch> = emptyList(),val offlineIdentity:Boolean=false)
 
 class CricketViewModel(app:Application):AndroidViewModel(app) {
     private val prefs=app.getSharedPreferences("appearance",Context.MODE_PRIVATE)
     private val api=ApiClient.shared(app)
     private val scoring=ScoringSync.get(app)
+    private val recovery=RecoveryStore(app)
+    private val connectivity=app.getSystemService(ConnectivityManager::class.java)
+    private fun connected()=connectivity?.getNetworkCapabilities(connectivity.activeNetwork)?.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED)==true
     private val mutable=MutableStateFlow(CricketState(theme=prefs.getString("theme","SYSTEM")?:"SYSTEM"))
     val state=mutable.asStateFlow()
     init {
@@ -32,12 +37,14 @@ class CricketViewModel(app:Application):AndroidViewModel(app) {
         viewModelScope.launch {
             try {
                 if(api.hasSession()) {
-                    loadAccount()
-                    try{loadOrganizations()}catch(e:Exception){if(e is CancellationException)throw e;mutable.update{it.copy(error=describe(e))}}
+                    if(connected()){
+                        loadAccount()
+                        try{loadOrganizations()}catch(e:Exception){if(e is CancellationException)throw e;mutable.update{it.copy(error=describe(e))}}
+                    }else restoreOfflineIdentity()
                 }
-            }catch(e:Exception){if(e is CancellationException)throw e;mutable.update{it.copy(error=describe(e))}}
+            }catch(e:Exception){if(e is CancellationException)throw e;if(e is java.io.IOException && e !is ApiError && api.hasSession())restoreOfflineIdentity();mutable.update{it.copy(error=describe(e))}}
             finally{mutable.update{it.copy(restoring=false)}}
-            refreshMatches()
+            if(connected())refreshMatches()
         }
     }
     private fun describe(e:Exception):String=when(e) {
@@ -54,15 +61,41 @@ class CricketViewModel(app:Application):AndroidViewModel(app) {
             try{block()}catch(e:Exception){
                 if(e is CancellationException)throw e
                 val session=try{api.hasSession()}catch(_:Exception){false}
-                mutable.update{it.copy(error=describe(e),account=if(session)it.account else null,organizations=if(session)it.organizations else emptyList(),workspace=if(session)it.workspace else null,extras=if(session)it.extras else AccountExtras(),matchWorkspace=if(session)it.matchWorkspace else MatchWorkspace())}
+                mutable.update{it.copy(error=describe(e),account=if(session)it.account else null,organizations=if(session)it.organizations else emptyList(),workspace=if(session)it.workspace else null,extras=if(session)it.extras else AccountExtras(),matchWorkspace=if(session)it.matchWorkspace else MatchWorkspace(),recoverable=if(session)it.recoverable else emptyList(),offlineIdentity=session && it.offlineIdentity)}
             }finally{mutable.update{it.copy(busy=false)}}
         }
     }
     private suspend fun loadAccount() {
-        val o=JSONObject(api.authorized("users/me/profile"))
+        val o=api.profile()
+        applyProfile(o,false)
+        refreshRecovery()
+    }
+    private fun applyProfile(o:JSONObject,offline:Boolean){
         val a=Account(o.getString("displayName"),o.getString("email"),o.getString("username"),o.getString("theme"),o.getString("id"),o.optString("bio"))
         prefs.edit().putString("theme",a.theme).apply()
-        mutable.update{it.copy(account=a,theme=a.theme)}
+        mutable.update{it.copy(account=a,theme=a.theme,offlineIdentity=offline)}
+    }
+    private suspend fun restoreOfflineIdentity(){
+        val profile=api.cachedProfile()?:return
+        applyProfile(profile,true)
+        refreshRecovery()
+        mutable.update{it.copy(message="Offline session restored. Only cached scoring is available until reconnected.")}
+    }
+    private suspend fun refreshRecovery(){
+        val account=mutable.value.account?:return
+        val rows=scoring.snapshots(account.id).mapNotNull{snapshot->
+            val local=scoring.local(account.id,snapshot.matchId)
+            if(local==null || (local.status=="COMPLETED" && local.pending.isEmpty()))null else recovery.load(account.id,snapshot,local.pending.size)
+        }
+        mutable.update{it.copy(recoverable=rows)}
+    }
+    fun reloadRecovery()=run{refreshRecovery()}
+    fun resumeCachedMatch(id:String)=run{
+        val s=mutable.value;val account=s.account?:return@run
+        val item=s.recoverable.firstOrNull{it.snapshot.matchId==id}?:return@run
+        val local=scoring.local(account.id,id)?:return@run
+        mutable.update{it.copy(workspace=Workspace(item.org,WorkspacePage.MATCHES),
+            matchWorkspace=item.context.copy(localScore=local,recovered=true))}
     }
     private suspend fun loadOrganizations() {
         val list=JSONArray(api.authorized("organizations"))
@@ -93,7 +126,7 @@ class CricketViewModel(app:Application):AndroidViewModel(app) {
         val pending=if(account!=null)scoring.hasPending(account.id) else false
         if(pending)throw JournalConflict("Unsynchronized deliveries remain. Synchronize them before signing out.")
         val revoked=api.logout()
-        mutable.update{it.copy(account=null,organizations=emptyList(),workspace=null,extras=AccountExtras(),matchWorkspace=MatchWorkspace(),message=if(revoked)"Signed out." else "Signed out locally. The server session could not be confirmed revoked.")}
+        mutable.update{it.copy(account=null,organizations=emptyList(),workspace=null,extras=AccountExtras(),matchWorkspace=MatchWorkspace(),recoverable=emptyList(),offlineIdentity=false,message=if(revoked)"Signed out." else "Signed out locally. The server session could not be confirmed revoked.")}
     }
     fun refreshAccount()=run{if(api.hasSession()){loadAccount();loadOrganizations()}}
     fun refreshMatches(filter:String=mutable.value.filter)=run {
@@ -212,13 +245,13 @@ class CricketViewModel(app:Application):AndroidViewModel(app) {
     fun revokeDevice(id:String,current:Boolean)=run{
         if(current && mutable.value.account?.let{scoring.hasPending(it.id)}==true)throw JournalConflict("Synchronize deliveries before revoking this device.")
         api.authorized("sessions/"+safeId(id),"DELETE")
-        if(current){api.logout();mutable.update{it.copy(account=null,organizations=emptyList(),workspace=null,extras=AccountExtras(),matchWorkspace=MatchWorkspace(),message="Device signed out.")}}
+        if(current){api.logout();mutable.update{it.copy(account=null,organizations=emptyList(),workspace=null,extras=AccountExtras(),matchWorkspace=MatchWorkspace(),recoverable=emptyList(),offlineIdentity=false,message="Device signed out.")}}
         else loadExtras()
     }
     fun changePassword(current:String,replacement:String)=run{
         if(mutable.value.account?.let{scoring.hasPending(it.id)}==true)throw JournalConflict("Synchronize deliveries before changing password.")
         api.authorized("users/me/password","POST",JSONObject().put("currentPassword",current).put("newPassword",replacement))
-        api.logout();mutable.update{it.copy(account=null,organizations=emptyList(),workspace=null,extras=AccountExtras(),matchWorkspace=MatchWorkspace(),message="Password changed. Sign in again.")}
+        api.logout();mutable.update{it.copy(account=null,organizations=emptyList(),workspace=null,extras=AccountExtras(),matchWorkspace=MatchWorkspace(),recoverable=emptyList(),offlineIdentity=false,message="Password changed. Sign in again.")}
     }
     fun followMatch(id:String,follow:Boolean)=run{
         api.authorized("users/me/followed-matches/"+safeId(id),if(follow)"PUT" else "DELETE")
@@ -260,6 +293,7 @@ class CricketViewModel(app:Application):AndroidViewModel(app) {
         val w=mutable.value.workspace?:return@run
         val m=mutable.value.matchWorkspace
         when{
+            m.recovered->mutable.update{it.copy(workspace=null,matchWorkspace=MatchWorkspace())}
             m.scoringOpen->mutable.update{it.copy(matchWorkspace=m.copy(scoringOpen=false,localScore=null,lease=null))}
             m.lineupTeam!=null->mutable.update{it.copy(matchWorkspace=m.copy(lineupTeam=null,roster=emptyList()))}
             m.detail!=null->loadMatchWorkspace(w)
@@ -322,13 +356,14 @@ class CricketViewModel(app:Application):AndroidViewModel(app) {
         try {
             val lease=scoring.prepare(account.id,w.org.id,id,reason)
             mutable.update{it.copy(matchWorkspace=it.matchWorkspace.copy(lease=lease))}
+            if(lease.optBoolean("currentDevice")){recovery.save(account.id,w.org,mutable.value.matchWorkspace);refreshRecovery()}
             if(!lease.optBoolean("currentDevice"))mutable.update{it.copy(message="Another session holds the scoring lease.")}
         }finally{refreshLocal(account.id,id)}
     }
     fun recordBall(delivery:Delivery)=run{
         val s=mutable.value;val account=s.account?:return@run
         val id=s.matchWorkspace.detail?.getString("id")?:return@run
-        scoring.enqueue(account.id,id,delivery);refreshLocal(account.id,id)
+        scoring.enqueue(account.id,id,delivery);refreshLocal(account.id,id);refreshRecovery()
     }
     fun syncBalls()=run{
         val s=mutable.value;val account=s.account?:return@run
@@ -336,7 +371,7 @@ class CricketViewModel(app:Application):AndroidViewModel(app) {
         try{
             val ok=scoring.sync(account.id,id)
             mutable.update{it.copy(message=if(ok)"All queued deliveries acknowledged." else "Conflict: original deliveries retained.")}
-        }finally{refreshLocal(account.id,id)}
+        }finally{refreshLocal(account.id,id);refreshRecovery()}
     }
     fun scoreCommand(suffix:String,body:JSONObject)=run{
         val s=mutable.value;val account=s.account?:return@run;val w=s.workspace?:return@run

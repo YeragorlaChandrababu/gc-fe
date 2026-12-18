@@ -25,3 +25,5 @@ Batch 12: Room database and transactional scoring journal with account/origin is
 Batch 13: mirrored version-1 deterministic engine, JSON projection, shared API session coordinator, account-checked sync, WorkManager durable scheduling and conflict-preserving upload. Scoring UI integration follows.
 
 Batch 13 scoring UI: device authorization and handover, innings opening, bowler selection, delivery/wicket/extras entry, provisional score, pending delivery display, manual/automatic batch sync, online undo and approval. Offline scoring works within opened authorized match; offline cold-start discovery, conflict adjudication and live socket client remain pending.
+
+Batch 14 recovery: account-bound encrypted cached profile, offline restart of previously authorized scoring contexts and saved match discovery. Offline identity is limited to 24 hours after last successful server profile validation. Server permissions are rechecked on upload; cached permissions are provisional.

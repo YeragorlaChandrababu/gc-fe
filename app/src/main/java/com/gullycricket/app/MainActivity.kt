@@ -49,6 +49,7 @@ private enum class Tab(val label:String) { MATCHES("Matches"),TOURNAMENTS("Event
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable private fun CricketApp(vm:CricketViewModel,s:CricketState) {
     var tab by rememberSaveable{mutableStateOf(Tab.MATCHES)}
+    LaunchedEffect(s.matchWorkspace.recovered){if(s.matchWorkspace.recovered)tab=Tab.CLUBS}
     val snack=remember{SnackbarHostState()}
     LaunchedEffect(s.message,s.error){val text=s.error?:s.message;if(text!=null){snack.showSnackbar(text);vm.dismiss()}}
     Scaffold(topBar={
@@ -96,6 +97,20 @@ private enum class Tab(val label:String) { MATCHES("Matches"),TOURNAMENTS("Event
     if(detail!=null){ScoreDetail(detail,{vm.closeDetail()},if(s.account!=null && !s.busy){{vm.followMatch(detail.getJSONObject("match").getString("id"),true)}} else null);return}
     LazyColumn(Modifier.fillMaxSize(),contentPadding=PaddingValues(12.dp),verticalArrangement=Arrangement.spacedBy(8.dp)){
         item{Section("Match center","Browse public matches without an account.")}
+        if(s.account!=null && s.recoverable.isNotEmpty())item{
+            OutlinedCard(Modifier.fillMaxWidth()){Column(Modifier.padding(12.dp),verticalArrangement=Arrangement.spacedBy(4.dp)){
+                Text("Resume saved scoring",style=MaterialTheme.typography.titleMedium)
+                s.recoverable.forEach{entry->
+                    val d=entry.context.detail!!
+                    val teams=entry.context.teams.associate{it.optString("id") to it.optString("name")}
+                    val home=teams[d.optString("home_team_id")]?: "Home"
+                    val away=teams[d.optString("away_team_id")]?: "Away"
+                    TextButton(onClick={vm.resumeCachedMatch(entry.snapshot.matchId)},enabled=!s.busy){
+                        Text("$home vs $away · "+if(entry.snapshot.blocked)"Conflict" else "${entry.pending} pending")
+                    }
+                }
+            }}
+        }
         item{Row(horizontalArrangement=Arrangement.spacedBy(6.dp)){
             listOf("LIVE" to "Live","UPCOMING" to "Upcoming","RESULTS" to "Results").forEach{(key,label)->
                 FilterChip(selected=s.filter==key,onClick={vm.refreshMatches(key)},enabled=!s.busy && !s.restoring,label={Text(label)})

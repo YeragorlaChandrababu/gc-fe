@@ -21,6 +21,7 @@ class ScoringSync private constructor(context:Context) {
     private val mutex=Mutex()
     private val origin=BuildConfig.API_URL
     private fun path(org:String,match:String)="organizations/"+UUID.fromString(org)+"/matches/"+UUID.fromString(match)
+    suspend fun snapshots(account:String):List<MatchSnapshot> = dao.snapshots(origin,account)
     suspend fun hasPending(account:String):Boolean=dao.pendingMatches(origin,account).isNotEmpty()
     suspend fun local(account:String,match:String):LocalScore?=dao.local(origin,account,match)
     suspend fun prepare(account:String,org:String,match:String,reason:String?=null):JSONObject=mutex.withLock {

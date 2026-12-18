@@ -23,6 +23,8 @@ class JournalConflict(message:String):IllegalStateException(message)
 
 @Dao
 abstract class ScoringJournal {
+    @Query("SELECT * FROM match_snapshots WHERE origin=:origin AND accountId=:account ORDER BY matchId")
+    abstract suspend fun snapshots(origin:String,account:String):List<MatchSnapshot>
     @Query("SELECT DISTINCT matchId FROM delivery_journal WHERE origin=:origin AND accountId=:account AND acknowledgedRevision IS NULL")
     abstract suspend fun pendingMatches(origin:String,account:String):List<String>
     @Transaction
