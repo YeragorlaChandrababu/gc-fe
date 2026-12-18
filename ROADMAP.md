@@ -35,3 +35,5 @@ Batch 14 live reads: authenticated WebSocket score snapshots for private match d
 Batch 14 tournaments: Android organization tournament workspace, creation, seeded team/squad entry, review, fixture generation/scheduling/replays, match history, standings, knockout advance, league finish, visibility and public fixture detail. Public detail first 50 fixtures, no graphical bracket yet. Backend validates all permissions and lifecycle rules. Real device verification pending.
 
 Batch 15: player/team statistics, format filtering, leaderboards with comparison bars, tournament leaders, scoped search, match history and audited award management UI. History is all formats; award eligibility remains server validated. No global player search or public private statistics.
+
+Batch 15 media: authenticated profile/player/team/venue photo view, select, replace and remove; bounded JPEG/PNG picker, 5 MiB upload and 2 MiB response cap, no persistent image cache. Server enforces resource permissions; player edit controls may be rejected for unlinked members. Device testing and inline thumbnails remain pending.

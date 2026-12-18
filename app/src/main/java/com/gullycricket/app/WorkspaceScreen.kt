@@ -70,6 +70,7 @@ internal fun human(value:String)=value.replace('_',' ').lowercase().replaceFirst
             val name=if(w.page==WorkspacePage.CLAIMS)"Claim "+r.optString("id").take(8) else r.optString("display_name",r.optString("name",r.optString("id")))
             OutlinedCard(Modifier.fillMaxWidth()){Column(Modifier.padding(12.dp),verticalArrangement=Arrangement.spacedBy(4.dp)){
                 Text(name,style=MaterialTheme.typography.titleMedium)
+                if(w.page in setOf(WorkspacePage.PLAYERS,WorkspacePage.TEAMS,WorkspacePage.VENUES))TextButton(onClick={vm.openPhoto(when(w.page){WorkspacePage.PLAYERS->"PLAYER";WorkspacePage.TEAMS->"TEAM";else->"VENUE"},r.getString("id"),name)},enabled=!s.busy){Text("Photo")}
                 when(w.page){
                     WorkspacePage.PLAYERS->{
                         TextButton(onClick={vm.openInsights("PLAYER",r.getString("id"),name)},enabled=!s.busy){Text("Statistics")}

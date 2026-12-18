@@ -8,6 +8,7 @@ import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import okhttp3.OkHttpClient
 import okhttp3.Request
+import okhttp3.MultipartBody
 import okhttp3.WebSocket
 import okhttp3.WebSocketListener
 import okhttp3.Response
@@ -119,6 +120,36 @@ class ApiClient(private val origin:String,private val sessions:SessionStorage) {
             awaitClose{socket.cancel()}
         })
     }
+    suspend fun photo(account:String,path:String,method:String="GET",bytes:ByteArray?=null,mime:String?=null):ByteArray?=withContext(Dispatchers.IO){lock.withLock{
+        require(path=="users/me/photo" || path.matches(Regex("organizations/[0-9a-f-]{36}/photos/(PLAYER|TEAM|VENUE)/[0-9a-f-]{36}")))
+        require(method in setOf("GET","PUT","DELETE"))
+        if(JSONObject(authorizedLocked("users/me/profile")).getString("id")!=account)throw AccountChanged()
+        val token=sessions.read()?.access?:throw ApiError(401)
+        val base=origin.toHttpUrl()
+        require(base.isHttps && base.username.isEmpty() && base.password.isEmpty())
+        val url=requireNotNull(base.resolve("/api/v1/"+path))
+        val payload=if(method=="PUT"){
+            require(bytes!=null && bytes.size in 1..5*1024*1024 && mime in setOf("image/jpeg","image/png"))
+            MultipartBody.Builder().setType(MultipartBody.FORM).addFormDataPart("file",if(mime=="image/png")"photo.png" else "photo.jpg",bytes.toRequestBody(requireNotNull(mime).toMediaType())).build()
+        }else null
+        val req=Request.Builder().url(url).header("Authorization","Bearer "+token).method(method,payload).build()
+        http.newCall(req).execute().use{r->
+            if(method=="GET" && r.code==404)return@withLock null
+            if(!r.isSuccessful)throw ApiError(r.code)
+            if(method!="GET")return@withLock null
+            val body=requireNotNull(r.body)
+            require(body.contentType()?.toString()?.startsWith("image/jpeg")==true)
+            val source=body.source()
+            val buffer=okio.Buffer()
+            val max=2L*1024*1024
+            while(buffer.size<=max){
+                val count=source.read(buffer,minOf(8192L,max+1-buffer.size))
+                if(count==-1L)break
+            }
+            require(buffer.size in 1..max)
+            buffer.readByteArray()
+        }
+    }}
     suspend fun hasSession():Boolean=withContext(Dispatchers.IO){lock.withLock{sessions.read()!=null}}
     suspend fun logout():Boolean=withContext(Dispatchers.IO){lock.withLock{
         val current=sessions.read()

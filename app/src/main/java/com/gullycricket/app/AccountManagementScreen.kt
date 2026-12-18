@@ -27,6 +27,7 @@ import androidx.compose.ui.unit.dp
         item{TextButton(onClick=vm::refreshExtras,enabled=!s.busy){Text("Refresh account data")}}
         when(page){
             "Profile"->{
+                item{OutlinedButton(onClick={vm.openPhoto("SELF")},enabled=!s.busy){Text("Manage profile photo")}}
                 item{CompactField(name,{name=it},"Display name")}
                 item{OutlinedTextField(bio,{bio=it},label={Text("Biography")},modifier=Modifier.fillMaxWidth(),minLines=2,maxLines=4)}
                 item{Choice("Theme",s.theme,listOf("SYSTEM" to "System default","LIGHT" to "Light","DARK" to "Dark"),vm::theme)}

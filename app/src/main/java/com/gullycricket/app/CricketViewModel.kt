@@ -25,7 +25,7 @@ data class Account(val name:String,val email:String,val username:String,val them
 data class CricketState(val busy:Boolean=false,val account:Account?=null,val restoring:Boolean=true,
     val message:String?=null,val error:String?=null,val matches:List<PublicMatch> = emptyList(),
     val filter:String="LIVE",val organizations:List<Organization> = emptyList(),val theme:String="SYSTEM",
-    val detail:JSONObject?=null,val publicTournaments:List<JSONObject> = emptyList(),val workspace:Workspace?=null,val extras:AccountExtras=AccountExtras(),val matchWorkspace:MatchWorkspace=MatchWorkspace(),val recoverable:List<RecoverableMatch> = emptyList(),val offlineIdentity:Boolean=false,val tournamentWorkspace:TournamentWorkspace=TournamentWorkspace(),val publicTournamentDetail:JSONObject?=null,val insights:Insights?=null,val awards:AwardPanel?=null)
+    val detail:JSONObject?=null,val publicTournaments:List<JSONObject> = emptyList(),val workspace:Workspace?=null,val extras:AccountExtras=AccountExtras(),val matchWorkspace:MatchWorkspace=MatchWorkspace(),val recoverable:List<RecoverableMatch> = emptyList(),val offlineIdentity:Boolean=false,val tournamentWorkspace:TournamentWorkspace=TournamentWorkspace(),val publicTournamentDetail:JSONObject?=null,val insights:Insights?=null,val awards:AwardPanel?=null,val photo:PhotoPanel?=null)
 
 class CricketViewModel(app:Application):AndroidViewModel(app) {
     private val prefs=app.getSharedPreferences("appearance",Context.MODE_PRIVATE)
@@ -52,6 +52,7 @@ class CricketViewModel(app:Application):AndroidViewModel(app) {
         }
     }
     private fun describe(e:Exception):String=when(e) {
+        is IllegalArgumentException->e.message?.takeIf{it in setOf("Choose a JPEG or PNG image","Photo exceeds 5 MiB")} ?: "Check the submitted details."
         is InvalidDelivery->e.message?:"Invalid delivery."
         is JournalConflict->e.message?:"Scoring conflict."
         is ServerNotConfigured->"Server is not configured. Install a build with your HTTPS server address."
@@ -65,7 +66,7 @@ class CricketViewModel(app:Application):AndroidViewModel(app) {
             try{block()}catch(e:Exception){
                 if(e is CancellationException)throw e
                 val session=try{api.hasSession()}catch(_:Exception){false}
-                mutable.update{it.copy(error=describe(e),account=if(session)it.account else null,organizations=if(session)it.organizations else emptyList(),workspace=if(session)it.workspace else null,extras=if(session)it.extras else AccountExtras(),matchWorkspace=if(session)it.matchWorkspace else MatchWorkspace(),recoverable=if(session)it.recoverable else emptyList(),offlineIdentity=session && it.offlineIdentity,tournamentWorkspace=if(session)it.tournamentWorkspace else TournamentWorkspace(),insights=if(session)it.insights else null,awards=if(session)it.awards else null)}
+                mutable.update{it.copy(error=describe(e),account=if(session)it.account else null,organizations=if(session)it.organizations else emptyList(),workspace=if(session)it.workspace else null,extras=if(session)it.extras else AccountExtras(),matchWorkspace=if(session)it.matchWorkspace else MatchWorkspace(),recoverable=if(session)it.recoverable else emptyList(),offlineIdentity=session && it.offlineIdentity,tournamentWorkspace=if(session)it.tournamentWorkspace else TournamentWorkspace(),insights=if(session)it.insights else null,awards=if(session)it.awards else null,photo=if(session)it.photo else null)}
             }finally{mutable.update{it.copy(busy=false)}}
         }
     }
@@ -131,7 +132,7 @@ class CricketViewModel(app:Application):AndroidViewModel(app) {
         val pending=if(account!=null)scoring.hasPending(account.id) else false
         if(pending)throw JournalConflict("Unsynchronized deliveries remain. Synchronize them before signing out.")
         val revoked=api.logout()
-        mutable.update{it.copy(account=null,organizations=emptyList(),workspace=null,extras=AccountExtras(),matchWorkspace=MatchWorkspace(),recoverable=emptyList(),offlineIdentity=false,tournamentWorkspace=TournamentWorkspace(),insights=null,awards=null,message=if(revoked)"Signed out." else "Signed out locally. The server session could not be confirmed revoked.")}
+        mutable.update{it.copy(account=null,organizations=emptyList(),workspace=null,extras=AccountExtras(),matchWorkspace=MatchWorkspace(),recoverable=emptyList(),offlineIdentity=false,tournamentWorkspace=TournamentWorkspace(),insights=null,awards=null,photo=null,message=if(revoked)"Signed out." else "Signed out locally. The server session could not be confirmed revoked.")}
     }
     fun refreshAccount()=run{if(api.hasSession()){loadAccount();loadOrganizations()}}
     fun refreshMatches(filter:String=mutable.value.filter)=run {
@@ -251,13 +252,13 @@ class CricketViewModel(app:Application):AndroidViewModel(app) {
     fun revokeDevice(id:String,current:Boolean)=run{
         if(current && mutable.value.account?.let{scoring.hasPending(it.id)}==true)throw JournalConflict("Synchronize deliveries before revoking this device.")
         api.authorized("sessions/"+safeId(id),"DELETE")
-        if(current){api.logout();mutable.update{it.copy(account=null,organizations=emptyList(),workspace=null,extras=AccountExtras(),matchWorkspace=MatchWorkspace(),recoverable=emptyList(),offlineIdentity=false,tournamentWorkspace=TournamentWorkspace(),insights=null,awards=null,message="Device signed out.")}}
+        if(current){api.logout();mutable.update{it.copy(account=null,organizations=emptyList(),workspace=null,extras=AccountExtras(),matchWorkspace=MatchWorkspace(),recoverable=emptyList(),offlineIdentity=false,tournamentWorkspace=TournamentWorkspace(),insights=null,awards=null,photo=null,message="Device signed out.")}}
         else loadExtras()
     }
     fun changePassword(current:String,replacement:String)=run{
         if(mutable.value.account?.let{scoring.hasPending(it.id)}==true)throw JournalConflict("Synchronize deliveries before changing password.")
         api.authorized("users/me/password","POST",JSONObject().put("currentPassword",current).put("newPassword",replacement))
-        api.logout();mutable.update{it.copy(account=null,organizations=emptyList(),workspace=null,extras=AccountExtras(),matchWorkspace=MatchWorkspace(),recoverable=emptyList(),offlineIdentity=false,tournamentWorkspace=TournamentWorkspace(),insights=null,awards=null,message="Password changed. Sign in again.")}
+        api.logout();mutable.update{it.copy(account=null,organizations=emptyList(),workspace=null,extras=AccountExtras(),matchWorkspace=MatchWorkspace(),recoverable=emptyList(),offlineIdentity=false,tournamentWorkspace=TournamentWorkspace(),insights=null,awards=null,photo=null,message="Password changed. Sign in again.")}
     }
     fun followMatch(id:String,follow:Boolean)=run{
         api.authorized("users/me/followed-matches/"+safeId(id),if(follow)"PUT" else "DELETE")
@@ -579,5 +580,44 @@ class CricketViewModel(app:Application):AndroidViewModel(app) {
         fetchAwards(a.org,a.kind,a.id,a.admin);mutable.update{it.copy(message="Award updated.")}
     }
     fun closeAwards(){mutable.update{it.copy(awards=null)}}
+    fun openPhoto(type:String,id:String?=null,title:String="Profile photo")=run{
+        val s=mutable.value;val a=s.account?:return@run
+        val path=if(type=="SELF")"users/me/photo" else {
+            require(type in setOf("PLAYER","TEAM","VENUE"))
+            "organizations/"+safeId(requireNotNull(s.workspace).org.id)+"/photos/"+type+"/"+safeId(requireNotNull(id))
+        }
+        val bytes=api.photo(a.id,path)
+        mutable.update{it.copy(photo=PhotoPanel(a.id,path,title,bytes,type=="SELF" || s.workspace?.org?.role in setOf("OWNER","ADMIN") || type=="PLAYER"))}
+    }
+    fun uploadPhoto(uri:android.net.Uri)=run{
+        val p=mutable.value.photo?:return@run
+        require(mutable.value.account?.id==p.account && p.canEdit)
+        val input=kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO){
+            val resolver=getApplication<Application>().contentResolver
+            val mime=resolver.getType(uri)
+            require(mime in setOf("image/jpeg","image/png")){"Choose a JPEG or PNG image"}
+            val bytes=requireNotNull(resolver.openInputStream(uri)).use{stream->
+                val out=java.io.ByteArrayOutputStream()
+                val buf=ByteArray(8192)
+                while(true){
+                    val count=stream.read(buf);if(count<0)break
+                    if(out.size()+count>5*1024*1024)throw IllegalArgumentException("Photo exceeds 5 MiB")
+                    out.write(buf,0,count)
+                }
+                out.toByteArray()
+            }
+            bytes to requireNotNull(mime)
+        }
+        api.photo(p.account,p.path,"PUT",input.first,input.second)
+        val updated=api.photo(p.account,p.path)
+        mutable.update{it.copy(photo=p.copy(bytes=updated),message="Photo saved.")}
+    }
+    fun removePhoto()=run{
+        val p=mutable.value.photo?:return@run
+        require(mutable.value.account?.id==p.account && p.canEdit)
+        api.photo(p.account,p.path,"DELETE")
+        mutable.update{it.copy(photo=p.copy(bytes=null),message="Photo removed.")}
+    }
+    fun closePhoto(){mutable.update{it.copy(photo=null)}}
     fun dismiss(){mutable.update{it.copy(message=null,error=null)}}
 }
