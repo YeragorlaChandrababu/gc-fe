@@ -1,0 +1,195 @@
+package com.gullycricket.app
+
+import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.unit.dp
+import org.json.JSONArray
+import org.json.JSONObject
+import java.time.ZoneId
+import java.time.Duration
+
+private fun options(rows:List<JSONObject>,key:String="id",name:String="name")=rows.map{it.getString(key) to it.optString(name)}
+private fun teamName(m:MatchWorkspace,id:String)=m.teams.firstOrNull{it.optString("id")==id}?.optString("name")?:id.take(8)
+@Composable internal fun MatchManagementScreen(vm:CricketViewModel,s:CricketState){
+    val w=s.workspace?:return
+    val m=s.matchWorkspace
+    val admin=w.org.role in setOf("OWNER","ADMIN")
+    val d=m.detail
+    var create by remember(w.org.id){mutableStateOf(false)}
+    BackHandler(enabled=!s.busy){if(create)create=false else vm.matchBack()}
+    if(create){
+        ScheduleMatchForm(vm,s){create=false};return
+    }
+    if(m.lineupTeam!=null && d!=null){
+        LineupForm(vm,s);return
+    }
+    if(d!=null){MatchDetailScreen(vm,s,admin);return}
+    LazyColumn(Modifier.fillMaxSize(),contentPadding=PaddingValues(12.dp),verticalArrangement=Arrangement.spacedBy(8.dp)){
+        item{TextButton(onClick=vm::matchBack,enabled=!s.busy){Text("Back to organization")}}
+        item{Text("Matches",style=MaterialTheme.typography.headlineSmall);Text(w.org.name,style=MaterialTheme.typography.bodySmall)}
+        item{Row{
+            TextButton(onClick={vm.refreshWorkspace()},enabled=!s.busy){Text("Refresh")}
+            if(admin)Button(onClick={create=true},enabled=!s.busy){Text("Schedule match")}
+        }}
+        if(m.matches.isEmpty())item{Text("No scheduled matches.")}
+        items(m.matches,key={it.getString("id")}){row->
+            OutlinedCard(onClick={vm.openMatch(row.getString("id"))},enabled=!s.busy,modifier=Modifier.fillMaxWidth()){
+                Column(Modifier.padding(12.dp),verticalArrangement=Arrangement.spacedBy(4.dp)){
+                    Text(teamName(m,row.getString("home_team_id"))+" vs "+teamName(m,row.getString("away_team_id")),style=MaterialTheme.typography.titleMedium)
+                    Text(human(row.optString("status"))+" · "+row.optString("format")+" · "+row.optInt("overs")+" overs")
+                    Text(row.optString("scheduled_start"),style=MaterialTheme.typography.bodySmall)
+                }
+            }
+        }
+        if(m.more)item{OutlinedButton(onClick={vm.refreshWorkspace(true)},enabled=!s.busy){Text("Load more")}}
+    }
+}
+@Composable private fun ScheduleMatchForm(vm:CricketViewModel,s:CricketState,back:()->Unit){
+    val m=s.matchWorkspace
+    var homeSquad by remember(m.homeChoice){mutableStateOf("")}
+    var awaySquad by remember(m.awayChoice){mutableStateOf("")}
+    var venue by remember{mutableStateOf("")}
+    var format by remember{mutableStateOf("T20")}
+    var kind by remember{mutableStateOf("FRIENDLY")}
+    var overs by remember{mutableStateOf("20")}
+    var size by remember{mutableStateOf("11")}
+    var start by remember{mutableStateOf("")}
+    var end by remember{mutableStateOf("")}
+    val from=runCatching{matchInstant(start)}.getOrNull()
+    val to=runCatching{matchInstant(end)}.getOrNull()
+    val valid=m.homeChoice.isNotBlank() && m.awayChoice.isNotBlank() && m.homeChoice!=m.awayChoice && venue.isNotBlank() &&
+        (overs.toIntOrNull()?.let{it in 1..50}==true) && (size.toIntOrNull()?.let{it in 2..11}==true) &&
+        from!=null && to!=null && to.isAfter(from) && Duration.between(from,to)<=Duration.ofDays(1)
+    // Leave form after successful scheduling, not on a rejected request.
+    LaunchedEffect(m.detail?.optString("id")){if(m.detail!=null)back()}
+    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(12.dp),verticalArrangement=Arrangement.spacedBy(8.dp)){
+        TextButton(onClick=back,enabled=!s.busy){Text("Back")}
+        Text("Schedule match",style=MaterialTheme.typography.headlineSmall)
+        Choice("Home team",m.homeChoice,options(m.teams)){if(!s.busy)vm.matchTeams(true,it)}
+        Choice("Away team",m.awayChoice,options(m.teams).filter{it.first!=m.homeChoice}){if(!s.busy)vm.matchTeams(false,it)}
+        if(m.homeChoice.isNotEmpty())Choice("Home squad (optional)",homeSquad,listOf("" to "Any active roster player")+options(m.homeSquads)){homeSquad=it}
+        if(m.awayChoice.isNotEmpty())Choice("Away squad (optional)",awaySquad,listOf("" to "Any active roster player")+options(m.awaySquads)){awaySquad=it}
+        Choice("Venue",venue,options(m.venues)){venue=it}
+        Choice("Match type",kind,listOf("FRIENDLY" to "Friendly","PRACTICE" to "Practice")){kind=it}
+        Choice("Format",format,listOf("T5","T10","T20","ODI","CUSTOM").map{it to it}){format=it;formatOvers(it)?.let{n->overs=n.toString()}}
+        if(format=="CUSTOM")CompactField(overs,{overs=it},"Overs") else Text("Overs: "+overs)
+        Choice("Players per team",size,(2..11).map{it.toString() to it.toString()}){size=it}
+        Text("Local time zone: "+ZoneId.systemDefault().id,style=MaterialTheme.typography.labelMedium)
+        CompactField(start,{start=it},"Start (YYYY-MM-DD HH:mm)")
+        CompactField(end,{end=it},"End (YYYY-MM-DD HH:mm)")
+        if(listOf(m.teams,m.venues).any{it.size>=500})Text("Selection limited to first 500 records.")
+        Button(enabled=valid && !s.busy,onClick={
+            val b=JSONObject().put("homeTeamId",m.homeChoice).put("awayTeamId",m.awayChoice).put("venueId",venue)
+                .put("homeSquadId",homeSquad.takeIf{it.isNotBlank()}?:JSONObject.NULL).put("awaySquadId",awaySquad.takeIf{it.isNotBlank()}?:JSONObject.NULL)
+                .put("kind",kind).put("format",format).put("overs",overs.toInt()).put("teamSize",size.toInt())
+                .put("scheduledStart",requireNotNull(from).toString()).put("scheduledEnd",requireNotNull(to).toString())
+            vm.scheduleMatch(b)
+        },modifier=Modifier.fillMaxWidth()){Text("Schedule match")}
+    }
+}
+@Composable private fun MatchDetailScreen(vm:CricketViewModel,s:CricketState,admin:Boolean){
+    val m=s.matchWorkspace;val d=m.detail?:return
+    val status=d.getString("status");val home=d.getString("home_team_id");val away=d.getString("away_team_id")
+    val teams=listOf(home to teamName(m,home),away to teamName(m,away))
+    val isUmpire=m.officials.any{it.optString("user_id")==s.account?.id && it.optString("role")=="UMPIRE"}
+    var action by remember(d.getString("id")){mutableStateOf<String?>(null)}
+    var official by remember{mutableStateOf("")}
+    var officialRole by remember{mutableStateOf("SCORER")}
+    var tossTeam by remember{mutableStateOf(home)}
+    var decision by remember{mutableStateOf("BAT")}
+    var reason by remember{mutableStateOf("")}
+    var remove by remember{mutableStateOf<Pair<String,String>?>(null)}
+    LazyColumn(Modifier.fillMaxSize(),contentPadding=PaddingValues(12.dp),verticalArrangement=Arrangement.spacedBy(8.dp)){
+        item{Row{TextButton(onClick=vm::matchBack,enabled=!s.busy){Text("Back")};TextButton(onClick={vm.openMatch(d.getString("id"))},enabled=!s.busy){Text("Refresh")}}}
+        item{Text(teamName(m,home)+" vs "+teamName(m,away),style=MaterialTheme.typography.headlineSmall);Text(human(status)+" · "+d.optString("format")+" · "+d.optInt("team_size")+" players")}
+        item{Text("Venue: "+(m.venues.firstOrNull{it.optString("id")==d.optString("venue_id")}?.optString("name")?:d.optString("venue_id")));Text(d.optString("scheduled_start"),style=MaterialTheme.typography.bodySmall)}
+        if(!d.isNull("toss_winner_id"))item{Text(teamName(m,d.getString("toss_winner_id"))+" won the toss and chose to "+d.optString("toss_decision").lowercase())}
+        teams.forEach{(id,name)->
+            item{HorizontalDivider();Row(verticalAlignment=Alignment.CenterVertically){Text(name,Modifier.weight(1f),style=MaterialTheme.typography.titleMedium)
+                if(status=="SCHEDULED")TextButton(onClick={vm.editLineup(id)},enabled=!s.busy){Text("Edit lineup")}}}
+            items(m.lineups.filter{it.optString("team_id")==id}){p->
+                Text(p.optString("display_name")+" · "+human(p.optString("selection"))+if(p.optBoolean("captain"))" (C)" else if(p.optBoolean("vice_captain"))" (VC)" else "")
+            }
+        }
+        item{HorizontalDivider();Text("Match officials",style=MaterialTheme.typography.titleMedium)}
+        items(m.officials){o->
+            val user=o.getString("user_id");val role=o.getString("role")
+            Row(verticalAlignment=Alignment.CenterVertically){
+                Text((m.members.firstOrNull{it.optString("user_id")==user}?.optString("display_name")?:user.take(8))+" · "+human(role),Modifier.weight(1f))
+                if(admin && status=="SCHEDULED")TextButton(onClick={remove=user to role;action="Remove official"},enabled=!s.busy){Text("Remove")}
+            }
+        }
+        if(admin && status=="SCHEDULED")item{OutlinedButton(onClick={action="Assign official"},enabled=!s.busy){Text("Assign official")}}
+        if(admin && status=="SCHEDULED")item{Button(onClick={action="Mark ready"},enabled=!s.busy){Text("Mark ready")}}
+        if((admin || isUmpire) && status=="READY")item{Button(onClick={action="Record toss"},enabled=!s.busy){Text("Record toss")}}
+        if(admin && status in setOf("SCHEDULED","READY","TOSS_COMPLETED"))item{OutlinedButton(onClick={action="Cancel match"},enabled=!s.busy){Text("Cancel match")}}
+        if(admin)item{OutlinedButton(onClick={action="Visibility"},enabled=!s.busy){Text(if(d.optString("visibility")=="PUBLIC")"Make private" else "Publish match")}}
+        val innings=m.scorecard?.optJSONArray("innings")
+        if(innings!=null && innings.length()>0)item{HorizontalDivider();Text("Scorecard",style=MaterialTheme.typography.titleMedium)}
+        items(innings?.length()?:0){i->val row=innings!!.getJSONObject(i);val balls=row.optInt("legalBalls")
+            Card(Modifier.fillMaxWidth()){Column(Modifier.padding(12.dp)){
+                Text(teamName(m,row.optString("battingTeam")));Text(row.optInt("runs").toString()+"/"+row.optInt("wickets"),style=MaterialTheme.typography.headlineMedium);Text("Overs "+balls/6+"."+balls%6)
+            }}
+        }
+    }
+    action?.let{a->
+        val valid=when(a){"Assign official"->official.isNotBlank();"Cancel match"->reason.isNotBlank() && reason.length<=500;else->true}
+        AlertDialog(onDismissRequest={action=null},title={Text(a)},text={
+            Column(verticalArrangement=Arrangement.spacedBy(6.dp)){
+                when(a){
+                    "Assign official"->{Choice("Member",official,options(m.members,"user_id","display_name")){official=it};Choice("Role",officialRole,listOf("SCORER","UMPIRE","REFEREE","COMMENTATOR").map{it to human(it)}){officialRole=it}}
+                    "Record toss"->{Choice("Winner",tossTeam,teams){tossTeam=it};Choice("Decision",decision,listOf("BAT" to "Bat","FIELD" to "Field")){decision=it}}
+                    "Cancel match"->CompactField(reason,{reason=it},"Reason")
+                    "Mark ready"->Text("Both lineups and an active scorer are required. Lineups and officials will be locked.")
+                    "Visibility"->Text(if(d.optString("visibility")=="PUBLIC")"Hide this match from public browsing?" else "Publish aggregate scores and team and venue names?")
+                    else->Text("Remove this official?")
+                }
+            }
+        },confirmButton={Button(enabled=valid && !s.busy,onClick={
+            when(a){
+                "Assign official"->vm.matchWrite("officials",JSONObject().put("userId",official).put("role",officialRole))
+                "Remove official"->remove?.let{vm.matchWrite("removeOfficial",id=it.first,role=it.second)}
+                "Mark ready"->vm.matchWrite("ready")
+                "Record toss"->vm.matchWrite("toss",JSONObject().put("winnerTeamId",tossTeam).put("decision",decision))
+                "Cancel match"->vm.matchWrite("cancel",JSONObject().put("reason",reason))
+                "Visibility"->vm.matchWrite("visibility",JSONObject().put("public",d.optString("visibility")!="PUBLIC").put("expectedRevision",d.getLong("revision")))
+            };action=null
+        }){Text("Confirm")}},dismissButton={TextButton(onClick={action=null}){Text("Back")}})
+    }
+}
+@Composable private fun LineupForm(vm:CricketViewModel,s:CricketState){
+    val m=s.matchWorkspace;val d=m.detail?:return;val team=m.lineupTeam?:return
+    val initial=m.lineups.filter{it.optString("team_id")==team}
+    var playing by remember(team,d.optLong("revision")){mutableStateOf(initial.filter{it.optString("selection")=="PLAYING"}.map{it.getString("player_id")}.toSet())}
+    var subs by remember(team,d.optLong("revision")){mutableStateOf(initial.filter{it.optString("selection")=="SUBSTITUTE"}.map{it.getString("player_id")}.toSet())}
+    var captain by remember(team,d.optLong("revision")){mutableStateOf(initial.firstOrNull{it.optBoolean("captain")}?.getString("player_id")?:"")}
+    var vice by remember(team,d.optLong("revision")){mutableStateOf(initial.firstOrNull{it.optBoolean("vice_captain")}?.getString("player_id")?:"")}
+    val players=options(m.roster,"player_id","display_name").distinctBy{it.first}
+    val allowed=players.map{it.first}.toSet()
+    val size=d.getInt("team_size")
+    LazyColumn(Modifier.fillMaxSize(),contentPadding=PaddingValues(12.dp),verticalArrangement=Arrangement.spacedBy(8.dp)){
+        item{TextButton(onClick=vm::matchBack,enabled=!s.busy){Text("Back")}}
+        item{Text(teamName(m,team)+" lineup",style=MaterialTheme.typography.headlineSmall);Text("Playing: "+playing.size+"/"+size+" · Substitutes: "+subs.size)}
+        if((playing+subs).any{it !in allowed})item{TextButton(onClick={playing=playing.intersect(allowed);subs=subs.intersect(allowed);if(captain !in playing)captain="";if(vice !in playing)vice=""}){Text("Remove unavailable selections")}}
+        items(players,key={it.first}){(id,name)->
+            Row(verticalAlignment=Alignment.CenterVertically){
+                Text(name,Modifier.weight(1f));FilterChip(selected=id in playing,onClick={playing=if(id in playing)playing-id else playing+id;subs=subs-id;if(captain !in playing)captain="";if(vice !in playing)vice=""},label={Text("Play")})
+                Spacer(Modifier.width(4.dp));FilterChip(selected=id in subs,onClick={subs=if(id in subs)subs-id else subs+id;playing=playing-id;if(captain !in playing)captain="";if(vice !in playing)vice=""},label={Text("Sub")})
+            }
+        }
+        item{Choice("Captain",captain,players.filter{it.first in playing}){captain=it}}
+        item{Choice("Vice-captain",vice,listOf("" to "None")+players.filter{it.first in playing && it.first!=captain}){vice=it}}
+        item{Button(enabled=!s.busy && lineupValid(playing,subs,captain,vice,size) && (playing+subs).all{it in allowed},onClick={
+            vm.matchWrite("lineup",JSONObject().put("playing",JSONArray(playing.toList())).put("substitutes",JSONArray(subs.toList()))
+                .put("captainId",captain).put("viceCaptainId",vice.takeIf{it.isNotBlank()}?:JSONObject.NULL))
+        },modifier=Modifier.fillMaxWidth()){Text("Save lineup")}}
+    }
+}

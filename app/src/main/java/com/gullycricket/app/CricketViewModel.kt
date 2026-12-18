@@ -18,7 +18,7 @@ data class Account(val name:String,val email:String,val username:String,val them
 data class CricketState(val busy:Boolean=false,val account:Account?=null,val restoring:Boolean=true,
     val message:String?=null,val error:String?=null,val matches:List<PublicMatch> = emptyList(),
     val filter:String="LIVE",val organizations:List<Organization> = emptyList(),val theme:String="SYSTEM",
-    val detail:JSONObject?=null,val publicTournaments:List<JSONObject> = emptyList(),val workspace:Workspace?=null,val extras:AccountExtras=AccountExtras())
+    val detail:JSONObject?=null,val publicTournaments:List<JSONObject> = emptyList(),val workspace:Workspace?=null,val extras:AccountExtras=AccountExtras(),val matchWorkspace:MatchWorkspace=MatchWorkspace())
 
 class CricketViewModel(app:Application):AndroidViewModel(app) {
     private val prefs=app.getSharedPreferences("appearance",Context.MODE_PRIVATE)
@@ -49,7 +49,7 @@ class CricketViewModel(app:Application):AndroidViewModel(app) {
             try{block()}catch(e:Exception){
                 if(e is CancellationException)throw e
                 val session=try{api.hasSession()}catch(_:Exception){false}
-                mutable.update{it.copy(error=describe(e),account=if(session)it.account else null,organizations=if(session)it.organizations else emptyList(),workspace=if(session)it.workspace else null,extras=if(session)it.extras else AccountExtras())}
+                mutable.update{it.copy(error=describe(e),account=if(session)it.account else null,organizations=if(session)it.organizations else emptyList(),workspace=if(session)it.workspace else null,extras=if(session)it.extras else AccountExtras(),matchWorkspace=if(session)it.matchWorkspace else MatchWorkspace())}
             }finally{mutable.update{it.copy(busy=false)}}
         }
     }
@@ -85,7 +85,7 @@ class CricketViewModel(app:Application):AndroidViewModel(app) {
     }
     fun logout()=run {
         val revoked=api.logout()
-        mutable.update{it.copy(account=null,organizations=emptyList(),workspace=null,extras=AccountExtras(),message=if(revoked)"Signed out." else "Signed out locally. The server session could not be confirmed revoked.")}
+        mutable.update{it.copy(account=null,organizations=emptyList(),workspace=null,extras=AccountExtras(),matchWorkspace=MatchWorkspace(),message=if(revoked)"Signed out." else "Signed out locally. The server session could not be confirmed revoked.")}
     }
     fun refreshAccount()=run{if(api.hasSession()){loadAccount();loadOrganizations()}}
     fun refreshMatches(filter:String=mutable.value.filter)=run {
@@ -117,6 +117,7 @@ class CricketViewModel(app:Application):AndroidViewModel(app) {
         loadAccount();mutable.update{it.copy(message="Profile saved.")}
     }
     private suspend fun loadWorkspace(w:Workspace,append:Boolean=false) {
+        if(w.page==WorkspacePage.MATCHES){loadMatchWorkspace(w,append);return}
         val paged=w.page !in setOf(WorkspacePage.SQUADS,WorkspacePage.SQUAD_PLAYERS)
         val offset=if(append)w.offset+50 else 0
         val rows=jsonRows(api.authorized(workspacePath(w)+(if(paged)"?limit=50&offset=$offset" else "")))
@@ -156,7 +157,7 @@ class CricketViewModel(app:Application):AndroidViewModel(app) {
         when(w.page){
             WorkspacePage.SQUAD_PLAYERS->loadWorkspace(w.copy(page=WorkspacePage.SQUADS,squadId=null,squadName=null))
             WorkspacePage.ROSTER,WorkspacePage.SQUADS->loadWorkspace(Workspace(w.org,WorkspacePage.TEAMS))
-            else->mutable.update{it.copy(workspace=null)}
+            else->mutable.update{it.copy(workspace=null,matchWorkspace=MatchWorkspace())}
         }
     }
     fun refreshWorkspace(more:Boolean=false)=run{mutable.value.workspace?.let{loadWorkspace(it,more)}}
@@ -202,17 +203,83 @@ class CricketViewModel(app:Application):AndroidViewModel(app) {
     }
     fun revokeDevice(id:String,current:Boolean)=run{
         api.authorized("sessions/"+safeId(id),"DELETE")
-        if(current){api.logout();mutable.update{it.copy(account=null,organizations=emptyList(),workspace=null,extras=AccountExtras(),message="Device signed out.")}}
+        if(current){api.logout();mutable.update{it.copy(account=null,organizations=emptyList(),workspace=null,extras=AccountExtras(),matchWorkspace=MatchWorkspace(),message="Device signed out.")}}
         else loadExtras()
     }
     fun changePassword(current:String,replacement:String)=run{
         api.authorized("users/me/password","POST",JSONObject().put("currentPassword",current).put("newPassword",replacement))
-        api.logout();mutable.update{it.copy(account=null,organizations=emptyList(),workspace=null,extras=AccountExtras(),message="Password changed. Sign in again.")}
+        api.logout();mutable.update{it.copy(account=null,organizations=emptyList(),workspace=null,extras=AccountExtras(),matchWorkspace=MatchWorkspace(),message="Password changed. Sign in again.")}
     }
     fun followMatch(id:String,follow:Boolean)=run{
         api.authorized("users/me/followed-matches/"+safeId(id),if(follow)"PUT" else "DELETE")
         if(!follow)loadExtras()
         mutable.update{it.copy(message=if(follow)"Match followed." else "Match unfollowed.")}
+    }
+    private fun orgBase(w:Workspace)="organizations/"+safeId(w.org.id)
+    private suspend fun loadMatchWorkspace(w:Workspace,append:Boolean=false) {
+        val base=orgBase(w)
+        val old=mutable.value.matchWorkspace
+        val offset=if(append)old.offset+50 else 0
+        val rows=jsonRows(api.authorized(base+"/matches?limit=50&offset="+offset))
+        val teams=allRows(base+"/teams")
+        val venues=allRows(base+"/venues")
+        val members=allRows(base+"/members")
+        mutable.update{it.copy(workspace=w,matchWorkspace=MatchWorkspace(teams,venues,members,
+            if(append)old.matches+rows else rows,offset=offset,more=rows.size==50))}
+    }
+    fun matchTeams(home:Boolean,id:String)=run{
+        val w=mutable.value.workspace?:return@run
+        val squads=if(id.isEmpty())emptyList() else jsonRows(api.authorized(orgBase(w)+"/teams/"+safeId(id)+"/squads"))
+        mutable.update{it.copy(matchWorkspace=if(home)it.matchWorkspace.copy(homeChoice=id,homeSquads=squads) else it.matchWorkspace.copy(awayChoice=id,awaySquads=squads))}
+    }
+    fun scheduleMatch(body:JSONObject)=run{
+        val w=mutable.value.workspace?:return@run
+        val id=JSONObject(api.authorized(orgBase(w)+"/matches","POST",body)).getString("id")
+        loadMatchWorkspace(w);loadMatchDetail(w,id);mutable.update{it.copy(message="Match scheduled.")}
+    }
+    private suspend fun loadMatchDetail(w:Workspace,id:String) {
+        val path=orgBase(w)+"/matches/"+safeId(id)
+        val detail=JSONObject(api.authorized(path))
+        val lineups=jsonRows(api.authorized(path+"/lineups"))
+        val officials=jsonRows(api.authorized(path+"/officials"))
+        val card=JSONObject(api.authorized(path+"/scorecard"))
+        mutable.update{it.copy(matchWorkspace=it.matchWorkspace.copy(detail=detail,lineups=lineups,officials=officials,scorecard=card,lineupTeam=null,roster=emptyList()))}
+    }
+    fun openMatch(id:String)=run{mutable.value.workspace?.let{loadMatchDetail(it,id)}}
+    fun matchBack()=run{
+        val w=mutable.value.workspace?:return@run
+        val m=mutable.value.matchWorkspace
+        when{
+            m.lineupTeam!=null->mutable.update{it.copy(matchWorkspace=m.copy(lineupTeam=null,roster=emptyList()))}
+            m.detail!=null->loadMatchWorkspace(w)
+            else->loadWorkspace(Workspace(w.org,WorkspacePage.PLAYERS))
+        }
+    }
+    fun editLineup(team:String)=run{
+        val w=mutable.value.workspace?:return@run
+        val m=mutable.value.matchWorkspace
+        val d=m.detail?:return@run
+        val squad=if(team==d.getString("home_team_id"))"home_squad_id" else "away_squad_id"
+        val base=orgBase(w)+"/teams/"+safeId(team)
+        val active=allRows(base+"/roster").filter{it.isNull("left_at")}
+        val eligible=if(d.isNull(squad))active else {
+            val ids=jsonRows(api.authorized(base+"/squads/"+safeId(d.getString(squad))+"/players")).map{it.getString("id")}.toSet()
+            active.filter{it.getString("player_id") in ids}
+        }
+        mutable.update{it.copy(matchWorkspace=m.copy(lineupTeam=team,roster=eligible))}
+    }
+    fun matchWrite(action:String,body:JSONObject=JSONObject(),id:String?=null,role:String?=null)=run{
+        val w=mutable.value.workspace?:return@run
+        val m=mutable.value.matchWorkspace
+        val matchId=m.detail?.getString("id")?:return@run
+        val path=orgBase(w)+"/matches/"+safeId(matchId)+when(action){
+            "lineup"->"/lineups/"+safeId(requireNotNull(m.lineupTeam))
+            "removeOfficial"->"/officials/"+safeId(requireNotNull(id))+"/"+requireNotNull(role).also{require(it in setOf("SCORER","UMPIRE","REFEREE","COMMENTATOR"))}
+            else->"/"+action.also{require(it in setOf("officials","ready","toss","cancel","visibility"))}
+        }
+        val method=when(action){"lineup","visibility"->"PUT";"removeOfficial"->"DELETE";else->"POST"}
+        api.authorized(path,method,if(method=="DELETE")null else body)
+        loadMatchDetail(w,matchId);mutable.update{it.copy(message="Match updated.")}
     }
     fun dismiss(){mutable.update{it.copy(message=null,error=null)}}
 }

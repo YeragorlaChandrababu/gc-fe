@@ -14,7 +14,7 @@ import androidx.compose.ui.unit.dp
 import org.json.JSONObject
 import org.json.JSONArray
 
-private val rootPages=listOf(WorkspacePage.PLAYERS,WorkspacePage.TEAMS,WorkspacePage.VENUES,WorkspacePage.MEMBERS,WorkspacePage.CLAIMS)
+private val rootPages=listOf(WorkspacePage.PLAYERS,WorkspacePage.TEAMS,WorkspacePage.VENUES,WorkspacePage.MEMBERS,WorkspacePage.CLAIMS,WorkspacePage.MATCHES)
 internal fun human(value:String)=value.replace('_',' ').lowercase().replaceFirstChar{it.uppercase()}
 @Composable internal fun Choice(title:String,value:String,choices:List<Pair<String,String>>,onSelect:(String)->Unit){
     var open by remember{mutableStateOf(false)}
@@ -35,6 +35,7 @@ internal fun human(value:String)=value.replace('_',' ').lowercase().replaceFirst
 }
 @Composable internal fun WorkspaceScreen(vm:CricketViewModel,s:CricketState) {
     val w=s.workspace?:return
+    if(w.page==WorkspacePage.MATCHES){MatchManagementScreen(vm,s);return}
     val admin=w.org.role in setOf("OWNER","ADMIN")
     var dialog by remember(w.org.id,w.page,w.teamId,w.squadId){mutableStateOf<String?>(null)}
     var target by remember{mutableStateOf<JSONObject?>(null)}
@@ -94,7 +95,7 @@ internal fun human(value:String)=value.replace('_',' ').lowercase().replaceFirst
                         if(active && admin)TextButton(onClick={target=r;dialog="Remove player"},enabled=!s.busy){Text("End membership")}
                     }
                     WorkspacePage.SQUADS->{Text(r.optString("season"));TextButton(onClick={vm.workspaceSquad(r.getString("id"),name)},enabled=!s.busy){Text("View players")}}
-                    WorkspacePage.SQUAD_PLAYERS->Unit
+                    WorkspacePage.SQUAD_PLAYERS,WorkspacePage.MATCHES->Unit
                 }
             }}
         }
