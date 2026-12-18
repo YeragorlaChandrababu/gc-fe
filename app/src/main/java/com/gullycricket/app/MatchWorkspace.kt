@@ -1,6 +1,7 @@
 package com.gullycricket.app
 
 import org.json.JSONObject
+import com.gullycricket.app.offline.LocalScore
 import java.time.Instant
 import java.time.LocalDateTime
 import java.time.ZoneId
@@ -14,7 +15,8 @@ data class MatchWorkspace(
     val homeChoice:String="",val awayChoice:String="",
     val detail:JSONObject?=null,val lineups:List<JSONObject> = emptyList(),
     val officials:List<JSONObject> = emptyList(),val roster:List<JSONObject> = emptyList(),
-    val lineupTeam:String?=null,val scorecard:JSONObject?=null,val offset:Int=0,val more:Boolean=false
+    val lineupTeam:String?=null,val scorecard:JSONObject?=null,val offset:Int=0,val more:Boolean=false,
+    val scoringOpen:Boolean=false,val localScore:LocalScore?=null,val lease:JSONObject?=null
 )
 private val scheduleFormat=DateTimeFormatter.ofPattern("uuuu-MM-dd HH:mm").withResolverStyle(ResolverStyle.STRICT)
 fun matchInstant(value:String,zone:ZoneId=ZoneId.systemDefault()):Instant {

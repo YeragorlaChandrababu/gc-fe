@@ -1,0 +1,152 @@
+package com.gullycricket.app
+
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.unit.dp
+import com.gullycricket.app.offline.*
+import kotlinx.coroutines.delay
+import org.json.JSONObject
+import java.util.UUID
+
+private fun overs(balls:Int)="${balls/6}.${balls%6}"
+@Composable internal fun ScoringScreen(vm:CricketViewModel,s:CricketState){
+    val m=s.matchWorkspace;val d=m.detail?:return;val a=s.account?:return
+    val match=d.getString("id")
+    val local=m.localScore
+    val innings=local?.innings
+    val names=m.lineups.associate{it.optString("player_id") to it.optString("display_name")}
+    val teams=m.teams.associate{it.optString("id") to it.optString("name")}
+    fun name(id:UUID?)=id?.let{names[it.toString()]?:it.toString().take(8)}?:"—"
+    fun team(id:String)=teams[id]?:id.take(8)
+    LaunchedEffect(a.id,match){while(true){vm.observeLocalScoring(a.id,match);delay(1000)}}
+    var handover by remember(match){mutableStateOf("")}
+    var undoReason by remember(match){mutableStateOf("")}
+    var undoDialog by remember(match){mutableStateOf(false)}
+    var advanced by remember(match){mutableStateOf(false)}
+    var bowler by remember(match,innings?.number,innings?.legalBalls?.div(6),innings?.currentBowler){mutableStateOf(innings?.currentBowler?.toString()?:"")}
+    val eligible=innings?.bowlingPlayers?.filter{p->(innings.currentBowler==null && p!=innings.previousBowler || p==innings.currentBowler) &&
+        (innings.bowling[p]?.balls?:0)<innings.rules.maxBowlerOvers*6}?.sortedBy{names[it.toString()]}?:emptyList()
+    val selected=eligible.firstOrNull{it.toString()==bowler}
+    val usable=local!=null && !local.snapshot.blocked && m.lease?.optBoolean("currentDevice")!=false
+    val canBall=usable && local?.status=="IN_PROGRESS" && innings?.complete==false && selected!=null && !s.busy
+    LazyColumn(Modifier.fillMaxSize(),contentPadding=PaddingValues(12.dp),verticalArrangement=Arrangement.spacedBy(8.dp)){
+        item{TextButton(onClick=vm::matchBack,enabled=!s.busy){Text("Back to match")}}
+        item{Text("Score match",style=MaterialTheme.typography.headlineSmall);Text(team(d.getString("home_team_id"))+" vs "+team(d.getString("away_team_id")))}
+        item{OutlinedCard(Modifier.fillMaxWidth()){Column(Modifier.padding(12.dp),verticalArrangement=Arrangement.spacedBy(4.dp)){
+            Text(when{local?.snapshot?.blocked==true->"Sync conflict — scoring blocked";m.lease?.optBoolean("currentDevice")==false->"Another device is authorized";local==null->"Authorization required";local.pending.isNotEmpty()->"Provisional score · ${local.pending.size} pending";else->"Last confirmed score"},style=MaterialTheme.typography.titleMedium,color=if(local?.snapshot?.blocked==true)MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.primary)
+            if(local!=null)Text("Confirmed revision ${local.snapshot.revision} · Device generation ${local.snapshot.generation}")
+            if(local?.snapshot?.blocked==true)Text("Your original deliveries are retained on this device. Do not clear app data or take over from another device.")
+            if(local==null || local.pending.isEmpty())OutlinedButton(onClick={vm.authorizeScoring()},enabled=!s.busy){Text(if(local==null)"Authorize scoring device" else "Refresh authorization")}
+            if(local!=null && local.pending.isNotEmpty())OutlinedButton(onClick=vm::syncBalls,enabled=!s.busy && !local.snapshot.blocked){Text("Sync pending deliveries")}
+            if(m.lease?.optBoolean("currentDevice")==false && (local==null || local.pending.isEmpty())){
+                Text("Takeover may strand unsynchronized events on the previous device. Confirm with the other scorer first.")
+                CompactField(handover,{handover=it},"Handover reason")
+                Button(onClick={vm.authorizeScoring(handover)},enabled=!s.busy && handover.isNotBlank() && handover.length<=500){Text("Take over scoring")}
+            }
+        }}}
+        if(innings!=null)item{
+            Card(Modifier.fillMaxWidth(),colors=CardDefaults.cardColors(containerColor=MaterialTheme.colorScheme.primaryContainer)){
+                Column(Modifier.padding(16.dp),verticalArrangement=Arrangement.spacedBy(6.dp)){
+                    Text(team(innings.battingTeam.toString())+" · Innings "+innings.number,style=MaterialTheme.typography.titleMedium)
+                    Text("${innings.runs}/${innings.wickets}",style=MaterialTheme.typography.displaySmall)
+                    Text("${overs(innings.legalBalls)} / ${innings.rules.overs} overs")
+                    innings.target?.let{target->Text("Target $target · Need "+(target-innings.runs).coerceAtLeast(0)+" from "+(innings.rules.overs*6-innings.legalBalls).coerceAtLeast(0)+" balls")}
+                    if(innings.freeHit && !innings.complete)Text("FREE HIT",style=MaterialTheme.typography.labelLarge)
+                    Text("Extras ${innings.wides+innings.noBalls+innings.byes+innings.legByes}  ·  Wd ${innings.wides}  Nb ${innings.noBalls}  B ${innings.byes}  Lb ${innings.legByes}")
+                }
+            }
+        }
+        if(innings!=null && !innings.complete){
+            item{OutlinedCard(Modifier.fillMaxWidth()){Column(Modifier.padding(12.dp)){
+                Text("Batters",style=MaterialTheme.typography.titleMedium)
+                listOf(innings.striker,innings.nonStriker).forEachIndexed{i,id->
+                    val b=innings.batting.getValue(id)
+                    Row{Text(name(id)+if(i==0)" *" else "",Modifier.weight(1f));Text("${b.runs} (${b.balls})")}
+                }
+            }}}
+            item{Choice("Bowler",selected?.toString()?:"",eligible.map{it.toString() to name(it)}){bowler=it}}
+            if(selected!=null)item{val b=innings.bowling[selected]?:Bowling();Text("Bowling: ${overs(b.balls)} overs · ${b.runs} runs · ${b.wickets} wickets")}
+            item{Text("Runs off the bat",style=MaterialTheme.typography.titleMedium)}
+            item{Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.spacedBy(6.dp)){
+                listOf(0,1,2).forEach{r->FilledTonalButton(onClick={selected?.let{vm.recordBall(Delivery(it,runs=r))}},enabled=canBall,modifier=Modifier.weight(1f)){Text(r.toString())}}
+            }}
+            item{Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.spacedBy(6.dp)){
+                listOf(3,4,6).forEach{r->Button(onClick={selected?.let{vm.recordBall(Delivery(it,runs=r,boundary=r>=4))}},enabled=canBall,modifier=Modifier.weight(1f)){Text(r.toString())}}
+            }}
+            item{Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.spacedBy(6.dp)){
+                OutlinedButton(onClick={selected?.let{vm.recordBall(Delivery(it,DeliveryType.WIDE,RunKind.WIDE))}},enabled=canBall,modifier=Modifier.weight(1f)){Text("Wide")}
+                OutlinedButton(onClick={selected?.let{vm.recordBall(Delivery(it,DeliveryType.NO_BALL))}},enabled=canBall,modifier=Modifier.weight(1f)){Text("No ball")}
+            }}
+            item{Button(onClick={advanced=true},enabled=canBall,modifier=Modifier.fillMaxWidth()){Text("Extras / wicket / other runs")}}
+        }
+        if(usable && local!=null && local.pending.isEmpty() && local.status in setOf("TOSS_COMPLETED","INNINGS_BREAK")){
+            item{OpeningForm(m,local,vm,s.busy,names)}
+        }
+        if(usable && local!=null && local.pending.isEmpty() && local.status in setOf("IN_PROGRESS","INNINGS_BREAK","AWAITING_RESULT_APPROVAL"))item{
+            OutlinedButton(onClick={undoDialog=true},enabled=!s.busy){Text("Undo last confirmed ball (online)")}
+        }
+        if(local?.status=="INNINGS_BREAK" && local.pending.isNotEmpty())item{Text("Synchronize first innings before starting the chase.")}
+        if(local?.status=="AWAITING_RESULT_APPROVAL")item{Text(if(local.pending.isEmpty())"Return to match details for official result approval." else "Synchronize all deliveries before result approval.")}
+        if(local!=null && local.pending.isNotEmpty()){
+            item{HorizontalDivider();Text("Pending delivery journal",style=MaterialTheme.typography.titleMedium)}
+            items(local.pending.takeLast(20),key={it.eventId}){row->
+                val ball=decodeDelivery(JSONObject(row.body).getJSONObject("delivery"))
+                Text("#${row.expectedRevision+1} · "+human(ball.type.name)+" · ${ball.runs} run(s)"+(ball.dismissal?.let{" · "+human(it.name)}?:""),style=MaterialTheme.typography.bodySmall)
+            }
+            if(local.pending.size>20)item{Text("Showing the latest 20 of ${local.pending.size} pending deliveries.")}
+        }
+    }
+    if(undoDialog)AlertDialog(onDismissRequest={undoDialog=false},title={Text("Undo confirmed delivery")},text={
+        Column{Text("This requires a connection and records an auditable correction.");CompactField(undoReason,{undoReason=it},"Reason")}
+    },confirmButton={Button(enabled=!s.busy && undoReason.isNotBlank() && undoReason.length<=500,onClick={vm.scoreCommand("events/undo",JSONObject().put("reason",undoReason));undoDialog=false}){Text("Undo")}},dismissButton={TextButton(onClick={undoDialog=false}){Text("Cancel")}})
+    if(advanced && innings!=null && selected!=null)AdvancedDelivery(innings,selected,names,{advanced=false}){delivery->vm.recordBall(delivery);advanced=false}
+}
+@Composable private fun OpeningForm(m:MatchWorkspace,local:LocalScore,vm:CricketViewModel,busy:Boolean,names:Map<String,String>){
+    val d=m.detail?:return
+    val home=d.getString("home_team_id");val away=d.getString("away_team_id")
+    val first=if(d.getString("toss_decision")=="BAT")d.getString("toss_winner_id") else if(d.getString("toss_winner_id")==home)away else home
+    val side=if(local.status=="INNINGS_BREAK"){if(first==home)away else home}else first
+    val options=m.lineups.filter{it.optString("team_id")==side && it.optString("selection")=="PLAYING"}.map{it.getString("player_id") to (names[it.getString("player_id")]?:it.getString("player_id"))}
+    var striker by remember(local.status,local.snapshot.revision){mutableStateOf("")}
+    var non by remember(local.status,local.snapshot.revision){mutableStateOf("")}
+    Column(verticalArrangement=Arrangement.spacedBy(6.dp)){
+        Text(if(local.status=="INNINGS_BREAK")"Start second innings" else "Start first innings",style=MaterialTheme.typography.titleMedium)
+        Choice("Striker",striker,options.filter{it.first!=non}){striker=it}
+        Choice("Non-striker",non,options.filter{it.first!=striker}){non=it}
+        Button(onClick={vm.scoreCommand("innings/start",JSONObject().put("striker",striker).put("nonStriker",non))},enabled=!busy && striker.isNotEmpty() && non.isNotEmpty() && striker!=non,modifier=Modifier.fillMaxWidth()){Text("Start innings (online)")}
+    }
+}
+@Composable private fun AdvancedDelivery(s:InningsState,bowler:UUID,names:Map<String,String>,dismiss:()->Unit,save:(Delivery)->Unit){
+    var type by remember{mutableStateOf("LEGAL")}
+    var kind by remember{mutableStateOf("BAT")}
+    var runs by remember{mutableStateOf("0")}
+    var boundary by remember{mutableStateOf(false)}
+    var wicket by remember{mutableStateOf("")}
+    var out by remember{mutableStateOf(s.striker.toString())}
+    var next by remember{mutableStateOf("")}
+    val available=(s.battingPlayers-s.batting.keys).map{it.toString() to (names[it.toString()]?:it.toString().take(8))}
+    val delivery=Delivery(bowler,DeliveryType.valueOf(type),RunKind.valueOf(kind),runs.toInt(),boundary,
+        wicket.takeIf{it.isNotEmpty()}?.let{Dismissal.valueOf(it)},if(wicket.isEmpty())null else UUID.fromString(out),
+        if(wicket.isEmpty() || next.isEmpty())null else UUID.fromString(next))
+    val checked=runCatching{ScoringEngine.apply(s,delivery)}
+    AlertDialog(onDismissRequest=dismiss,title={Text("Record delivery")},text={
+        LazyColumn(Modifier.heightIn(max=440.dp),verticalArrangement=Arrangement.spacedBy(6.dp)){
+            item{Choice("Delivery",type,DeliveryType.entries.map{it.name to human(it.name)}){type=it;kind=if(it=="WIDE")"WIDE" else "BAT";wicket="";next="";boundary=false}}
+            item{Choice("Run type",kind,(if(type=="WIDE")listOf("WIDE")else listOf("BAT","BYE","LEG_BYE")).map{it to human(it)}){kind=it}}
+            item{Choice("Additional runs (excluding automatic penalty)",runs,(0..6).map{it.toString() to it.toString()}){runs=it}}
+            item{Row(verticalAlignment=Alignment.CenterVertically){Checkbox(boundary,{boundary=it});Text("Boundary")}}
+            item{Choice("Dismissal",wicket,listOf("" to "None")+Dismissal.entries.map{it.name to human(it.name)}){wicket=it;out=s.striker.toString();next="";if(it.isNotEmpty()){runs="0";boundary=false}}}
+            if(wicket.isNotEmpty()){
+                item{Choice("Dismissed batter",out,(if(wicket=="RUN_OUT")listOf(s.striker,s.nonStriker)else listOf(s.striker)).map{it.toString() to (names[it.toString()]?:it.toString().take(8))}){out=it}}
+                item{Choice("Incoming batter",next,listOf("" to "None / innings complete")+available){next=it}}
+            }
+            if(checked.isFailure)item{Text(checked.exceptionOrNull()?.message?:"Invalid delivery",color=MaterialTheme.colorScheme.error)}
+            item{Text("Run-outs with completed runs and rare dismissals are not supported by rules v1.",style=MaterialTheme.typography.bodySmall)}
+        }
+    },confirmButton={Button(enabled=checked.isSuccess,onClick={save(delivery)}){Text("Record ball")}},dismissButton={TextButton(onClick=dismiss){Text("Cancel")}})
+}

@@ -28,6 +28,7 @@ private fun teamName(m:MatchWorkspace,id:String)=m.teams.firstOrNull{it.optStrin
     if(create){
         ScheduleMatchForm(vm,s){create=false};return
     }
+    if(m.scoringOpen && d!=null){ScoringScreen(vm,s);return}
     if(m.lineupTeam!=null && d!=null){
         LineupForm(vm,s);return
     }
@@ -99,6 +100,8 @@ private fun teamName(m:MatchWorkspace,id:String)=m.teams.firstOrNull{it.optStrin
     val m=s.matchWorkspace;val d=m.detail?:return
     val status=d.getString("status");val home=d.getString("home_team_id");val away=d.getString("away_team_id")
     val teams=listOf(home to teamName(m,home),away to teamName(m,away))
+    val scorer=m.officials.any{it.optString("user_id")==s.account?.id && it.optString("role")=="SCORER"}
+    val approver=admin || m.officials.any{it.optString("user_id")==s.account?.id && it.optString("role") in setOf("REFEREE","UMPIRE")}
     val isUmpire=m.officials.any{it.optString("user_id")==s.account?.id && it.optString("role")=="UMPIRE"}
     var action by remember(d.getString("id")){mutableStateOf<String?>(null)}
     var official by remember{mutableStateOf("")}
@@ -128,6 +131,8 @@ private fun teamName(m:MatchWorkspace,id:String)=m.teams.firstOrNull{it.optStrin
             }
         }
         if(admin && status=="SCHEDULED")item{OutlinedButton(onClick={action="Assign official"},enabled=!s.busy){Text("Assign official")}}
+        if(scorer && status in setOf("TOSS_COMPLETED","IN_PROGRESS","INNINGS_BREAK","AWAITING_RESULT_APPROVAL"))item{Button(onClick=vm::enterScoring,enabled=!s.busy){Text("Open scoring")}}
+        if(approver && m.scorecard?.optString("status")=="AWAITING_RESULT_APPROVAL")item{Button(onClick={action="Approve result"},enabled=!s.busy){Text("Approve result")}}
         if(admin && status=="SCHEDULED")item{Button(onClick={action="Mark ready"},enabled=!s.busy){Text("Mark ready")}}
         if((admin || isUmpire) && status=="READY")item{Button(onClick={action="Record toss"},enabled=!s.busy){Text("Record toss")}}
         if(admin && status in setOf("SCHEDULED","READY","TOSS_COMPLETED"))item{OutlinedButton(onClick={action="Cancel match"},enabled=!s.busy){Text("Cancel match")}}
@@ -148,6 +153,7 @@ private fun teamName(m:MatchWorkspace,id:String)=m.teams.firstOrNull{it.optStrin
                     "Assign official"->{Choice("Member",official,options(m.members,"user_id","display_name")){official=it};Choice("Role",officialRole,listOf("SCORER","UMPIRE","REFEREE","COMMENTATOR").map{it to human(it)}){officialRole=it}}
                     "Record toss"->{Choice("Winner",tossTeam,teams){tossTeam=it};Choice("Decision",decision,listOf("BAT" to "Bat","FIELD" to "Field")){decision=it}}
                     "Cancel match"->CompactField(reason,{reason=it},"Reason")
+                    "Approve result"->Text("Confirm the server scorecard is correct. Approval finalizes this match.")
                     "Mark ready"->Text("Both lineups and an active scorer are required. Lineups and officials will be locked.")
                     "Visibility"->Text(if(d.optString("visibility")=="PUBLIC")"Hide this match from public browsing?" else "Publish aggregate scores and team and venue names?")
                     else->Text("Remove this official?")
@@ -157,6 +163,7 @@ private fun teamName(m:MatchWorkspace,id:String)=m.teams.firstOrNull{it.optStrin
             when(a){
                 "Assign official"->vm.matchWrite("officials",JSONObject().put("userId",official).put("role",officialRole))
                 "Remove official"->remove?.let{vm.matchWrite("removeOfficial",id=it.first,role=it.second)}
+                "Approve result"->vm.approveResult()
                 "Mark ready"->vm.matchWrite("ready")
                 "Record toss"->vm.matchWrite("toss",JSONObject().put("winnerTeamId",tossTeam).put("decision",decision))
                 "Cancel match"->vm.matchWrite("cancel",JSONObject().put("reason",reason))

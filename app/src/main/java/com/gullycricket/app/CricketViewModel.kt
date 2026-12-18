@@ -5,6 +5,7 @@ import android.content.Context
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.gullycricket.app.data.*
+import com.gullycricket.app.offline.*
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -22,10 +23,12 @@ data class CricketState(val busy:Boolean=false,val account:Account?=null,val res
 
 class CricketViewModel(app:Application):AndroidViewModel(app) {
     private val prefs=app.getSharedPreferences("appearance",Context.MODE_PRIVATE)
-    private val api=ApiClient(BuildConfig.API_URL,SessionStore(app,BuildConfig.API_URL))
+    private val api=ApiClient.shared(app)
+    private val scoring=ScoringSync.get(app)
     private val mutable=MutableStateFlow(CricketState(theme=prefs.getString("theme","SYSTEM")?:"SYSTEM"))
     val state=mutable.asStateFlow()
     init {
+        scoring.periodic()
         viewModelScope.launch {
             try {
                 if(api.hasSession()) {
@@ -38,6 +41,8 @@ class CricketViewModel(app:Application):AndroidViewModel(app) {
         }
     }
     private fun describe(e:Exception):String=when(e) {
+        is InvalidDelivery->e.message?:"Invalid delivery."
+        is JournalConflict->e.message?:"Scoring conflict."
         is ServerNotConfigured->"Server is not configured. Install a build with your HTTPS server address."
         is ApiError->when(e.status){400->"Check the submitted details or verification code.";401->"Authentication failed or your session expired.";403->"You do not have permission.";404->"This item is no longer available.";409->"The server state changed. Refresh and try again.";429->"Too many attempts. Try again later.";else->"Server returned HTTP "+e.status+"."}
         else->"Unable to complete the request. Check your connection and try again."
@@ -84,6 +89,9 @@ class CricketViewModel(app:Application):AndroidViewModel(app) {
         mutable.update{it.copy(message="Password reset. Sign in again.")}
     }
     fun logout()=run {
+        val account=mutable.value.account
+        val pending=if(account!=null)scoring.hasPending(account.id) else false
+        if(pending)throw JournalConflict("Unsynchronized deliveries remain. Synchronize them before signing out.")
         val revoked=api.logout()
         mutable.update{it.copy(account=null,organizations=emptyList(),workspace=null,extras=AccountExtras(),matchWorkspace=MatchWorkspace(),message=if(revoked)"Signed out." else "Signed out locally. The server session could not be confirmed revoked.")}
     }
@@ -202,11 +210,13 @@ class CricketViewModel(app:Application):AndroidViewModel(app) {
         loadOrganizations();loadExtras()
     }
     fun revokeDevice(id:String,current:Boolean)=run{
+        if(current && mutable.value.account?.let{scoring.hasPending(it.id)}==true)throw JournalConflict("Synchronize deliveries before revoking this device.")
         api.authorized("sessions/"+safeId(id),"DELETE")
         if(current){api.logout();mutable.update{it.copy(account=null,organizations=emptyList(),workspace=null,extras=AccountExtras(),matchWorkspace=MatchWorkspace(),message="Device signed out.")}}
         else loadExtras()
     }
     fun changePassword(current:String,replacement:String)=run{
+        if(mutable.value.account?.let{scoring.hasPending(it.id)}==true)throw JournalConflict("Synchronize deliveries before changing password.")
         api.authorized("users/me/password","POST",JSONObject().put("currentPassword",current).put("newPassword",replacement))
         api.logout();mutable.update{it.copy(account=null,organizations=emptyList(),workspace=null,extras=AccountExtras(),matchWorkspace=MatchWorkspace(),message="Password changed. Sign in again.")}
     }
@@ -250,6 +260,7 @@ class CricketViewModel(app:Application):AndroidViewModel(app) {
         val w=mutable.value.workspace?:return@run
         val m=mutable.value.matchWorkspace
         when{
+            m.scoringOpen->mutable.update{it.copy(matchWorkspace=m.copy(scoringOpen=false,localScore=null,lease=null))}
             m.lineupTeam!=null->mutable.update{it.copy(matchWorkspace=m.copy(lineupTeam=null,roster=emptyList()))}
             m.detail!=null->loadMatchWorkspace(w)
             else->loadWorkspace(Workspace(w.org,WorkspacePage.PLAYERS))
@@ -280,6 +291,68 @@ class CricketViewModel(app:Application):AndroidViewModel(app) {
         val method=when(action){"lineup","visibility"->"PUT";"removeOfficial"->"DELETE";else->"POST"}
         api.authorized(path,method,if(method=="DELETE")null else body)
         loadMatchDetail(w,matchId);mutable.update{it.copy(message="Match updated.")}
+    }
+    fun enterScoring()=run{
+        val s=mutable.value;val account=s.account?:return@run
+        val id=s.matchWorkspace.detail?.getString("id")?:return@run
+        val local=scoring.local(account.id,id)
+        mutable.update{it.copy(matchWorkspace=it.matchWorkspace.copy(scoringOpen=true,localScore=local,lease=null))}
+    }
+    private suspend fun refreshLocal(account:String,id:String) {
+        val local=scoring.local(account,id)
+        mutable.update{s->
+            val m=s.matchWorkspace
+            if(s.account?.id!=account || m.detail?.optString("id")!=id || !m.scoringOpen)s
+            else {
+                val card=local?.snapshot?.scorecard?.let{JSONObject(it)}
+                val d=m.detail
+                val changed=if(card!=null && d!=null && card.getLong("revision")>=d.optLong("revision")){
+                    JSONObject(d.toString()).put("revision",card.getLong("revision")).put("status",card.getString("status"))
+                }else d
+                s.copy(matchWorkspace=m.copy(localScore=local,scorecard=card?:m.scorecard,detail=changed))
+            }
+        }
+    }
+    suspend fun observeLocalScoring(account:String,id:String){
+        try{refreshLocal(account,id)}catch(e:CancellationException){throw e}catch(_:Exception){}
+    }
+    fun authorizeScoring(reason:String?=null)=run{
+        val s=mutable.value;val account=s.account?:return@run;val w=s.workspace?:return@run
+        val id=s.matchWorkspace.detail?.getString("id")?:return@run
+        try {
+            val lease=scoring.prepare(account.id,w.org.id,id,reason)
+            mutable.update{it.copy(matchWorkspace=it.matchWorkspace.copy(lease=lease))}
+            if(!lease.optBoolean("currentDevice"))mutable.update{it.copy(message="Another session holds the scoring lease.")}
+        }finally{refreshLocal(account.id,id)}
+    }
+    fun recordBall(delivery:Delivery)=run{
+        val s=mutable.value;val account=s.account?:return@run
+        val id=s.matchWorkspace.detail?.getString("id")?:return@run
+        scoring.enqueue(account.id,id,delivery);refreshLocal(account.id,id)
+    }
+    fun syncBalls()=run{
+        val s=mutable.value;val account=s.account?:return@run
+        val id=s.matchWorkspace.detail?.getString("id")?:return@run
+        try{
+            val ok=scoring.sync(account.id,id)
+            mutable.update{it.copy(message=if(ok)"All queued deliveries acknowledged." else "Conflict: original deliveries retained.")}
+        }finally{refreshLocal(account.id,id)}
+    }
+    fun scoreCommand(suffix:String,body:JSONObject)=run{
+        val s=mutable.value;val account=s.account?:return@run;val w=s.workspace?:return@run
+        val id=s.matchWorkspace.detail?.getString("id")?:return@run
+        try{scoring.command(account.id,w.org.id,id,suffix,body)}finally{refreshLocal(account.id,id)}
+        mutable.update{it.copy(message="Match state updated.")}
+    }
+    fun approveResult()=run{
+        val s=mutable.value;val account=s.account?:return@run;val w=s.workspace?:return@run
+        val m=s.matchWorkspace;val id=m.detail?.getString("id")?:return@run
+        val card=m.scorecard?:return@run
+        require(card.getString("status")=="AWAITING_RESULT_APPROVAL")
+        if(scoring.local(account.id,id)?.pending?.isNotEmpty()==true)throw JournalConflict("Synchronize pending deliveries first.")
+        api.forAccount(account.id,orgBase(w)+"/matches/"+safeId(id)+"/result/approve","POST",
+            JSONObject().put("eventId",java.util.UUID.randomUUID().toString()).put("expectedRevision",card.getLong("revision")))
+        loadMatchDetail(w,id);mutable.update{it.copy(message="Result approved.")}
     }
     fun dismiss(){mutable.update{it.copy(message=null,error=null)}}
 }

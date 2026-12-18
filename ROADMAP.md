@@ -23,3 +23,5 @@ Batch 12: match list, scheduling with team/venue/squad selectors, timezone valid
 Batch 12: Room database and transactional scoring journal with account/origin isolation, stable event IDs, exact acknowledgments, conflict blocking and retained pending events. Offline scoring UI, WorkManager and conflict reconciliation remain to integrate.
 
 Batch 13: mirrored version-1 deterministic engine, JSON projection, shared API session coordinator, account-checked sync, WorkManager durable scheduling and conflict-preserving upload. Scoring UI integration follows.
+
+Batch 13 scoring UI: device authorization and handover, innings opening, bowler selection, delivery/wicket/extras entry, provisional score, pending delivery display, manual/automatic batch sync, online undo and approval. Offline scoring works within opened authorized match; offline cold-start discovery, conflict adjudication and live socket client remain pending.

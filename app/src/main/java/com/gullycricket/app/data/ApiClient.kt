@@ -17,6 +17,7 @@ import java.io.IOException
 import java.util.concurrent.TimeUnit
 
 class ApiError(val status:Int):IOException("Server response $status")
+class AccountChanged:IOException("Active account changed")
 class ServerNotConfigured:IOException("Configure the HTTPS server address in the build.")
 class ApiClient(private val origin:String,private val sessions:SessionStorage) {
     companion object {
@@ -68,7 +69,7 @@ class ApiClient(private val origin:String,private val sessions:SessionStorage) {
     suspend fun authorized(path:String,method:String="GET",body:JSONObject?=null):String=withContext(Dispatchers.IO){lock.withLock{authorizedLocked(path,method,body)}}
     suspend fun forAccount(account:String,path:String,method:String="GET",body:JSONObject?=null):String=withContext(Dispatchers.IO){lock.withLock{
         // Check identity and issue the command under the same session mutex.
-        if(JSONObject(authorizedLocked("users/me/profile")).getString("id")!=account)throw ApiError(403)
+        if(JSONObject(authorizedLocked("users/me/profile")).getString("id")!=account)throw AccountChanged()
         authorizedLocked(path,method,body)
     }}
     suspend fun hasSession():Boolean=withContext(Dispatchers.IO){lock.withLock{sessions.read()!=null}}

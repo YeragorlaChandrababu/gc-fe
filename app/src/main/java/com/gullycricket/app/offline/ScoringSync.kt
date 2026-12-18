@@ -5,6 +5,7 @@ import androidx.work.*
 import com.gullycricket.app.BuildConfig
 import com.gullycricket.app.data.ApiClient
 import com.gullycricket.app.data.ApiError
+import com.gullycricket.app.data.AccountChanged
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -20,6 +21,7 @@ class ScoringSync private constructor(context:Context) {
     private val mutex=Mutex()
     private val origin=BuildConfig.API_URL
     private fun path(org:String,match:String)="organizations/"+UUID.fromString(org)+"/matches/"+UUID.fromString(match)
+    suspend fun hasPending(account:String):Boolean=dao.pendingMatches(origin,account).isNotEmpty()
     suspend fun local(account:String,match:String):LocalScore?=dao.local(origin,account,match)
     suspend fun prepare(account:String,org:String,match:String,reason:String?=null):JSONObject=mutex.withLock {
         val p=path(org,match)
@@ -117,6 +119,7 @@ class ScoreSyncWorker(context:Context,params:WorkerParameters):CoroutineWorker(c
         // Conflict is retained in Room; do not retry a rejected batch automatically.
         Result.success()
     }catch(e:CancellationException){throw e}
+    catch(_:AccountChanged){Result.success()}
     catch(e:ApiError){if(e.status==401)Result.success() else Result.retry()}
     catch(_:Exception){Result.retry()}
 }
