@@ -140,6 +140,7 @@ private enum class Tab(val label:String) { MATCHES("Matches"),TOURNAMENTS("Event
     }
 }
 @Composable private fun Clubs(vm:CricketViewModel,s:CricketState,signIn:()->Unit){
+    if(s.account!=null && s.workspace!=null){WorkspaceScreen(vm,s);return}
     var name by remember{mutableStateOf("")}
     var kind by remember{mutableStateOf("CLUB")}
     var expanded by remember{mutableStateOf(false)}
@@ -150,7 +151,7 @@ private enum class Tab(val label:String) { MATCHES("Matches"),TOURNAMENTS("Event
             Button(onClick=signIn){Text("Sign in or register")}
         }}} else {
             item{TextButton(onClick=vm::refreshAccount,enabled=!s.busy){Text("Refresh organizations")}}
-            items(s.organizations,key={it.id}){o->OutlinedCard(Modifier.fillMaxWidth()){Column(Modifier.padding(12.dp)){
+            items(s.organizations,key={it.id}){o->OutlinedCard(onClick={vm.openOrganization(o)},enabled=!s.busy,modifier=Modifier.fillMaxWidth()){Column(Modifier.padding(12.dp)){
                 Text(o.name,style=MaterialTheme.typography.titleMedium)
                 Text(o.kind.replace('_',' ')+" · "+o.role,style=MaterialTheme.typography.labelMedium)
             }}}

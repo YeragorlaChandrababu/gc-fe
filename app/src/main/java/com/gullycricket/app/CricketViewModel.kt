@@ -18,7 +18,7 @@ data class Account(val name:String,val email:String,val username:String,val them
 data class CricketState(val busy:Boolean=false,val account:Account?=null,val restoring:Boolean=true,
     val message:String?=null,val error:String?=null,val matches:List<PublicMatch> = emptyList(),
     val filter:String="LIVE",val organizations:List<Organization> = emptyList(),val theme:String="SYSTEM",
-    val detail:JSONObject?=null,val publicTournaments:List<JSONObject> = emptyList())
+    val detail:JSONObject?=null,val publicTournaments:List<JSONObject> = emptyList(),val workspace:Workspace?=null)
 
 class CricketViewModel(app:Application):AndroidViewModel(app) {
     private val prefs=app.getSharedPreferences("appearance",Context.MODE_PRIVATE)
@@ -49,7 +49,7 @@ class CricketViewModel(app:Application):AndroidViewModel(app) {
             try{block()}catch(e:Exception){
                 if(e is CancellationException)throw e
                 val session=try{api.hasSession()}catch(_:Exception){false}
-                mutable.update{it.copy(error=describe(e),account=if(session)it.account else null,organizations=if(session)it.organizations else emptyList())}
+                mutable.update{it.copy(error=describe(e),account=if(session)it.account else null,organizations=if(session)it.organizations else emptyList(),workspace=if(session)it.workspace else null)}
             }finally{mutable.update{it.copy(busy=false)}}
         }
     }
@@ -85,7 +85,7 @@ class CricketViewModel(app:Application):AndroidViewModel(app) {
     }
     fun logout()=run {
         val revoked=api.logout()
-        mutable.update{it.copy(account=null,organizations=emptyList(),message=if(revoked)"Signed out." else "Signed out locally. The server session could not be confirmed revoked.")}
+        mutable.update{it.copy(account=null,organizations=emptyList(),workspace=null,message=if(revoked)"Signed out." else "Signed out locally. The server session could not be confirmed revoked.")}
     }
     fun refreshAccount()=run{if(api.hasSession()){loadAccount();loadOrganizations()}}
     fun refreshMatches(filter:String=mutable.value.filter)=run {
@@ -115,6 +115,65 @@ class CricketViewModel(app:Application):AndroidViewModel(app) {
     fun saveProfile(name:String,bio:String)=run {
         api.authorized("users/me/profile","PUT",JSONObject().put("displayName",name.trim()).put("bio",bio).put("theme",mutable.value.theme))
         loadAccount();mutable.update{it.copy(message="Profile saved.")}
+    }
+    private suspend fun loadWorkspace(w:Workspace,append:Boolean=false) {
+        val paged=w.page !in setOf(WorkspacePage.SQUADS,WorkspacePage.SQUAD_PLAYERS)
+        val offset=if(append)w.offset+50 else 0
+        val rows=jsonRows(api.authorized(workspacePath(w)+(if(paged)"?limit=50&offset=$offset" else "")))
+        val base="organizations/"+safeId(w.org.id)
+        val choices=when(w.page){
+            WorkspacePage.ROSTER->allRows(base+"/players")
+            WorkspacePage.SQUAD_PLAYERS->allRows(base+"/teams/"+safeId(requireNotNull(w.teamId))+"/roster")
+            else->emptyList()
+        }
+        mutable.update{it.copy(workspace=w.copy(rows=if(append)w.rows+rows else rows,choices=choices,offset=offset,more=paged && rows.size==50))}
+    }
+    private suspend fun allRows(path:String):List<JSONObject> {
+        val result=mutableListOf<JSONObject>()
+        for(offset in 0..450 step 50){
+            val page=jsonRows(api.authorized(path+"?limit=50&offset="+offset))
+            result.addAll(page)
+            if(page.size<50)break
+        }
+        return result
+    }
+    fun openOrganization(o:Organization)=run{loadWorkspace(Workspace(o))}
+    fun workspacePage(page:WorkspacePage)=run{
+        val w=mutable.value.workspace?:return@run
+        loadWorkspace(Workspace(w.org,page))
+    }
+    fun workspaceTeam(id:String,name:String,page:WorkspacePage)=run{
+        val w=mutable.value.workspace?:return@run
+        require(page in setOf(WorkspacePage.ROSTER,WorkspacePage.SQUADS))
+        loadWorkspace(Workspace(w.org,page,teamId=safeId(id),teamName=name))
+    }
+    fun workspaceSquad(id:String,name:String)=run{
+        val w=mutable.value.workspace?:return@run
+        loadWorkspace(w.copy(page=WorkspacePage.SQUAD_PLAYERS,squadId=safeId(id),squadName=name))
+    }
+    fun workspaceBack()=run{
+        val w=mutable.value.workspace?:return@run
+        when(w.page){
+            WorkspacePage.SQUAD_PLAYERS->loadWorkspace(w.copy(page=WorkspacePage.SQUADS,squadId=null,squadName=null))
+            WorkspacePage.ROSTER,WorkspacePage.SQUADS->loadWorkspace(Workspace(w.org,WorkspacePage.TEAMS))
+            else->mutable.update{it.copy(workspace=null)}
+        }
+    }
+    fun refreshWorkspace(more:Boolean=false)=run{mutable.value.workspace?.let{loadWorkspace(it,more)}}
+    fun workspaceWrite(action:String,body:JSONObject,id:String?=null)=run{
+        val w=mutable.value.workspace?:return@run
+        val base="organizations/"+safeId(w.org.id)
+        val path=when(action){
+            "claim"->base+"/players/"+safeId(requireNotNull(id))+"/claims"
+            "review"->base+"/player-claims/"+safeId(requireNotNull(id))+"/review"
+            "invite"->base+"/invitations"
+            "remove"->workspacePath(w)+"/"+safeId(requireNotNull(id))
+            else->workspacePath(w)
+        }
+        val method=when(action){"remove"->"DELETE";"selection"->"PUT";else->"POST"}
+        api.authorized(path,method,if(method=="DELETE")null else body)
+        loadWorkspace(w)
+        mutable.update{it.copy(message="Saved successfully.")}
     }
     fun dismiss(){mutable.update{it.copy(message=null,error=null)}}
 }
