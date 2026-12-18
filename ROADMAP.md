@@ -11,3 +11,5 @@
 Initial Compose shell committed; builds and feature implementation remain pending.
 
 Batch 10: HTTPS API client, encrypted Keystore session persistence and serialized token refresh. Native account/public UI follows; device and server integration verification pending.
+
+Batch 10: connected Compose match center with filters and aggregate scorecard, public tournament list, native login/register/verify/resend/recovery/reset, account and organization listing/creation, local theme switch and session logout. Real backend URL, live device tests, server-backed profile editing, notifications, management detail screens, Room, WorkManager, WebSockets and scoring UI remain pending.

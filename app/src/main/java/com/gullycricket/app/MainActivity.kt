@@ -7,60 +7,202 @@ import androidx.activity.enableEdgeToEdge
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Home
+import androidx.compose.material.icons.filled.List
+import androidx.compose.material.icons.filled.Person
+import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material3.*
-import androidx.compose.runtime.Composable
+import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.lifecycle.viewmodel.compose.viewModel
+import com.gullycricket.app.data.PublicMatch
+import org.json.JSONObject
 
-class MainActivity : ComponentActivity() {
-    override fun onCreate(savedInstanceState: Bundle?) {
+class MainActivity:ComponentActivity() {
+    override fun onCreate(savedInstanceState:Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
-        setContent { CricketTheme { HomeScreen() } }
+        setContent {
+            val vm:CricketViewModel=viewModel()
+            val s by vm.state.collectAsStateWithLifecycle()
+            CricketTheme(s.theme){CricketApp(vm,s)}
+        }
     }
 }
-
-@Composable
-private fun CricketTheme(content: @Composable () -> Unit) {
-    val colors = if (isSystemInDarkTheme()) darkColorScheme(
-        primary = Color(0xFF91D5AA), secondary = Color(0xFFBACDC0)
-    ) else lightColorScheme(
-        primary = Color(0xFF176B43), secondary = Color(0xFF466454)
-    )
-    MaterialTheme(colorScheme = colors, content = content)
+@Composable private fun CricketTheme(theme:String,content:@Composable ()->Unit) {
+    val dark=theme=="DARK" || (theme=="SYSTEM" && isSystemInDarkTheme())
+    val colors=if(dark)darkColorScheme(primary=Color(0xFF91D5AA),secondary=Color(0xFFB4CEBE),tertiary=Color(0xFFF0C16D))
+        else lightColorScheme(primary=Color(0xFF176B43),secondary=Color(0xFF466454),tertiary=Color(0xFF805800))
+    MaterialTheme(colorScheme=colors,content=content)
 }
-
+private enum class Tab(val label:String) { MATCHES("Matches"),TOURNAMENTS("Events"),CLUBS("Clubs"),ACCOUNT("Account") }
 @OptIn(ExperimentalMaterial3Api::class)
-@Composable
-private fun HomeScreen() {
-    Scaffold(topBar = { TopAppBar(title = { Text(stringResource(R.string.app_name)) }) }) { insets ->
-        LazyColumn(
-            modifier = Modifier.fillMaxSize().padding(insets),
-            contentPadding = PaddingValues(16.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp)
-        ) {
-            item {
-                Text(stringResource(R.string.home_title), style = MaterialTheme.typography.headlineMedium)
-                Spacer(Modifier.height(6.dp))
-                Text(stringResource(R.string.home_description), color = MaterialTheme.colorScheme.onSurfaceVariant)
-            }
-            item {
-                Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.secondaryContainer)) {
-                    Text(stringResource(R.string.foundation_notice), modifier = Modifier.padding(16.dp))
-                }
-            }
-            items(4) { index ->
-                val names = listOf(R.string.matches, R.string.teams, R.string.tournaments, R.string.players)
-                OutlinedCard(Modifier.fillMaxWidth()) {
-                    Column(Modifier.padding(16.dp)) {
-                        Text(stringResource(names[index]), style = MaterialTheme.typography.titleMedium)
-                        Text(stringResource(R.string.coming_soon), style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant)
-                    }
-                }
+@Composable private fun CricketApp(vm:CricketViewModel,s:CricketState) {
+    var tab by rememberSaveable{mutableStateOf(Tab.MATCHES)}
+    val snack=remember{SnackbarHostState()}
+    LaunchedEffect(s.message,s.error){val text=s.error?:s.message;if(text!=null){snack.showSnackbar(text);vm.dismiss()}}
+    Scaffold(topBar={
+        TopAppBar(title={Column{Text("Gully Cricket",style=MaterialTheme.typography.titleLarge)
+            Text(if(s.account==null)"Public cricket" else "Welcome, "+s.account.name,style=MaterialTheme.typography.labelMedium,color=MaterialTheme.colorScheme.onSurfaceVariant)}})
+    },snackbarHost={SnackbarHost(snack)},bottomBar={
+        NavigationBar {
+            Tab.entries.forEach{t->
+                NavigationBarItem(selected=tab==t,onClick={
+                    if(tab!=t){tab=t;vm.closeDetail();when(t){Tab.MATCHES->vm.refreshMatches();Tab.TOURNAMENTS->vm.tournaments();Tab.CLUBS->vm.refreshAccount();Tab.ACCOUNT->Unit}}
+                },icon={Icon(when(t){Tab.MATCHES->Icons.Default.Home;Tab.TOURNAMENTS->Icons.Default.List;Tab.CLUBS->Icons.Default.Person;Tab.ACCOUNT->Icons.Default.Settings},null)},label={Text(t.label)})
             }
         }
+    }){insets->
+        Column(Modifier.fillMaxSize().padding(insets)){
+            if(s.busy || s.restoring)LinearProgressIndicator(Modifier.fillMaxWidth())
+            when(tab){
+                Tab.MATCHES->Matches(vm,s)
+                Tab.TOURNAMENTS->Tournaments(vm,s)
+                Tab.CLUBS->Clubs(vm,s){tab=Tab.ACCOUNT}
+                Tab.ACCOUNT->if(s.account==null)AuthScreen(vm,s.busy || s.restoring) else AccountScreen(vm,s)
+            }
+        }
+    }
+}
+@Composable private fun Section(title:String,subtitle:String?=null) {
+    Text(title,style=MaterialTheme.typography.headlineSmall)
+    if(subtitle!=null)Text(subtitle,style=MaterialTheme.typography.bodySmall,color=MaterialTheme.colorScheme.onSurfaceVariant)
+}
+@Composable private fun MatchCard(m:PublicMatch,enabled:Boolean,onClick:()->Unit) {
+    OutlinedCard(onClick=onClick,enabled=enabled,modifier=Modifier.fillMaxWidth()) {
+        Column(Modifier.padding(12.dp),verticalArrangement=Arrangement.spacedBy(4.dp)){
+            Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.SpaceBetween){
+                Text(m.format,style=MaterialTheme.typography.labelMedium)
+                Text(m.status.replace('_',' '),style=MaterialTheme.typography.labelMedium,color=MaterialTheme.colorScheme.primary)
+            }
+            Text(m.home,style=MaterialTheme.typography.titleMedium)
+            Text("vs "+m.away,style=MaterialTheme.typography.titleMedium)
+            Text(m.venue,style=MaterialTheme.typography.bodySmall)
+        }
+    }
+}
+@Composable private fun Matches(vm:CricketViewModel,s:CricketState) {
+    val detail=s.detail
+    if(detail!=null){ScoreDetail(detail){vm.closeDetail()};return}
+    LazyColumn(Modifier.fillMaxSize(),contentPadding=PaddingValues(12.dp),verticalArrangement=Arrangement.spacedBy(8.dp)){
+        item{Section("Match center","Browse public matches without an account.")}
+        item{Row(horizontalArrangement=Arrangement.spacedBy(6.dp)){
+            listOf("LIVE" to "Live","UPCOMING" to "Upcoming","RESULTS" to "Results").forEach{(key,label)->
+                FilterChip(selected=s.filter==key,onClick={vm.refreshMatches(key)},enabled=!s.busy && !s.restoring,label={Text(label)})
+            }
+        }}
+        item{TextButton(onClick={vm.refreshMatches()},enabled=!s.busy && !s.restoring){Text("Refresh matches")}}
+        if(s.matches.isEmpty() && !s.busy)item{Text("No matches loaded for this category.")}
+        items(s.matches,key={it.id}){m->MatchCard(m,!s.busy){vm.match(m.id)}}
+    }
+}
+@Composable private fun ScoreDetail(o:JSONObject,back:()->Unit) {
+    val match=o.optJSONObject("match")
+    val innings=o.optJSONArray("innings")
+    LazyColumn(Modifier.fillMaxSize(),contentPadding=PaddingValues(12.dp),verticalArrangement=Arrangement.spacedBy(8.dp)){
+        item{TextButton(onClick=back){Text("Back to matches")}}
+        item{Section(match?.optString("home").orEmpty()+" vs "+match?.optString("away").orEmpty(),match?.optString("status")?.replace('_',' '))}
+        items(innings?.length()?:0){i->
+            val a=innings!!.getJSONObject(i)
+            val balls=a.optInt("legalBalls")
+            Card(Modifier.fillMaxWidth()){Column(Modifier.padding(12.dp)){
+                Text(a.optString("battingTeam"),style=MaterialTheme.typography.titleMedium)
+                Text(a.optInt("runs").toString()+"/"+a.optInt("wickets"),style=MaterialTheme.typography.headlineLarge)
+                Text("Overs "+balls/6+"."+balls%6)
+                if(!a.isNull("target"))Text("Target "+a.optInt("target"))
+            }}
+        }
+        val result=o.optJSONObject("result")
+        if(result!=null)item{Text(if(result.optString("outcome")=="TIE")"Match tied" else result.optString("winner")+" won by "+result.optInt("margin")+" "+result.optString("marginUnit").lowercase())}
+    }
+}
+@Composable private fun Tournaments(vm:CricketViewModel,s:CricketState){
+    LazyColumn(Modifier.fillMaxSize(),contentPadding=PaddingValues(12.dp),verticalArrangement=Arrangement.spacedBy(8.dp)){
+        item{Section("Tournaments","Explore published competitions.")}
+        item{TextButton(onClick=vm::tournaments,enabled=!s.busy && !s.restoring){Text("Refresh tournaments")}}
+        if(s.publicTournaments.isEmpty() && !s.busy)item{Text("No tournaments loaded.")}
+        items(s.publicTournaments){t->OutlinedCard(Modifier.fillMaxWidth()){Column(Modifier.padding(12.dp)){
+            Text(t.optString("name"),style=MaterialTheme.typography.titleMedium)
+            Text(t.optString("season")+" · "+t.optString("format"))
+            Text(t.optString("competition_type").replace('_',' '),style=MaterialTheme.typography.labelMedium)
+            Text(t.optString("status").replace('_',' '),color=MaterialTheme.colorScheme.primary)
+        }}}
+    }
+}
+@Composable private fun Clubs(vm:CricketViewModel,s:CricketState,signIn:()->Unit){
+    var name by remember{mutableStateOf("")}
+    var kind by remember{mutableStateOf("CLUB")}
+    var expanded by remember{mutableStateOf(false)}
+    LazyColumn(Modifier.fillMaxSize(),contentPadding=PaddingValues(12.dp),verticalArrangement=Arrangement.spacedBy(8.dp)){
+        item{Section("My organizations","Manage your cricket community.")}
+        if(s.account==null)item{Card(Modifier.fillMaxWidth()){Column(Modifier.padding(12.dp)){
+            Text("Sign in to create organizations, manage teams and score matches.")
+            Button(onClick=signIn){Text("Sign in or register")}
+        }}} else {
+            item{TextButton(onClick=vm::refreshAccount,enabled=!s.busy){Text("Refresh organizations")}}
+            items(s.organizations,key={it.id}){o->OutlinedCard(Modifier.fillMaxWidth()){Column(Modifier.padding(12.dp)){
+                Text(o.name,style=MaterialTheme.typography.titleMedium)
+                Text(o.kind.replace('_',' ')+" · "+o.role,style=MaterialTheme.typography.labelMedium)
+            }}}
+            item{HorizontalDivider();Text("Create organization",style=MaterialTheme.typography.titleMedium)}
+            item{OutlinedTextField(name,{name=it},label={Text("Organization name")},singleLine=true,modifier=Modifier.fillMaxWidth())}
+            item{Box{OutlinedButton(onClick={expanded=true}){Text(kind.replace('_',' '))}
+                DropdownMenu(expanded,{expanded=false}){listOf("CLUB","ACADEMY","ASSOCIATION","CORPORATE","LOCAL_GROUP","ORGANIZER","INDEPENDENT_TEAM").forEach{value->DropdownMenuItem(text={Text(value.replace('_',' '))},onClick={kind=value;expanded=false})}}
+            }}
+            item{Button(onClick={vm.createOrganization(name,kind)},enabled=!s.busy && name.isNotBlank() && name.length<=120){Text("Create organization")}}
+        }
+    }
+}
+private enum class AuthMode(val label:String){LOGIN("Sign in"),REGISTER("Register"),VERIFY("Verify email"),RESEND("Resend verification"),FORGOT("Forgot password"),RESET("Reset password")}
+@Composable private fun AuthScreen(vm:CricketViewModel,busy:Boolean){
+    var mode by rememberSaveable{mutableStateOf(AuthMode.LOGIN)}
+    var identifier by remember{mutableStateOf("")};var name by remember{mutableStateOf("")}
+    var email by remember{mutableStateOf("")};var password by remember{mutableStateOf("")}
+    var token by remember{mutableStateOf("")}
+    fun switch(next:AuthMode){mode=next;password="";token=""}
+    LazyColumn(Modifier.fillMaxSize(),contentPadding=PaddingValues(16.dp),verticalArrangement=Arrangement.spacedBy(8.dp)){
+        item{Section(mode.label,"Your cricket account")}
+        if(mode in setOf(AuthMode.LOGIN,AuthMode.REGISTER))item{OutlinedTextField(identifier,{identifier=it},label={Text(if(mode==AuthMode.LOGIN)"Username or email" else "Username")},singleLine=true,modifier=Modifier.fillMaxWidth())}
+        if(mode==AuthMode.REGISTER)item{OutlinedTextField(name,{name=it},label={Text("Display name")},singleLine=true,modifier=Modifier.fillMaxWidth())}
+        if(mode in setOf(AuthMode.REGISTER,AuthMode.RESEND,AuthMode.FORGOT))item{OutlinedTextField(email,{email=it},label={Text("Email address")},singleLine=true,keyboardOptions=KeyboardOptions(keyboardType=KeyboardType.Email),modifier=Modifier.fillMaxWidth())}
+        if(mode in setOf(AuthMode.VERIFY,AuthMode.RESET))item{OutlinedTextField(token,{token=it},label={Text("Email code")},singleLine=true,modifier=Modifier.fillMaxWidth())}
+        if(mode in setOf(AuthMode.LOGIN,AuthMode.REGISTER,AuthMode.RESET))item{OutlinedTextField(password,{password=it},label={Text("Password")},visualTransformation=PasswordVisualTransformation(),keyboardOptions=KeyboardOptions(keyboardType=KeyboardType.Password),singleLine=true,modifier=Modifier.fillMaxWidth(),supportingText={if(mode!=AuthMode.LOGIN)Text("12–128 characters")})}
+        item{
+            val valid=when(mode){
+                AuthMode.LOGIN->identifier.isNotBlank() && password.isNotEmpty()
+                AuthMode.REGISTER->identifier.matches(Regex("[A-Za-z0-9_]{3,64}")) && email.isNotBlank() && name.isNotBlank() && password.length in 12..128
+                AuthMode.VERIFY->token.trim().length==43
+                AuthMode.RESEND,AuthMode.FORGOT->email.isNotBlank()
+                AuthMode.RESET->token.trim().length==43 && password.length in 12..128
+            }
+            Button(onClick={
+                when(mode){AuthMode.LOGIN->vm.login(identifier,password);AuthMode.REGISTER->vm.register(identifier,email,name,password);AuthMode.VERIFY->vm.verify(token);AuthMode.RESEND->vm.emailAction("resend-verification",email);AuthMode.FORGOT->vm.emailAction("forgot-password",email);AuthMode.RESET->vm.reset(token,password)}
+                password="";token=""
+            },enabled=!busy && valid,modifier=Modifier.fillMaxWidth()){Text(mode.label)}
+        }
+        items(AuthMode.entries.filter{it!=mode}){m->TextButton(onClick={switch(m)},enabled=!busy){Text(m.label)}}
+    }
+}
+@Composable private fun AccountScreen(vm:CricketViewModel,s:CricketState){
+    val a=s.account?:return
+    LazyColumn(Modifier.fillMaxSize(),contentPadding=PaddingValues(12.dp),verticalArrangement=Arrangement.spacedBy(8.dp)){
+        item{Section(a.name,a.email);Text("@"+a.username,style=MaterialTheme.typography.labelMedium)}
+        item{HorizontalDivider();Text("Appearance",style=MaterialTheme.typography.titleMedium)}
+        items(listOf("SYSTEM" to "System default","LIGHT" to "Light","DARK" to "Dark")){(key,label)->
+            Row(verticalAlignment=Alignment.CenterVertically){RadioButton(selected=s.theme==key,onClick={vm.theme(key)});Text(label)}
+        }
+        item{Text("Theme is saved on this device.",style=MaterialTheme.typography.bodySmall)}
+        item{OutlinedButton(onClick=vm::refreshAccount,enabled=!s.busy){Text("Refresh account")}}
+        item{Button(onClick=vm::logout,enabled=!s.busy){Text("Sign out")}}
     }
 }
