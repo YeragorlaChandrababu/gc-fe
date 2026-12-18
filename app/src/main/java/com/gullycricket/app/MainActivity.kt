@@ -69,6 +69,8 @@ private enum class Tab(val label:String) { MATCHES("Matches"),TOURNAMENTS("Event
     }){insets->
         Column(Modifier.fillMaxSize().padding(insets)){
             if(s.busy || s.restoring)LinearProgressIndicator(Modifier.fillMaxWidth())
+            if(s.insights!=null && s.account!=null){InsightsScreen(vm,s);return@Column}
+            if(s.awards!=null && s.account!=null){AwardsScreen(vm,s);return@Column}
             when(tab){
                 Tab.MATCHES->Matches(vm,s)
                 Tab.TOURNAMENTS->Tournaments(vm,s)

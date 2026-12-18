@@ -33,3 +33,5 @@ Batch 14: exact event-history reconciliation verifies UUID, revision and deliver
 Batch 14 live reads: authenticated WebSocket score snapshots for private match detail, revision filtering, lifecycle cancellation and bounded reconnect backoff. Anonymous scorecard polls public REST every 10 seconds while visible. Scoring journal is isolated from spectator updates. Live device/server transport verification remains pending.
 
 Batch 14 tournaments: Android organization tournament workspace, creation, seeded team/squad entry, review, fixture generation/scheduling/replays, match history, standings, knockout advance, league finish, visibility and public fixture detail. Public detail first 50 fixtures, no graphical bracket yet. Backend validates all permissions and lifecycle rules. Real device verification pending.
+
+Batch 15: player/team statistics, format filtering, leaderboards with comparison bars, tournament leaders, scoped search, match history and audited award management UI. History is all formats; award eligibility remains server validated. No global player search or public private statistics.

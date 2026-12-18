@@ -1,0 +1,95 @@
+package com.gullycricket.app
+
+import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.unit.dp
+import org.json.JSONObject
+
+private fun JSONObject.value(key:String)=if(isNull(key))"—" else optString(key)
+@Composable private fun MetricCard(title:String,data:JSONObject,fields:List<Pair<String,String>>){
+    OutlinedCard(Modifier.fillMaxWidth()){Column(Modifier.padding(12.dp),verticalArrangement=Arrangement.spacedBy(10.dp)){
+        Text(title,style=MaterialTheme.typography.titleMedium)
+        fields.chunked(3).forEach{row->Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.spacedBy(8.dp)){
+            row.forEach{(label,key)->Column(Modifier.weight(1f)){
+                Text(data.value(key),style=MaterialTheme.typography.titleLarge)
+                Text(label,style=MaterialTheme.typography.labelSmall)
+            }}
+        }}
+    }}
+}
+@Composable internal fun InsightsScreen(vm:CricketViewModel,s:CricketState){
+    val i=s.insights?:return
+    var search by remember(i.kind,i.org){mutableStateOf(i.query)}
+    BackHandler(enabled=!s.busy){vm.closeInsights()}
+    LazyColumn(Modifier.fillMaxSize(),contentPadding=PaddingValues(12.dp),verticalArrangement=Arrangement.spacedBy(8.dp)){
+        item{TextButton(onClick=vm::closeInsights,enabled=!s.busy){Text("Back")}}
+        item{Text(i.title,style=MaterialTheme.typography.headlineSmall);Text("Approved match results only",style=MaterialTheme.typography.labelMedium)}
+        if(i.kind!="SEARCH")item{Choice("Format",i.format,listOf("" to "All formats")+listOf("T5","T10","T20","ODI","CUSTOM").map{it to it}){if(!s.busy)vm.filterInsights(format=it)}}
+        when(i.kind){
+            "PLAYER"->{
+                val d=i.stats
+                if(d!=null){
+                    item{MetricCard("Batting",d,listOf("Matches" to "matches","Innings" to "battingInnings","Runs" to "runs","Highest" to "highest","Average" to "battingAverage","Strike rate" to "strikeRate","50s" to "fifties","100s" to "hundreds","Not outs" to "notOuts","Fours" to "fours","Sixes" to "sixes","Balls" to "ballsFaced"))}
+                    item{MetricCard("Bowling",d,listOf("Wickets" to "wickets","Economy" to "economy","Average" to "bowlingAverage","Strike rate" to "bowlingStrikeRate","Runs conceded" to "runsConceded","Legal balls" to "legalBalls","Wides" to "wides","No balls" to "noBalls"))}
+                }
+                item{Text("Recent match history (all formats)",style=MaterialTheme.typography.titleMedium)}
+                items(i.history){r->OutlinedCard(Modifier.fillMaxWidth()){Column(Modifier.padding(10.dp)){
+                    Text(r.optString("scheduled_start"),style=MaterialTheme.typography.labelMedium)
+                    Text(r.optString("format")+" · "+human(r.optString("outcome")))
+                    Text("Bat: "+r.value("runs")+" ("+r.value("balls_faced")+") · Bowl: "+r.value("wickets")+" wickets")
+                }}}
+            }
+            "TEAM"->i.stats?.let{d->item{MetricCard("Team performance",d,listOf("Played" to "played","Won" to "won","Lost" to "lost","Tied" to "tied","Win %" to "winPercentage"))}}
+            "LEADERS"->{
+                item{Choice("Leaderboard",i.metric,listOf("RUNS" to "Most runs","WICKETS" to "Most wickets","FOURS" to "Most fours","SIXES" to "Most sixes")){if(!s.busy)vm.filterInsights(metric=it)}}
+                val key=i.metric.lowercase();val max=i.rows.maxOfOrNull{it.optDouble(key,0.0)}?.coerceAtLeast(1.0)?:1.0
+                items(i.rows,key={it.getString("playerId")}){r->
+                    OutlinedCard(onClick={vm.openInsights("PLAYER",r.getString("playerId"),r.optString("name"),i.tournament)},enabled=!s.busy,modifier=Modifier.fillMaxWidth()){
+                        Column(Modifier.padding(10.dp),verticalArrangement=Arrangement.spacedBy(4.dp)){
+                            Row{Text(r.optString("name"),Modifier.weight(1f),style=MaterialTheme.typography.titleMedium);Text(r.value(key))}
+                            LinearProgressIndicator(progress={(r.optDouble(key,0.0)/max).toFloat().coerceIn(0f,1f)},modifier=Modifier.fillMaxWidth())
+                            Text(r.optLong("matches").toString()+" matches",style=MaterialTheme.typography.labelSmall)
+                        }
+                    }
+                }
+            }
+            "SEARCH"->{
+                item{CompactField(search,{search=it},"Player or team name");Button(onClick={vm.filterInsights(query=search)},enabled=!s.busy && search.trim().length in 2..120){Text("Search")}}
+                item{Text("Players",style=MaterialTheme.typography.titleMedium)}
+                items(i.rows){r->TextButton(onClick={vm.openInsights("PLAYER",r.getString("id"),r.optString("display_name"))},enabled=!s.busy){Text(r.optString("display_name"))}}
+                item{Text("Teams",style=MaterialTheme.typography.titleMedium)}
+                items(i.teams){r->TextButton(onClick={vm.openInsights("TEAM",r.getString("id"),r.optString("name"))},enabled=!s.busy){Text(r.optString("name"))}}
+            }
+        }
+        if(i.more)item{OutlinedButton(onClick={vm.filterInsights(more=true)},enabled=!s.busy){Text("Load more")}}
+    }
+}
+@Composable internal fun AwardsScreen(vm:CricketViewModel,s:CricketState){
+    val a=s.awards?:return
+    var player by remember(a.id){mutableStateOf("")}
+    var reason by remember(a.id){mutableStateOf("")}
+    var revoke by remember(a.id){mutableStateOf<String?>(null)}
+    val active=a.rows.any{it.isNull("revoked_at")}
+    BackHandler(enabled=!s.busy){vm.closeAwards()}
+    LazyColumn(Modifier.fillMaxSize(),contentPadding=PaddingValues(12.dp),verticalArrangement=Arrangement.spacedBy(8.dp)){
+        item{TextButton(onClick=vm::closeAwards,enabled=!s.busy){Text("Back")}}
+        item{Text(if(a.kind=="matches")"Player of the Match" else "Player of the Tournament",style=MaterialTheme.typography.headlineSmall)}
+        items(a.rows){r->OutlinedCard(Modifier.fillMaxWidth()){Column(Modifier.padding(12.dp)){
+            Text(r.optString("display_name"),style=MaterialTheme.typography.titleMedium)
+            Text(r.optString("reason"));Text(if(r.isNull("revoked_at"))"Active award" else "Revoked: "+r.optString("revocation_reason"))
+            if(a.admin && r.isNull("revoked_at"))TextButton(onClick={revoke=r.getString("id");reason=""},enabled=!s.busy){Text("Revoke")}
+        }}}
+        if(a.admin && !active)item{
+            Choice("Player",player,a.players.map{it.getString("id") to it.optString("display_name")}){player=it}
+            CompactField(reason,{reason=it},"Award reason")
+            Text("Only finalized match participants are eligible. Server validates selection.",style=MaterialTheme.typography.bodySmall)
+            Button(onClick={vm.saveAward(player,reason)},enabled=!s.busy && player.isNotEmpty() && reason.isNotBlank() && reason.length<=500){Text("Grant award")}
+        }
+    }
+    revoke?.let{id->AlertDialog(onDismissRequest={revoke=null},title={Text("Revoke award")},text={CompactField(reason,{reason=it},"Reason")},confirmButton={Button(onClick={vm.saveAward("",reason,id);revoke=null},enabled=!s.busy && reason.isNotBlank() && reason.length<=500){Text("Confirm")}},dismissButton={TextButton(onClick={revoke=null}){Text("Cancel")}})}
+}

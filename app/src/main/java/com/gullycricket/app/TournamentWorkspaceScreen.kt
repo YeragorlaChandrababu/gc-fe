@@ -37,6 +37,7 @@ private fun choices(rows:List<JSONObject>)=rows.map{it.getString("id") to it.opt
             val status=d.getString("status");val type=d.getString("competition_type")
             item{Text(d.getString("name"),style=MaterialTheme.typography.headlineSmall);Text(human(type)+" · "+human(status));Text(d.optString("format")+" · "+d.optInt("overs")+" overs")}
             item{Choice("Tournament section",page,(if(type=="KNOCKOUT")listOf("Entries","Fixtures") else listOf("Entries","Fixtures","Standings")).map{it to it}){page=it}}
+            item{Row{TextButton(onClick={vm.openInsights("LEADERS",title="Tournament leaders",tournament=d.getString("id"))},enabled=!s.busy){Text("Leaders")};TextButton(onClick={vm.openAwards("tournaments",d.getString("id"))},enabled=!s.busy){Text("Awards")}}}
             if(admin)item{OutlinedButton(onClick={action="Visibility"},enabled=!s.busy){Text(if(d.optString("visibility")=="PUBLIC")"Make private" else "Publish tournament")}}
             if(status=="REGISTRATION"){
                 item{Button(onClick={action="Register"},enabled=!s.busy){Text("Register team")}}

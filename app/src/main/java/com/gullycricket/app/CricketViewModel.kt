@@ -25,7 +25,7 @@ data class Account(val name:String,val email:String,val username:String,val them
 data class CricketState(val busy:Boolean=false,val account:Account?=null,val restoring:Boolean=true,
     val message:String?=null,val error:String?=null,val matches:List<PublicMatch> = emptyList(),
     val filter:String="LIVE",val organizations:List<Organization> = emptyList(),val theme:String="SYSTEM",
-    val detail:JSONObject?=null,val publicTournaments:List<JSONObject> = emptyList(),val workspace:Workspace?=null,val extras:AccountExtras=AccountExtras(),val matchWorkspace:MatchWorkspace=MatchWorkspace(),val recoverable:List<RecoverableMatch> = emptyList(),val offlineIdentity:Boolean=false,val tournamentWorkspace:TournamentWorkspace=TournamentWorkspace(),val publicTournamentDetail:JSONObject?=null)
+    val detail:JSONObject?=null,val publicTournaments:List<JSONObject> = emptyList(),val workspace:Workspace?=null,val extras:AccountExtras=AccountExtras(),val matchWorkspace:MatchWorkspace=MatchWorkspace(),val recoverable:List<RecoverableMatch> = emptyList(),val offlineIdentity:Boolean=false,val tournamentWorkspace:TournamentWorkspace=TournamentWorkspace(),val publicTournamentDetail:JSONObject?=null,val insights:Insights?=null,val awards:AwardPanel?=null)
 
 class CricketViewModel(app:Application):AndroidViewModel(app) {
     private val prefs=app.getSharedPreferences("appearance",Context.MODE_PRIVATE)
@@ -65,7 +65,7 @@ class CricketViewModel(app:Application):AndroidViewModel(app) {
             try{block()}catch(e:Exception){
                 if(e is CancellationException)throw e
                 val session=try{api.hasSession()}catch(_:Exception){false}
-                mutable.update{it.copy(error=describe(e),account=if(session)it.account else null,organizations=if(session)it.organizations else emptyList(),workspace=if(session)it.workspace else null,extras=if(session)it.extras else AccountExtras(),matchWorkspace=if(session)it.matchWorkspace else MatchWorkspace(),recoverable=if(session)it.recoverable else emptyList(),offlineIdentity=session && it.offlineIdentity,tournamentWorkspace=if(session)it.tournamentWorkspace else TournamentWorkspace())}
+                mutable.update{it.copy(error=describe(e),account=if(session)it.account else null,organizations=if(session)it.organizations else emptyList(),workspace=if(session)it.workspace else null,extras=if(session)it.extras else AccountExtras(),matchWorkspace=if(session)it.matchWorkspace else MatchWorkspace(),recoverable=if(session)it.recoverable else emptyList(),offlineIdentity=session && it.offlineIdentity,tournamentWorkspace=if(session)it.tournamentWorkspace else TournamentWorkspace(),insights=if(session)it.insights else null,awards=if(session)it.awards else null)}
             }finally{mutable.update{it.copy(busy=false)}}
         }
     }
@@ -131,7 +131,7 @@ class CricketViewModel(app:Application):AndroidViewModel(app) {
         val pending=if(account!=null)scoring.hasPending(account.id) else false
         if(pending)throw JournalConflict("Unsynchronized deliveries remain. Synchronize them before signing out.")
         val revoked=api.logout()
-        mutable.update{it.copy(account=null,organizations=emptyList(),workspace=null,extras=AccountExtras(),matchWorkspace=MatchWorkspace(),recoverable=emptyList(),offlineIdentity=false,tournamentWorkspace=TournamentWorkspace(),message=if(revoked)"Signed out." else "Signed out locally. The server session could not be confirmed revoked.")}
+        mutable.update{it.copy(account=null,organizations=emptyList(),workspace=null,extras=AccountExtras(),matchWorkspace=MatchWorkspace(),recoverable=emptyList(),offlineIdentity=false,tournamentWorkspace=TournamentWorkspace(),insights=null,awards=null,message=if(revoked)"Signed out." else "Signed out locally. The server session could not be confirmed revoked.")}
     }
     fun refreshAccount()=run{if(api.hasSession()){loadAccount();loadOrganizations()}}
     fun refreshMatches(filter:String=mutable.value.filter)=run {
@@ -251,13 +251,13 @@ class CricketViewModel(app:Application):AndroidViewModel(app) {
     fun revokeDevice(id:String,current:Boolean)=run{
         if(current && mutable.value.account?.let{scoring.hasPending(it.id)}==true)throw JournalConflict("Synchronize deliveries before revoking this device.")
         api.authorized("sessions/"+safeId(id),"DELETE")
-        if(current){api.logout();mutable.update{it.copy(account=null,organizations=emptyList(),workspace=null,extras=AccountExtras(),matchWorkspace=MatchWorkspace(),recoverable=emptyList(),offlineIdentity=false,tournamentWorkspace=TournamentWorkspace(),message="Device signed out.")}}
+        if(current){api.logout();mutable.update{it.copy(account=null,organizations=emptyList(),workspace=null,extras=AccountExtras(),matchWorkspace=MatchWorkspace(),recoverable=emptyList(),offlineIdentity=false,tournamentWorkspace=TournamentWorkspace(),insights=null,awards=null,message="Device signed out.")}}
         else loadExtras()
     }
     fun changePassword(current:String,replacement:String)=run{
         if(mutable.value.account?.let{scoring.hasPending(it.id)}==true)throw JournalConflict("Synchronize deliveries before changing password.")
         api.authorized("users/me/password","POST",JSONObject().put("currentPassword",current).put("newPassword",replacement))
-        api.logout();mutable.update{it.copy(account=null,organizations=emptyList(),workspace=null,extras=AccountExtras(),matchWorkspace=MatchWorkspace(),recoverable=emptyList(),offlineIdentity=false,tournamentWorkspace=TournamentWorkspace(),message="Password changed. Sign in again.")}
+        api.logout();mutable.update{it.copy(account=null,organizations=emptyList(),workspace=null,extras=AccountExtras(),matchWorkspace=MatchWorkspace(),recoverable=emptyList(),offlineIdentity=false,tournamentWorkspace=TournamentWorkspace(),insights=null,awards=null,message="Password changed. Sign in again.")}
     }
     fun followMatch(id:String,follow:Boolean)=run{
         api.authorized("users/me/followed-matches/"+safeId(id),if(follow)"PUT" else "DELETE")
@@ -519,5 +519,65 @@ class CricketViewModel(app:Application):AndroidViewModel(app) {
         mutable.update{it.copy(publicTournamentDetail=d)}
     }
     fun closePublicTournament(){mutable.update{it.copy(publicTournamentDetail=null)}}
+    private suspend fun fetchInsights(i:Insights,append:Boolean=false){
+        val base="organizations/"+safeId(i.org)
+        val offset=if(append)i.offset+50 else 0
+        val filters=(if(i.format.isNotBlank())"&format="+i.format.also{require(it in setOf("T5","T10","T20","ODI","CUSTOM"))}else "")+
+            (i.tournament?.let{"&tournament="+safeId(it)}?:"")
+        val next=when(i.kind){
+            "PLAYER","TEAM"->{
+                val path=base+"/"+(if(i.kind=="PLAYER")"players" else "teams")+"/"+safeId(requireNotNull(i.id))
+                val stats=JSONObject(api.authorized(path+"/statistics?"+filters.removePrefix("&")))
+                val history=if(i.kind=="PLAYER")jsonRows(api.authorized(path+"/match-history?limit=50&offset=$offset"))else emptyList()
+                i.copy(stats=stats,history=if(append)i.history+history else history,offset=offset,more=history.size==50)
+            }
+            "LEADERS"->{
+                require(i.metric in setOf("RUNS","WICKETS","FOURS","SIXES"))
+                val rows=jsonRows(api.authorized(base+"/leaderboards?metric="+i.metric+"&limit=50&offset=$offset"+filters))
+                i.copy(rows=if(append)i.rows+rows else rows,offset=offset,more=rows.size==50)
+            }
+            "SEARCH"->{
+                if(i.query.trim().length !in 2..120) i.copy(rows=emptyList(),teams=emptyList(),more=false)
+                else {
+                    val q=java.net.URLEncoder.encode(i.query.trim(),"UTF-8")
+                    val r=JSONObject(api.authorized(base+"/search?q=$q&limit=50&offset=$offset"))
+                    val players=jsonRows(r.getJSONArray("players").toString());val teams=jsonRows(r.getJSONArray("teams").toString())
+                    i.copy(rows=if(append)i.rows+players else players,teams=if(append)i.teams+teams else teams,offset=offset,more=players.size==50 || teams.size==50)
+                }
+            }
+            else->error("Unknown insight")
+        }
+        mutable.update{it.copy(insights=next)}
+    }
+    fun openInsights(kind:String,id:String?=null,title:String="Statistics",tournament:String?=null)=run{
+        val org=mutable.value.workspace?.org?.id?:return@run
+        fetchInsights(Insights(org,title,kind,id,tournament=tournament))
+    }
+    fun filterInsights(format:String?=null,metric:String?=null,query:String?=null,more:Boolean=false)=run{
+        val i=mutable.value.insights?:return@run
+        fetchInsights(i.copy(format=format?:i.format,metric=metric?:i.metric,query=query?:i.query),more)
+    }
+    fun closeInsights(){mutable.update{it.copy(insights=null)}}
+    private suspend fun fetchAwards(org:String,kind:String,id:String,admin:Boolean){
+        require(kind in setOf("matches","tournaments"))
+        val base="organizations/"+safeId(org)
+        val rows=jsonRows(api.authorized(base+"/"+kind+"/"+safeId(id)+"/awards"))
+        val players=if(admin)allRows(base+"/players")else emptyList()
+        mutable.update{it.copy(awards=AwardPanel(org,kind,id,admin,rows,players))}
+    }
+    fun openAwards(kind:String,id:String)=run{
+        val w=mutable.value.workspace?:return@run
+        fetchAwards(w.org.id,kind,id,w.org.role in setOf("OWNER","ADMIN"))
+    }
+    fun saveAward(player:String,reason:String,revoke:String?=null)=run{
+        val a=mutable.value.awards?:return@run
+        val base="organizations/"+safeId(a.org)
+        val body=JSONObject().put("reason",reason.trim())
+        val path=if(revoke==null){body.put("playerId",safeId(player));base+"/"+a.kind+"/"+safeId(a.id)+"/awards"}
+            else base+"/awards/"+safeId(revoke)+"/revoke"
+        api.authorized(path,"POST",body)
+        fetchAwards(a.org,a.kind,a.id,a.admin);mutable.update{it.copy(message="Award updated.")}
+    }
+    fun closeAwards(){mutable.update{it.copy(awards=null)}}
     fun dismiss(){mutable.update{it.copy(message=null,error=null)}}
 }

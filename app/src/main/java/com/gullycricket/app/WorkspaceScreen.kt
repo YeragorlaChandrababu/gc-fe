@@ -50,6 +50,7 @@ internal fun human(value:String)=value.replace('_',' ').lowercase().replaceFirst
         if(w.page in rootPages)item{Row(Modifier.horizontalScroll(rememberScrollState()),horizontalArrangement=Arrangement.spacedBy(6.dp)){
             rootPages.forEach{p->FilterChip(selected=w.page==p,onClick={vm.workspacePage(p)},enabled=!s.busy,label={Text(p.title)})}
         }}
+        if(w.page in rootPages)item{Row{TextButton(onClick={vm.openInsights("LEADERS",title="Leaderboards")},enabled=!s.busy){Text("Leaderboards")};TextButton(onClick={vm.openInsights("SEARCH",title="Search")},enabled=!s.busy){Text("Search")}}}
         item{Row(horizontalArrangement=Arrangement.spacedBy(8.dp)){
             TextButton(onClick={vm.refreshWorkspace()},enabled=!s.busy){Text("Refresh")}
             val action=when(w.page){
@@ -71,11 +72,13 @@ internal fun human(value:String)=value.replace('_',' ').lowercase().replaceFirst
                 Text(name,style=MaterialTheme.typography.titleMedium)
                 when(w.page){
                     WorkspacePage.PLAYERS->{
+                        TextButton(onClick={vm.openInsights("PLAYER",r.getString("id"),name)},enabled=!s.busy){Text("Statistics")}
                         Text(human(r.optString("playing_role"))+" · "+human(r.optString("batting_style"))+" · "+human(r.optString("bowling_style")),style=MaterialTheme.typography.bodySmall)
                         Text(if(r.optBoolean("claimed"))"Claimed profile" else "Unclaimed profile",style=MaterialTheme.typography.labelMedium)
                         if(!r.optBoolean("claimed"))TextButton(onClick={target=r;dialog="Claim player"},enabled=!s.busy){Text("Claim this profile")}
                     }
                     WorkspacePage.TEAMS->{
+                        TextButton(onClick={vm.openInsights("TEAM",r.getString("id"),name)},enabled=!s.busy){Text("Statistics")}
                         Text(r.optString("description"),style=MaterialTheme.typography.bodySmall)
                         Row{TextButton(onClick={vm.workspaceTeam(r.getString("id"),name,WorkspacePage.ROSTER)},enabled=!s.busy){Text("Roster")}
                             TextButton(onClick={vm.workspaceTeam(r.getString("id"),name,WorkspacePage.SQUADS)},enabled=!s.busy){Text("Squads")}}

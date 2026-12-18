@@ -130,6 +130,7 @@ private fun teamName(m:MatchWorkspace,id:String)=m.teams.firstOrNull{it.optStrin
                 Text(p.optString("display_name")+" · "+human(p.optString("selection"))+if(p.optBoolean("captain"))" (C)" else if(p.optBoolean("vice_captain"))" (VC)" else "")
             }
         }
+        item{TextButton(onClick={vm.openAwards("matches",d.getString("id"))},enabled=!s.busy){Text("Match awards")}}
         item{HorizontalDivider();Text("Match officials",style=MaterialTheme.typography.titleMedium)}
         items(m.officials){o->
             val user=o.getString("user_id");val role=o.getString("role")
