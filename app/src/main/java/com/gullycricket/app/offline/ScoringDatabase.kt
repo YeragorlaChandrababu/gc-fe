@@ -21,6 +21,13 @@ data class JournalDelivery(val origin:String,val accountId:String,val matchId:St
 data class DeliveryAck(val eventId:String,val acceptedRevision:Long)
 class JournalConflict(message:String):IllegalStateException(message)
 
+internal fun receiptFits(queue:List<JournalDelivery>,acks:List<DeliveryAck>,revision:Long):Boolean {
+    if(acks.isEmpty() || acks.size>queue.size)return false
+    if(acks.zip(queue).any{(ack,row)->ack.eventId!=row.eventId || ack.acceptedRevision!=row.expectedRevision+1})return false
+    val last=acks.last().acceptedRevision
+    return if(queue.size>acks.size)revision==last else revision>=last
+}
+
 @Dao
 abstract class ScoringJournal {
     @Query("SELECT * FROM match_snapshots WHERE origin=:origin AND accountId=:account ORDER BY matchId")
@@ -69,6 +76,14 @@ abstract class ScoringJournal {
         updateSnapshot(server)
         return true
     }
+    // Validate and append against one snapshot, even if a sync receipt arrives mid-entry.
+    @Transaction
+    open suspend fun recordLocal(origin:String,account:String,match:String,delivery:Delivery) {
+        val current=local(origin,account,match)?:throw JournalConflict("Authorize this device first")
+        if(current.snapshot.blocked || current.status!="IN_PROGRESS")throw JournalConflict("Match not accepting deliveries")
+        ScoringEngine.apply(requireNotNull(current.innings),delivery)
+        enqueue(origin,account,match,UUID.randomUUID().toString(),delivery.encode().toString())
+    }
     @Transaction
     open suspend fun enqueue(origin:String,account:String,match:String,eventId:String,deliveryJson:String):JournalDelivery {
         require(UUID.fromString(eventId).toString()==eventId)
@@ -95,18 +110,16 @@ abstract class ScoringJournal {
         require(server.origin==origin && server.accountId==account && server.matchId==match)
         val saved=snapshot(origin,account,match)?:throw JournalConflict("Missing snapshot")
         require(saved.organizationId==server.organizationId && acks.size in 1..100)
-        if(server.generation!=saved.generation || server.revision<saved.revision){updateSnapshot(saved.copy(blocked=true));return false}
+        if(saved.blocked || server.generation!=saved.generation || server.revision<saved.revision){updateSnapshot(saved.copy(blocked=true));return false}
         val queue=pending(origin,account,match)
         // Validate the entire acknowledgment before modifying any journal row.
-        if(acks.size>queue.size || acks.zip(queue).any{(ack,row)->ack.eventId!=row.eventId || ack.acceptedRevision!=row.expectedRevision+1} ||
-            server.revision<acks.last().acceptedRevision){
+        if(!receiptFits(queue,acks,server.revision)){
+            // Keep the original base AND all rows when a tail cannot follow the server history.
             updateSnapshot(saved.copy(blocked=true));return false
         }
         acks.forEach{check(markAcknowledged(origin,account,match,it.eventId,it.acceptedRevision)==1)}
-        val remaining=queue.size>acks.size
-        val blocked=remaining && server.revision!=acks.last().acceptedRevision
-        updateSnapshot(server.copy(blocked=blocked))
-        return !blocked
+        updateSnapshot(server.copy(blocked=false))
+        return true
     }
     // Call only with a server-verified prefix, while the sync coordinator owns its mutex.
     @Transaction

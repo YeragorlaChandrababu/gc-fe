@@ -19,7 +19,7 @@ import java.io.IOException
 import java.time.Instant
 
 internal enum class Area { SETUP, API, LOGIN, SCORES, LIVE, SYNC, MEDIA, ACCOUNT, ORGANIZATIONS, TOURNAMENTS, REFRESH, ACTION }
-internal enum class Outcome { RESPONSE, DNS, TLS, TIMEOUT, NETWORK, INVALID, CONNECTED, CLOSED, BLOCKED, RETRY }
+internal enum class Outcome { RESPONSE, DNS, TLS, TIMEOUT, NETWORK, INVALID, CONNECTED, CLOSED, BLOCKED, ACKNOWLEDGED, RETRY }
 
 internal object Diagnostics:Interceptor {
     private val buffer=MutableStateFlow<List<String>>(emptyList())

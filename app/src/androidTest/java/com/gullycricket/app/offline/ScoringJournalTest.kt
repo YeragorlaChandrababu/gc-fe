@@ -50,4 +50,17 @@ class ScoringJournalTest{
         assertFalse(dao.acknowledge(origin,account,match,listOf(DeliveryAck(a.eventId,9)),snapshot(9)))
         assertEquals(listOf(a),dao.pending(origin,account,match))
     }
+    @Test fun serverAdvanceDuringUploadPreservesOriginalBaseAndNewBall()=runBlocking {
+        val dao=db.journal()
+        dao.install(snapshot(4))
+        val first=dao.enqueue(origin,account,match,UUID.randomUUID().toString(),delivery())
+        val next=dao.enqueue(origin,account,match,UUID.randomUUID().toString(),delivery())
+        val receipt=listOf(DeliveryAck(first.eventId,5))
+        assertFalse(dao.acknowledge(origin,account,match,receipt,snapshot(6)))
+        assertEquals(snapshot(4).copy(blocked=true),dao.snapshot(origin,account,match))
+        assertEquals(listOf(first,next),dao.pending(origin,account,match))
+        assertFalse(dao.acknowledge(origin,account,match,receipt,snapshot(5)))
+        assertTrue(dao.reconcile(origin,account,match,receipt,snapshot(5),true))
+        assertEquals(listOf(next),dao.pending(origin,account,match))
+    }
 }

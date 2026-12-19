@@ -23,7 +23,7 @@ import org.json.JSONArray
 
 data class Organization(val id:String,val name:String,val role:String,val kind:String)
 data class Account(val name:String,val email:String,val username:String,val theme:String,val id:String,val bio:String)
-data class CricketState(val busy:Boolean=false,val refreshing:Boolean=false,val account:Account?=null,val restoring:Boolean=true,
+data class CricketState(val busy:Boolean=false,val refreshing:Boolean=false,val syncingMatch:String?=null,val account:Account?=null,val restoring:Boolean=true,
     val message:String?=null,val error:String?=null,val matches:List<PublicMatch> = emptyList(),
     val filter:String="LIVE",val organizations:List<Organization> = emptyList(),val theme:String="SYSTEM",
     val detail:JSONObject?=null,val publicTournaments:List<JSONObject> = emptyList(),val workspace:Workspace?=null,val extras:AccountExtras=AccountExtras(),val matchWorkspace:MatchWorkspace=MatchWorkspace(),val recoverable:List<RecoverableMatch> = emptyList(),val offlineIdentity:Boolean=false,val tournamentWorkspace:TournamentWorkspace=TournamentWorkspace(),val publicTournamentDetail:JSONObject?=null,val insights:Insights?=null,val awards:AwardPanel?=null,val photo:PhotoPanel?=null)
@@ -117,9 +117,9 @@ class CricketViewModel(app:Application):AndroidViewModel(app) {
         val account=mutable.value.account?:return
         val rows=scoring.snapshots(account.id).mapNotNull{snapshot->
             val local=scoring.local(account.id,snapshot.matchId)
-            if(local==null || (local.status=="COMPLETED" && local.pending.isEmpty()))null else recovery.load(account.id,snapshot,local.pending.size)
+            if(local==null || (local.status=="COMPLETED" && local.pending.isEmpty()))null else recovery.load(account.id,local.snapshot,local.pending.size)
         }
-        mutable.update{it.copy(recoverable=rows)}
+        mutable.update{if(it.account?.id==account.id)it.copy(recoverable=rows) else it}
     }
     fun reloadRecovery()=refresh run@{refreshRecovery()}
     fun resumeCachedMatch(id:String)=run{
@@ -446,7 +446,15 @@ class CricketViewModel(app:Application):AndroidViewModel(app) {
         }
     }
     suspend fun observeLocalScoring(account:String,id:String){
-        try{refreshLocal(account,id)}catch(e:CancellationException){throw e}catch(_:Exception){}
+        scoring.changes().collect {
+            try{refreshLocal(account,id)}
+            catch(e:CancellationException){throw e}
+            catch(e:Exception){
+                Diagnostics.failure(Area.SYNC,e)
+                mutable.update{state->if(state.account?.id==account && state.matchWorkspace.detail?.optString("id")==id)
+                    state.copy(error="Could not load the saved score. Reopen the match before scoring.") else state}
+            }
+        }
     }
     fun authorizeScoring(reason:String?=null)=run{
         val s=mutable.value;val account=s.account?:return@run;val w=s.workspace?:return@run
@@ -464,13 +472,32 @@ class CricketViewModel(app:Application):AndroidViewModel(app) {
         if(!recovery.matchesSession(account.id,id,api.sessionMarker()?:throw JournalConflict("Sign in again")))throw JournalConflict("Reauthorize this scoring device first")
         scoring.enqueue(account.id,id,delivery);refreshLocal(account.id,id);refreshRecovery()
     }
-    fun syncBalls()=run{
-        val s=mutable.value;val account=s.account?:return@run
-        val id=s.matchWorkspace.detail?.getString("id")?:return@run
-        try{
-            val ok=scoring.sync(account.id,id)
-            mutable.update{it.copy(message=if(ok)"All queued deliveries acknowledged." else "Conflict: original deliveries retained.")}
-        }finally{refreshLocal(account.id,id);refreshRecovery()}
+    fun syncBalls(){
+        val s=mutable.value
+        val account=s.account?:return
+        val id=s.matchWorkspace.detail?.getString("id")?:return
+        if(s.syncingMatch!=null || s.busy || s.restoring)return
+        mutable.update{it.copy(syncingMatch=id)}
+        fun visible(state:CricketState)=state.account?.id==account.id &&
+            state.matchWorkspace.detail?.optString("id")==id && state.matchWorkspace.scoringOpen
+        viewModelScope.launch {
+            try{
+                val ok=scoring.sync(account.id,id)
+                refreshLocal(account.id,id)
+                refreshRecovery()
+                mutable.update{state->when{
+                    !visible(state)->state
+                    !ok->state.copy(error="Sync conflict. Pending deliveries are saved. Review the journal.")
+                    state.matchWorkspace.localScore?.pending?.isEmpty()==true->state.copy(message="Deliveries synchronized.")
+                    else->state
+                }}
+            }catch(e:CancellationException){throw e}
+            catch(e:Exception){
+                if(e is ApiError)Diagnostics.record(Area.SYNC,Outcome.RESPONSE,e.status,code=e.code)
+                else Diagnostics.failure(Area.SYNC,e)
+                mutable.update{if(visible(it))it.copy(error=describe(e)+" Check the saved journal.") else it}
+            }finally{mutable.update{it.copy(syncingMatch=null)}}
+        }
     }
     fun reconcileBalls()=run{
         val s=mutable.value;val a=s.account?:return@run;val id=s.matchWorkspace.detail?.getString("id")?:return@run

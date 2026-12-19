@@ -20,14 +20,18 @@ import java.util.concurrent.TimeUnit
 class ScoringSync private constructor(context:Context) {
     private val app=context.applicationContext
     private val api=ApiClient.shared(app)
-    private val dao=ScoringDatabase.get(app).journal()
+    private val database=ScoringDatabase.get(app)
+    private val dao=database.journal()
+    fun changes()=database.invalidationTracker.createFlow("match_snapshots","delivery_journal")
+    private val entryMutex=Mutex()
+    private suspend fun <T> exclusive(action:suspend ()->T):T=mutex.withLock{entryMutex.withLock{action()}}
     private val mutex=Mutex()
     private val origin=serverOrigin(app)
     private fun path(org:String,match:String)="organizations/"+UUID.fromString(org)+"/matches/"+UUID.fromString(match)
     suspend fun snapshots(account:String):List<MatchSnapshot> = dao.snapshots(origin,account)
     suspend fun hasPending(account:String):Boolean=dao.pendingMatches(origin,account).isNotEmpty()
     suspend fun local(account:String,match:String):LocalScore?=dao.local(origin,account,match)
-    suspend fun prepare(account:String,org:String,match:String,reason:String?=null):JSONObject=mutex.withLock {
+    suspend fun prepare(account:String,org:String,match:String,reason:String?=null):JSONObject=exclusive {
         val p=path(org,match)
         val existing=dao.snapshot(origin,account,match)
         val queue=dao.pending(origin,account,match)
@@ -38,10 +42,10 @@ class ScoringSync private constructor(context:Context) {
                 dao.block(origin,account,match);Diagnostics.record(Area.SYNC,Outcome.BLOCKED)
                 throw JournalConflict("Device changed; pending events retained")
             }
-            return@withLock lease
+            return@exclusive lease
         }
         val card=JSONObject(api.forAccount(account,p+"/scorecard"))
-        if(lease!=null && !lease.optBoolean("currentDevice") && reason.isNullOrBlank())return@withLock lease
+        if(lease!=null && !lease.optBoolean("currentDevice") && reason.isNullOrBlank())return@exclusive lease
         val acquired=if(lease?.optBoolean("currentDevice")==true)lease else JSONObject(api.forAccount(account,p+"/scoring-device","POST",
             JSONObject().put("expectedRevision",card.getLong("revision")).put("expectedGeneration",lease?.getLong("generation")?:0L).put("handoverReason",reason?:JSONObject.NULL)))
         val fresh=JSONObject(api.forAccount(account,p+"/scorecard"))
@@ -49,11 +53,8 @@ class ScoringSync private constructor(context:Context) {
         dao.install(MatchSnapshot(origin,account,match,org,fresh.getLong("revision"),acquired.getLong("generation"),fresh.toString()))
         acquired
     }
-    suspend fun enqueue(account:String,match:String,delivery:Delivery)=mutex.withLock{
-        val local=dao.local(origin,account,match)?:throw JournalConflict("Authorize this device first")
-        if(local.snapshot.blocked || local.status!="IN_PROGRESS")throw JournalConflict("Match not accepting deliveries")
-        ScoringEngine.apply(requireNotNull(local.innings),delivery)
-        dao.enqueue(origin,account,match,UUID.randomUUID().toString(),delivery.encode().toString())
+    suspend fun enqueue(account:String,match:String,delivery:Delivery)=entryMutex.withLock{
+        dao.recordLocal(origin,account,match,delivery)
         schedule()
     }
     suspend fun sync(account:String,match:String):Boolean=mutex.withLock{
@@ -73,18 +74,27 @@ class ScoringSync private constructor(context:Context) {
                 val a=response.getJSONArray("acknowledged")
                 val acks=(0 until a.length()).map{i->val row=a.getJSONObject(i);DeliveryAck(row.getString("eventId"),row.getLong("acceptedRevision"))}
                 val card=response.getJSONObject("scorecard")
-                if(!dao.acknowledge(origin,account,match,acks,snapshot.copy(revision=card.getLong("revision"),scorecard=card.toString())))return@withLock false
+                if(acks.size!=pending.size || !receiptFits(pending,acks,card.getLong("revision"))){
+                    dao.block(origin,account,match)
+                    Diagnostics.record(Area.SYNC,Outcome.BLOCKED)
+                    return@withLock false
+                }
+                if(!dao.acknowledge(origin,account,match,acks,snapshot.copy(revision=card.getLong("revision"),scorecard=card.toString()))){
+                    Diagnostics.record(Area.SYNC,Outcome.BLOCKED)
+                    return@withLock false
+                }
+                Diagnostics.record(Area.SYNC,Outcome.ACKNOWLEDGED)
             }catch(e:ApiError){
-                if(e.status in setOf(400,403,404,409)){dao.block(origin,account,match);Diagnostics.record(Area.SYNC,Outcome.BLOCKED);return@withLock false}
+                if(e.status in setOf(400,403,404,409,413,422)){dao.block(origin,account,match);Diagnostics.record(Area.SYNC,Outcome.BLOCKED,e.status,code=e.code);return@withLock false}
                 throw e
             }
         }
         true
     }
-    suspend fun reconcile(account:String,match:String):String=mutex.withLock{
+    suspend fun reconcile(account:String,match:String):String=exclusive{
         val saved=dao.snapshot(origin,account,match)?:throw JournalConflict("Missing saved match")
         val queue=dao.pending(origin,account,match)
-        if(queue.isEmpty())return@withLock "No pending deliveries; refresh device authorization."
+        if(queue.isEmpty())return@exclusive "No pending deliveries; refresh device authorization."
         val p=path(saved.organizationId,match)
         val lease=JSONObject(api.forAccount(account,p+"/scoring-device")).optJSONObject("lease")
         val owns=lease?.optBoolean("currentDevice")==true
@@ -122,7 +132,7 @@ class ScoringSync private constructor(context:Context) {
         }
     }
     // Innings transitions and undo must be online, with no pending delivery events.
-    suspend fun command(account:String,org:String,match:String,suffix:String,body:JSONObject):JSONObject=mutex.withLock {
+    suspend fun command(account:String,org:String,match:String,suffix:String,body:JSONObject):JSONObject=exclusive {
         require(suffix in setOf("innings/start","events/undo"))
         val local=dao.local(origin,account,match)?:throw JournalConflict("Authorize this device first")
         if(local.pending.isNotEmpty() || local.snapshot.blocked)throw JournalConflict("Synchronize pending deliveries first")

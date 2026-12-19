@@ -29,6 +29,13 @@ import java.io.IOException
 import java.util.concurrent.TimeUnit
 
 private val feedback = mapOf(
+    "SYNC_CONFLICT" to "Scoring authorization or the match revision changed. Review pending deliveries.",
+    "SCORING_STATE_CONFLICT" to "The match changed. Check the scorecard before retrying.",
+    "SCORING_PERMISSION_REQUIRED" to "Check your scorer assignment and sign-in session.",
+    "MATCH_NOT_FOUND" to "This match is unavailable. Check your organization membership.",
+    "INVALID_BATCH" to "The delivery batch is invalid. Review the scoring journal.",
+    "HANDOVER_REASON_REQUIRED" to "Enter a reason for changing the scoring device (up to 500 characters).",
+    "INSUFFICIENT_BOWLING_CAPACITY" to "Adjust the bowler limit or lineup to cover all overs.",
     "INVALID_CREDENTIALS" to "Check your username or email and password. Verify your email before signing in.",
     "INVALID_SESSION" to "Your session expired. Sign in again.",
     "INVALID_TOKEN" to "This code is invalid or expired. Request a new one.",
@@ -141,7 +148,9 @@ class ApiClient(private val origin:String,private val sessions:SessionStorage) {
         sessions.write(current.copy(profile=profile.toString(),verifiedAt=System.currentTimeMillis(),marker=current.marker.ifBlank{java.util.UUID.randomUUID().toString()}))
         profile
     }}
-    suspend fun sessionMarker():String?=withContext(Dispatchers.IO){lock.withLock{sessions.read()?.marker?.takeIf{it.isNotBlank()}}}
+    // SessionStore synchronizes reads and writes. The marker survives token rotation.
+    // Local ball entry must not wait for a network call holding the API mutex.
+    suspend fun sessionMarker():String?=withContext(Dispatchers.IO){sessions.read()?.marker?.takeIf{it.isNotBlank()}}
     suspend fun cachedProfile():JSONObject?=withContext(Dispatchers.IO){lock.withLock{
         val current=sessions.read()?:return@withLock null
         val age=System.currentTimeMillis()-current.verifiedAt

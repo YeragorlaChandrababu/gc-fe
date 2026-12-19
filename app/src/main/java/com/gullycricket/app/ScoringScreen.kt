@@ -9,7 +9,6 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import com.gullycricket.app.offline.*
-import kotlinx.coroutines.delay
 import org.json.JSONObject
 import java.util.UUID
 
@@ -23,7 +22,7 @@ private fun overs(balls:Int)="${balls/6}.${balls%6}"
     val teams=m.teams.associate{it.optString("id") to it.optString("name")}
     fun name(id:UUID?)=id?.let{names[it.toString()]?:it.toString().take(8)}?:"—"
     fun team(id:String)=teams[id]?:id.take(8)
-    LaunchedEffect(a.id,match){while(true){vm.observeLocalScoring(a.id,match);delay(1000)}}
+    LaunchedEffect(a.id,match){vm.observeLocalScoring(a.id,match)}
     var handover by remember(match){mutableStateOf("")}
     var undoReason by remember(match){mutableStateOf("")}
     var undoDialog by remember(match){mutableStateOf(false)}
@@ -45,7 +44,7 @@ private fun overs(balls:Int)="${balls/6}.${balls%6}"
                 OutlinedButton(onClick=vm::reconcileBalls,enabled=!s.busy){Text("Check server event history")}
             }
             if(local==null || local.pending.isEmpty())OutlinedButton(onClick={vm.authorizeScoring()},enabled=!s.busy){Text(if(local==null)"Authorize scoring device" else "Refresh authorization")}
-            if(local!=null && local.pending.isNotEmpty())OutlinedButton(onClick=vm::syncBalls,enabled=!s.busy && !local.snapshot.blocked){Text("Sync pending deliveries")}
+            if(local!=null && local.pending.isNotEmpty())OutlinedButton(onClick=vm::syncBalls,enabled=!s.busy && !local.snapshot.blocked && s.syncingMatch==null){Text(if(s.syncingMatch==match)"Syncing deliveries…" else "Sync pending deliveries")}
             if(m.lease?.optBoolean("currentDevice")==false && (local==null || local.pending.isEmpty())){
                 Text("Takeover may strand unsynchronized events on the previous device. Confirm with the other scorer first.")
                 CompactField(handover,{handover=it},"Handover reason")
