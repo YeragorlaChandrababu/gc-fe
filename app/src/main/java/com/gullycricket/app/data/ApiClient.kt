@@ -28,7 +28,52 @@ import org.json.JSONArray
 import java.io.IOException
 import java.util.concurrent.TimeUnit
 
-class ApiError(val status:Int):IOException("Server response $status")
+private val feedback = mapOf(
+    "INVALID_CREDENTIALS" to "Check your username or email and password. Verify your email before signing in.",
+    "INVALID_SESSION" to "Your session expired. Sign in again.",
+    "INVALID_TOKEN" to "This code is invalid or expired. Request a new one.",
+    "RATE_LIMITED" to "Too many attempts. Wait a few minutes and try again.",
+    "INVALID_CURRENT_PASSWORD" to "Check your current password and try again.",
+    "INVALID_IMAGE" to "Choose a supported image and try again.",
+    "INVALID_REQUEST" to "Check the details and try again.",
+    "INVALID_TOURNAMENT_REQUEST" to "Check the tournament details and try again.",
+    "INVALID_STATISTICS_FILTER" to "Check your statistics filters.",
+    "RESOURCE_NOT_FOUND" to "This item is no longer available. Refresh the list.",
+    "TOURNAMENT_RESOURCE_NOT_FOUND" to "This tournament item is unavailable. Refresh the tournament.",
+    "INSUFFICIENT_PERMISSION" to "You do not have permission for this action.",
+    "TOURNAMENT_PERMISSION_REQUIRED" to "You need tournament management permission for this action.",
+    "STATE_CONFLICT" to "This action conflicts with the current state. Refresh and review the details.",
+    "AWARD_STATE_CONFLICT" to "Refresh the awards and check the current selection.",
+    "TOURNAMENT_STATE_CONFLICT" to "Refresh the tournament and check its current status.",
+    "PAYLOAD_TOO_LARGE" to "The upload is too large. Choose a smaller file.",
+    "UNSUPPORTED_FORMAT" to "This format is unsupported.",
+    "SERVER_ERROR" to "The server could not complete the request. Try again later.",
+    "REQUEST_FAILED" to "The request could not be completed."
+)
+
+internal val knownFeedbackCodes = feedback.keys
+
+class ApiError(val status:Int, val code:String?=null):IOException("Server response $status") {
+    fun feedbackText():String = feedback[code] ?: when(status) {
+        400,422 -> "Check the submitted details or verification code."
+        401 -> "Sign in again to continue."
+        403 -> "You do not have permission for this action."
+        404 -> "This item is no longer available."
+        409 -> "The server state changed. Refresh before trying again."
+        413 -> "The file is too large. Choose a smaller one."
+        415 -> "Choose a supported file format."
+        429 -> "Too many attempts. Wait a few minutes and try again."
+        in 500..599 -> "Server error ($status). Check the latest data before retrying."
+        else -> "Request failed (HTTP $status)."
+    }
+}
+
+internal fun Response.apiFailure():ApiError {
+    val code = header("X-Error-Code") ?: try {
+        JSONObject(peekBody(8192L).string()).optString("code")
+    } catch (_:Exception) { null }
+    return ApiError(this.code,code?.takeIf { it in feedback })
+}
 class AccountChanged:IOException("Active account changed")
 class ServerNotConfigured:IOException("Configure the HTTPS server address in the build.")
 class ApiClient(private val origin:String,private val sessions:SessionStorage) {
@@ -53,7 +98,7 @@ class ApiClient(private val origin:String,private val sessions:SessionStorage) {
         access?.let{builder.header("Authorization","Bearer $it")}
         val payload=body?.toString()?.toRequestBody(jsonType) ?: if(method=="POST" || method=="PUT")"{}".toRequestBody(jsonType) else null
         http.newCall(builder.method(method,payload).build()).execute().use{r->
-            if(!r.isSuccessful)throw ApiError(r.code)
+            if(!r.isSuccessful)throw r.apiFailure()
             return r.body?.string().orEmpty()
         }
     }
@@ -73,7 +118,13 @@ class ApiClient(private val origin:String,private val sessions:SessionStorage) {
             if(e.status!=401)throw e
             // Refresh rotates tokens; never retry a refresh whose response may have been lost.
             val fresh=try{tokens(request("/api/v1/auth/refresh","POST",JSONObject().put("token",current.refresh)))}
-                catch(error:Exception){sessions.clear();throw ApiError(401)}
+                catch(error:Exception){
+                    // Preserve the session only when rotation could not have occurred.
+                    if(error is java.net.UnknownHostException || error is java.net.ConnectException ||
+                        error is javax.net.ssl.SSLHandshakeException || (error is ApiError && error.status==429))throw error
+                    sessions.clear()
+                    throw ApiError(401,"INVALID_SESSION")
+                }
             try{sessions.write(fresh.copy(profile=current.profile,verifiedAt=current.verifiedAt,marker=current.marker))}catch(error:Exception){sessions.clear();throw error}
             request("/api/v1/"+path,method,body,fresh.access)
         }
@@ -139,7 +190,7 @@ class ApiClient(private val origin:String,private val sessions:SessionStorage) {
         val req=Request.Builder().url(url).header("Authorization","Bearer "+token).method(method,payload).build()
         http.newCall(req).execute().use{r->
             if(method=="GET" && r.code==404)return@withLock null
-            if(!r.isSuccessful)throw ApiError(r.code)
+            if(!r.isSuccessful)throw r.apiFailure()
             if(method!="GET")return@withLock null
             val body=requireNotNull(r.body)
             require(body.contentType()?.toString()?.startsWith("image/jpeg")==true)

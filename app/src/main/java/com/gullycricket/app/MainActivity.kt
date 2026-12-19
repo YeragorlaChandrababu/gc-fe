@@ -60,11 +60,14 @@ private enum class Tab(val label:String) { MATCHES("Matches"),TOURNAMENTS("Event
     var tab by rememberSaveable{mutableStateOf(Tab.MATCHES)}
     LaunchedEffect(s.matchWorkspace.recovered){if(s.matchWorkspace.recovered)tab=Tab.CLUBS}
     val snack=remember{SnackbarHostState()}
-    LaunchedEffect(s.message,s.error){val text=s.error?:s.message;if(text!=null){snack.showSnackbar(text);vm.dismiss()}}
-    Scaffold(topBar={
+    LaunchedEffect(s.message,s.error){val text=s.error?:s.message;if(text!=null){snack.showSnackbar(text,withDismissAction=true,duration=if(s.error!=null)SnackbarDuration.Long else SnackbarDuration.Short);vm.dismiss()}}
+    Scaffold(modifier=Modifier.imePadding(),topBar={
+        Column {
         TopAppBar(actions={DiagnosticsButton()},title={Column{Text("Gully Cricket",style=MaterialTheme.typography.titleLarge)
             Text(if(s.account==null)"Public cricket" else "Welcome, "+s.account.name,style=MaterialTheme.typography.labelMedium,color=MaterialTheme.colorScheme.onSurfaceVariant)}})
-    },snackbarHost={SnackbarHost(snack)},bottomBar={
+        SnackbarHost(snack)
+        }
+    },bottomBar={
         NavigationBar {
             Tab.entries.forEach{t->
                 NavigationBarItem(selected=tab==t,onClick={
@@ -74,7 +77,7 @@ private enum class Tab(val label:String) { MATCHES("Matches"),TOURNAMENTS("Event
         }
     }){insets->
         Column(Modifier.fillMaxSize().padding(insets)){
-            if(s.busy || s.restoring)LinearProgressIndicator(Modifier.fillMaxWidth())
+            if(s.busy || s.restoring || s.refreshing)LinearProgressIndicator(Modifier.fillMaxWidth())
             if(s.photo!=null && s.account!=null){PhotoScreen(vm,s);return@Column}
             if(s.insights!=null && s.account!=null){InsightsScreen(vm,s);return@Column}
             if(s.awards!=null && s.account!=null){AwardsScreen(vm,s);return@Column}
@@ -132,7 +135,7 @@ private enum class Tab(val label:String) { MATCHES("Matches"),TOURNAMENTS("Event
             }
         }}
         item{TextButton(onClick={vm.refreshMatches()},enabled=!s.busy && !s.restoring){Text("Refresh matches")}}
-        if(s.matches.isEmpty() && !s.busy)item{Text("No matches loaded for this category.")}
+        if(s.matches.isEmpty() && !s.busy && !s.refreshing)item{Text("No matches loaded for this category.")}
         items(s.matches,key={it.id}){m->MatchCard(m,!s.busy){vm.match(m.id)}}
     }
 }
@@ -169,7 +172,7 @@ private enum class Tab(val label:String) { MATCHES("Matches"),TOURNAMENTS("Event
     LazyColumn(Modifier.fillMaxSize(),contentPadding=PaddingValues(12.dp),verticalArrangement=Arrangement.spacedBy(8.dp)){
         item{Section("Tournaments","Explore published competitions.")}
         item{TextButton(onClick=vm::tournaments,enabled=!s.busy && !s.restoring){Text("Refresh tournaments")}}
-        if(s.publicTournaments.isEmpty() && !s.busy)item{Text("No tournaments loaded.")}
+        if(s.publicTournaments.isEmpty() && !s.busy && !s.refreshing)item{Text("No tournaments loaded.")}
         items(s.publicTournaments){t->OutlinedCard(onClick={vm.publicTournament(t.getString("id"))},enabled=!s.busy,modifier=Modifier.fillMaxWidth()){Column(Modifier.padding(12.dp)){
             Text(t.optString("name"),style=MaterialTheme.typography.titleMedium)
             Text(t.optString("season")+" · "+t.optString("format"))

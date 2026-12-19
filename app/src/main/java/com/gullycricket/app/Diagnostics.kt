@@ -18,16 +18,18 @@ import okhttp3.Response
 import java.io.IOException
 import java.time.Instant
 
-internal enum class Area { SETUP, API, LOGIN, SCORES, LIVE, SYNC, MEDIA }
+internal enum class Area { SETUP, API, LOGIN, SCORES, LIVE, SYNC, MEDIA, ACCOUNT, ORGANIZATIONS, TOURNAMENTS, REFRESH, ACTION }
 internal enum class Outcome { RESPONSE, DNS, TLS, TIMEOUT, NETWORK, INVALID, CONNECTED, CLOSED, BLOCKED, RETRY }
 
 internal object Diagnostics:Interceptor {
     private val buffer=MutableStateFlow<List<String>>(emptyList())
     val entries=buffer.asStateFlow()
     private val uuid=Regex("[a-fA-F0-9]{8}-[a-fA-F0-9]{4}-4[a-fA-F0-9]{3}-[89abAB][a-fA-F0-9]{3}-[a-fA-F0-9]{12}")
-    fun record(area:Area,outcome:Outcome,status:Int?=null,requestId:String?=null,ms:Long?=null){
+    fun record(area:Area,outcome:Outcome,status:Int?=null,requestId:String?=null,ms:Long?=null,method:String?=null,code:String?=null){
         val entry=buildString{
             append(Instant.now()).append(" ").append(area).append(" ").append(outcome)
+            if(method in setOf("GET","POST","PUT","PATCH","DELETE"))append(" ").append(method)
+            if(code!=null && code in com.gullycricket.app.data.knownFeedbackCodes)append(" ").append(code)
             if(status!=null)append(" HTTP ").append(status)
             if(ms!=null)append(" ").append(ms).append(" ms")
             if(requestId!=null && uuid.matches(requestId))append(" ").append(requestId)
@@ -52,12 +54,15 @@ internal object Diagnostics:Interceptor {
             "auth" in parts->Area.LOGIN
             "photo" in parts || "photos" in parts->Area.MEDIA
             "matches" in parts->Area.SCORES
+            "tournaments" in parts->Area.TOURNAMENTS
+            "organizations" in parts->Area.ORGANIZATIONS
+            "users" in parts || "sessions" in parts->Area.ACCOUNT
             else->Area.API
         }
         val start=System.nanoTime()
         try{
             val result=chain.proceed(request)
-            record(area,Outcome.RESPONSE,result.code,result.header("X-Request-ID"),(System.nanoTime()-start)/1_000_000)
+            record(area,Outcome.RESPONSE,result.code,result.header("X-Request-ID"),(System.nanoTime()-start)/1_000_000,request.method,result.header("X-Error-Code"))
             return result
         }catch(e:IOException){failure(area,e);throw e}
     }
