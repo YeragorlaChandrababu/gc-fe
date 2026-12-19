@@ -3,6 +3,7 @@ package com.gullycricket.app
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
+import androidx.activity.compose.BackHandler
 import androidx.activity.enableEdgeToEdge
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.*
@@ -146,7 +147,20 @@ private enum class Tab(val label:String) { MATCHES("Matches"),TOURNAMENTS("Event
 }
 @Composable private fun Tournaments(vm:CricketViewModel,s:CricketState){
     val d=s.publicTournamentDetail
-    if(d!=null){PublicTournamentDetail(d,vm::closePublicTournament);return}
+    val match=s.detail
+    if(d!=null && match!=null){
+        BackHandler(enabled=!s.busy,onBack=vm::closeDetail)
+        val lifecycle=LocalLifecycleOwner.current.lifecycle
+        val id=match.optJSONObject("match")?.optString("id")
+        LaunchedEffect(lifecycle,id){if(!id.isNullOrBlank())lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED){vm.watchPublicScore(id)}}
+        ScoreDetail(match,vm::closeDetail,if(s.account!=null && !s.busy && !id.isNullOrBlank()){{vm.followMatch(requireNotNull(id),true)}} else null)
+        return
+    }
+    if(d!=null){
+        val id=d.getJSONObject("tournament").getString("id")
+        PublicTournamentDetail(d,vm::closePublicTournament,{offset->vm.publicTournament(id,offset)},s.busy,vm::match)
+        return
+    }
     LazyColumn(Modifier.fillMaxSize(),contentPadding=PaddingValues(12.dp),verticalArrangement=Arrangement.spacedBy(8.dp)){
         item{Section("Tournaments","Explore published competitions.")}
         item{TextButton(onClick=vm::tournaments,enabled=!s.busy && !s.restoring){Text("Refresh tournaments")}}

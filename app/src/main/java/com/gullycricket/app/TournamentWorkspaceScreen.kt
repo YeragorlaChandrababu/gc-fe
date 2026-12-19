@@ -17,7 +17,7 @@ private fun choices(rows:List<JSONObject>)=rows.map{it.getString("id") to it.opt
     val admin=w.org.role in setOf("OWNER","ADMIN")
     var action by remember(w.org.id,d?.optString("id")){mutableStateOf<String?>(null)}
     var target by remember{mutableStateOf<JSONObject?>(null)}
-    var page by remember(d?.optString("id")){mutableStateOf("Fixtures")}
+    var page by remember(d?.optString("id")){mutableStateOf("Overview")}
     BackHandler(enabled=!s.busy){vm.tournamentBack()}
     LazyColumn(Modifier.fillMaxSize(),contentPadding=PaddingValues(12.dp),verticalArrangement=Arrangement.spacedBy(8.dp)){
         item{Row{TextButton(onClick=vm::tournamentBack,enabled=!s.busy){Text("Back")};TextButton(onClick={vm.tournamentRefresh()},enabled=!s.busy){Text("Refresh")}}}
@@ -36,7 +36,9 @@ private fun choices(rows:List<JSONObject>)=rows.map{it.getString("id") to it.opt
         }else{
             val status=d.getString("status");val type=d.getString("competition_type")
             item{Text(d.getString("name"),style=MaterialTheme.typography.headlineSmall);Text(human(type)+" · "+human(status));Text(d.optString("format")+" · "+d.optInt("overs")+" overs")}
-            item{Choice("Tournament section",page,(if(type=="KNOCKOUT")listOf("Entries","Fixtures") else listOf("Entries","Fixtures","Standings")).map{it to it}){page=it}}
+            val pages=listOf("Overview","Entries","Fixtures")+(if(type!="KNOCKOUT")listOf("Standings")else emptyList())+
+                (if(type in setOf("KNOCKOUT","GROUP_KNOCKOUT"))listOf("Bracket")else emptyList())
+            item{Choice("Tournament section",page,pages.map{it to it}){page=it}}
             item{Row{TextButton(onClick={vm.openInsights("LEADERS",title="Tournament leaders",tournament=d.getString("id"))},enabled=!s.busy){Text("Leaders")};TextButton(onClick={vm.openAwards("tournaments",d.getString("id"))},enabled=!s.busy){Text("Awards")}}}
             if(admin)item{OutlinedButton(onClick={action="Visibility"},enabled=!s.busy){Text(if(d.optString("visibility")=="PUBLIC")"Make private" else "Publish tournament")}}
             if(status=="REGISTRATION"){
@@ -45,6 +47,11 @@ private fun choices(rows:List<JSONObject>)=rows.map{it.getString("id") to it.opt
             }
             if(admin && status=="IN_PROGRESS")item{Button(onClick={action=if(type in setOf("KNOCKOUT","GROUP_KNOCKOUT"))"Advance" else "Finish"},enabled=!s.busy){Text(if(type in setOf("KNOCKOUT","GROUP_KNOCKOUT"))"Advance competition" else "Finish league")}}
             when(page){
+                "Overview"->item{Column(verticalArrangement=Arrangement.spacedBy(8.dp)){TournamentOverview(d,t.entries,t.standings,t.teams)}}
+                "Bracket"->item{Column(verticalArrangement=Arrangement.spacedBy(6.dp)){
+                    if(!d.has("bracket"))Text("Bracket requires the updated backend.")
+                    else TournamentBracket(jsonRows(d.getJSONArray("bracket").toString()),false,vm::tournamentMatch,!s.busy)
+                }}
                 "Entries"->items(t.entries){r->OutlinedCard(Modifier.fillMaxWidth()){Column(Modifier.padding(10.dp)){
                     Text(r.optString("name"),style=MaterialTheme.typography.titleMedium);Text("Seed "+r.optInt("seed")+" · Group "+r.optInt("group_number")+" · "+human(r.optString("status")))
                     if(admin && status=="REGISTRATION" && r.optString("status")=="PENDING")Row{

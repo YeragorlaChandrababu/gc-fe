@@ -538,11 +538,16 @@ class CricketViewModel(app:Application):AndroidViewModel(app) {
         val matches=Workspace(w.org,WorkspacePage.MATCHES)
         loadMatchWorkspace(matches);loadMatchDetail(matches,id)
     }
-    fun publicTournament(id:String)=run{
-        val d=JSONObject(api.publicGet("tournaments/"+safeId(id)+"?limit=50"))
+    fun publicTournament(id:String,offset:Int=0)=run{
+        val safe=safeId(id)
+        require(offset in 0..100000)
+        val d=try{JSONObject(api.publicGet("tournaments/$safe?limit=50&offset=$offset"))}
+        catch(e:ApiError){if(e.status==404)mutable.update{it.copy(publicTournamentDetail=null,detail=null)};throw e}
+        require(d.getJSONObject("tournament").getString("id")==safe)
+        d.put("fixtureOffset",offset)
         mutable.update{it.copy(publicTournamentDetail=d)}
     }
-    fun closePublicTournament(){mutable.update{it.copy(publicTournamentDetail=null)}}
+    fun closePublicTournament(){mutable.update{it.copy(publicTournamentDetail=null,detail=null)}}
     private suspend fun fetchInsights(i:Insights,append:Boolean=false){
         val base="organizations/"+safeId(i.org)
         val offset=if(append)i.offset+50 else 0
@@ -553,7 +558,10 @@ class CricketViewModel(app:Application):AndroidViewModel(app) {
                 val path=base+"/"+(if(i.kind=="PLAYER")"players" else "teams")+"/"+safeId(requireNotNull(i.id))
                 val stats=JSONObject(api.authorized(path+"/statistics?"+filters.removePrefix("&")))
                 val history=if(i.kind=="PLAYER")jsonRows(api.authorized(path+"/match-history?limit=50&offset=$offset"))else emptyList()
-                i.copy(stats=stats,history=if(append)i.history+history else history,offset=offset,more=history.size==50)
+                val comparison=if(i.kind=="PLAYER" && i.comparisonId!=null)
+                    JSONObject(api.authorized(base+"/players/"+safeId(i.comparisonId)+"/statistics?"+filters.removePrefix("&")))
+                    else null
+                i.copy(stats=stats,history=if(append)i.history+history else history,offset=offset,more=history.size==50,comparison=comparison)
             }
             "LEADERS"->{
                 require(i.metric in setOf("RUNS","WICKETS","FOURS","SIXES"))
@@ -581,6 +589,26 @@ class CricketViewModel(app:Application):AndroidViewModel(app) {
         val i=mutable.value.insights?:return@run
         fetchInsights(i.copy(format=format?:i.format,metric=metric?:i.metric,query=query?:i.query),more)
     }
+    fun findComparison(query:String)=run{
+        val i=mutable.value.insights?.takeIf{it.kind=="PLAYER"}?:return@run
+        val term=query.trim()
+        require(term.length in 2..120)
+        val encoded=java.net.URLEncoder.encode(term,"UTF-8")
+        val result=JSONObject(api.authorized("organizations/"+safeId(i.org)+"/search?q=$encoded&limit=50"))
+        val rows=jsonRows(result.getJSONArray("players").toString()).filter{it.optString("id")!=i.id}
+        val keep=rows.any{it.optString("id")==i.comparisonId}
+        mutable.update{state->if(state.insights==i)state.copy(insights=i.copy(comparisonQuery=term,comparisonCandidates=rows,
+            comparisonId=if(keep)i.comparisonId else null,comparison=if(keep)i.comparison else null))else state}
+    }
+    fun comparePlayer(id:String)=run{
+        val i=mutable.value.insights?.takeIf{it.kind=="PLAYER"}?:return@run
+        require(id!=i.id && i.comparisonCandidates.any{it.optString("id")==id})
+        val filters=listOfNotNull(i.format.takeIf{it.isNotBlank()}?.let{"format="+it.also{f->require(f in setOf("T5","T10","T20","ODI","CUSTOM"))}},
+            i.tournament?.let{"tournament="+safeId(it)}).joinToString("&")
+        val stats=JSONObject(api.authorized("organizations/"+safeId(i.org)+"/players/"+safeId(id)+"/statistics?"+filters))
+        mutable.update{state->if(state.insights==i)state.copy(insights=i.copy(comparisonId=id,comparison=stats))else state}
+    }
+    fun clearComparison(){mutable.update{state->state.copy(insights=state.insights?.copy(comparisonId=null,comparison=null))}}
     fun closeInsights(){mutable.update{it.copy(insights=null)}}
     private suspend fun fetchAwards(org:String,kind:String,id:String,admin:Boolean){
         require(kind in setOf("matches","tournaments"))

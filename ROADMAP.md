@@ -41,3 +41,5 @@ Batch 15 media: authenticated profile/player/team/venue photo view, select, repl
 Batch 16: shared scorecard UI with legal-ball overs notation, current/required run rate, chase progress, extras breakdown, private batting/bowling figures and provisional result labels. Public views remain aggregate-only. No maiden/fielding figures or batting-order reconstruction; those require additional event-derived projections. Unit tests cover rate and chase boundaries.
 
 Batch 17: authenticated match report UI with innings selection, over-by-over run bars, fall of wickets, partnerships and recent delivery commentary. Server snapshot revision shown with explicit refresh, latest 100 effective deliveries per innings; no public player identities or local journal mutation.
+
+Batch 18: scrollable knockout brackets with linked rounds, visible result winners and unassigned future slots; private generated-fixture progress and registration dashboard; public fixture pagination and published scorecard links; player comparison from organization-scoped search with matching statistics filters. Older servers keep existing fixture/detail UI; full bracket and progress depend on updated API.

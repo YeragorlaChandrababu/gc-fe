@@ -25,6 +25,7 @@ private fun JSONObject.value(key:String)=if(isNull(key))"—" else optString(key
 @Composable internal fun InsightsScreen(vm:CricketViewModel,s:CricketState){
     val i=s.insights?:return
     var search by remember(i.kind,i.org){mutableStateOf(i.query)}
+    var compareSearch by remember(i.kind,i.org,i.id){mutableStateOf(i.comparisonQuery)}
     BackHandler(enabled=!s.busy){vm.closeInsights()}
     LazyColumn(Modifier.fillMaxSize(),contentPadding=PaddingValues(12.dp),verticalArrangement=Arrangement.spacedBy(8.dp)){
         item{TextButton(onClick=vm::closeInsights,enabled=!s.busy){Text("Back")}}
@@ -36,6 +37,22 @@ private fun JSONObject.value(key:String)=if(isNull(key))"—" else optString(key
                 if(d!=null){
                     item{MetricCard("Batting",d,listOf("Matches" to "matches","Innings" to "battingInnings","Runs" to "runs","Highest" to "highest","Average" to "battingAverage","Strike rate" to "strikeRate","50s" to "fifties","100s" to "hundreds","Not outs" to "notOuts","Fours" to "fours","Sixes" to "sixes","Balls" to "ballsFaced"))}
                     item{MetricCard("Bowling",d,listOf("Wickets" to "wickets","Economy" to "economy","Average" to "bowlingAverage","Strike rate" to "bowlingStrikeRate","Runs conceded" to "runsConceded","Legal balls" to "legalBalls","Wides" to "wides","No balls" to "noBalls"))}
+                }
+                item{
+                    OutlinedCard(Modifier.fillMaxWidth()){
+                        Column(Modifier.padding(12.dp),verticalArrangement=Arrangement.spacedBy(7.dp)){
+                            Text("Compare players",style=MaterialTheme.typography.titleMedium)
+                            CompactField(compareSearch,{compareSearch=it},"Find another player")
+                            TextButton(onClick={vm.findComparison(compareSearch)},enabled=!s.busy && compareSearch.trim().length in 2..120){Text("Search players")}
+                            if(i.comparisonQuery.isNotBlank() && i.comparisonCandidates.isEmpty())Text("No other players found.")
+                            if(i.comparisonCandidates.isNotEmpty())Choice("Comparison player",i.comparisonId.orEmpty(),
+                                i.comparisonCandidates.map{it.getString("id") to it.optString("display_name")}){if(!s.busy)vm.comparePlayer(it)}
+                            if(i.stats!=null && i.comparison!=null){
+                                PlayerComparison(i.stats,i.comparison)
+                                TextButton(onClick=vm::clearComparison,enabled=!s.busy){Text("Clear comparison")}
+                            }
+                        }
+                    }
                 }
                 item{Text("Recent match history (all formats)",style=MaterialTheme.typography.titleMedium)}
                 items(i.history){r->OutlinedCard(Modifier.fillMaxWidth()){Column(Modifier.padding(10.dp)){
@@ -67,6 +84,23 @@ private fun JSONObject.value(key:String)=if(isNull(key))"—" else optString(key
             }
         }
         if(i.more)item{OutlinedButton(onClick={vm.filterInsights(more=true)},enabled=!s.busy){Text("Load more")}}
+    }
+}
+@Composable private fun PlayerComparison(a:JSONObject,b:JSONObject){
+    Text("Same format and tournament filters · approved matches only",style=MaterialTheme.typography.labelSmall)
+    Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.spacedBy(6.dp)){
+        Text("Metric",Modifier.weight(1.05f),style=MaterialTheme.typography.labelMedium)
+        Text(a.optString("name"),Modifier.weight(1f),style=MaterialTheme.typography.titleSmall)
+        Text(b.optString("name"),Modifier.weight(1f),style=MaterialTheme.typography.titleSmall)
+    }
+    listOf("Matches" to "matches","Runs" to "runs","Highest" to "highest","Bat avg" to "battingAverage","Bat SR" to "strikeRate",
+        "Fours" to "fours","Sixes" to "sixes","Wickets" to "wickets","Bowl avg" to "bowlingAverage","Economy" to "economy","Bowl SR" to "bowlingStrikeRate").forEach{(label,key)->
+        HorizontalDivider()
+        Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.spacedBy(6.dp)){
+            Text(label,Modifier.weight(1.05f),style=MaterialTheme.typography.bodySmall)
+            Text(a.value(key),Modifier.weight(1f),style=MaterialTheme.typography.bodyMedium)
+            Text(b.value(key),Modifier.weight(1f),style=MaterialTheme.typography.bodyMedium)
+        }
     }
 }
 @Composable internal fun AwardsScreen(vm:CricketViewModel,s:CricketState){
