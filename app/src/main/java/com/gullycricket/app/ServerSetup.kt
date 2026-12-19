@@ -15,6 +15,12 @@ import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import org.json.JSONArray
+import org.json.JSONException
+import java.io.IOException
+import java.io.InterruptedIOException
+import java.net.ConnectException
+import java.net.UnknownHostException
+import javax.net.ssl.SSLException
 import java.util.concurrent.TimeUnit
 
 internal fun serverOrigin(context:Context):String =
@@ -26,6 +32,26 @@ internal fun validatedOrigin(input:String):String? {
     val url=raw.toHttpUrlOrNull()?:return null
     if(!url.isHttps || url.host.isBlank())return null
     return url.toString().removeSuffix("/")
+}
+
+private class ServerSetupFailure(val reason: String) : Exception()
+
+private fun setupError(error: Exception): String {
+    if (error is ServerSetupFailure) return error.reason
+    val causes = generateSequence<Throwable>(error) { it.cause }.take(12).toList()
+    return when {
+        causes.any { it is UnknownHostException } ->
+            "DNS: The app could not resolve the server name. Check Tailscale DNS and app-based split tunneling."
+        causes.any { it is SSLException } ->
+            "HTTPS: The app could not establish a trusted connection. Check the server name and certificate."
+        causes.any { it is InterruptedIOException } ->
+            "Timeout: The app did not get a response in time. Check Tailscale and retry."
+        causes.any { it is ConnectException } ->
+            "Connection: The app could not reach the server. Make sure this app can use Tailscale."
+        causes.any { it is IOException } ->
+            "Network: The response could not be read. Check Tailscale and retry."
+        else -> "Setup could not be completed. Close and reopen the app, then retry."
+    }
 }
 
 @Composable internal fun ServerSetup(connected:()->Unit){
@@ -57,17 +83,30 @@ internal fun validatedOrigin(input:String):String? {
                                 .followRedirects(false).followSslRedirects(false).build()
                             val request=Request.Builder().url(selected+"/api/v1/public/matches?limit=1").build()
                             client.newCall(request).execute().use{response->
-                                check(response.isSuccessful)
-                                val source=requireNotNull(response.body).source()
-                                check(!source.request(65537L))
-                                JSONArray(source.readUtf8())
+                                if (!response.isSuccessful) {
+                                    throw ServerSetupFailure("HTTP ${response.code}: The server did not return the public matches list.")
+                                }
+                                val source = response.body?.source()
+                                    ?: throw ServerSetupFailure("Response: The server returned no content.")
+                                if (source.request(65537L)) {
+                                    throw ServerSetupFailure("Response: The public matches list exceeded the setup size limit.")
+                                }
+                                val body = source.readUtf8()
+                                try {
+                                    JSONArray(body)
+                                } catch (_: JSONException) {
+                                    throw ServerSetupFailure("Response: Expected a JSON list of public matches.")
+                                }
                             }
                             ensureActive()
-                            check(app.getSharedPreferences("server_v1",Context.MODE_PRIVATE).edit().putString("origin",selected).commit())
+                            if (!app.getSharedPreferences("server_v1", Context.MODE_PRIVATE)
+                                    .edit().putString("origin", selected).commit()) {
+                                throw ServerSetupFailure("Storage: The app reached the server but could not save its address.")
+                            }
                         }
                         connected()
                     }catch(e:CancellationException){throw e}
-                    catch(e:Exception){error="Could not connect. Check Tailscale, the server address and HTTPS certificate, then retry."}
+                    catch(e:Exception){error=setupError(e)}
                     finally{checking=false}
                 }
             }){Text(if(checking)"Checking connection…" else "Check and connect")}
