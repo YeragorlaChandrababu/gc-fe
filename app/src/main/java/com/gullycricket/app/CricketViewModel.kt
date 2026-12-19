@@ -321,6 +321,15 @@ class CricketViewModel(app:Application):AndroidViewModel(app) {
         val card=JSONObject(api.authorized(path+"/scorecard"))
         mutable.update{it.copy(matchWorkspace=it.matchWorkspace.copy(detail=detail,lineups=lineups,officials=officials,scorecard=card,lineupTeam=null,roster=emptyList(),report=null))}
     }
+    fun openMemberMatch(org:String,id:String,showClub:()->Unit)=run{
+        val account=mutable.value.account?.id?:return@run
+        loadOrganizations()
+        val club=mutable.value.organizations.firstOrNull{it.id==safeId(org)}?:throw ApiError(403)
+        val workspace=Workspace(club,WorkspacePage.MATCHES)
+        loadMatchWorkspace(workspace)
+        loadMatchDetail(workspace,safeId(id))
+        if(mutable.value.account?.id==account)showClub()
+    }
     fun openMatch(id:String)=run{mutable.value.workspace?.let{loadMatchDetail(it,id)}}
     fun matchBack()=run{
         val w=mutable.value.workspace?:return@run
@@ -590,7 +599,8 @@ class CricketViewModel(app:Application):AndroidViewModel(app) {
                 i.copy(stats=stats,history=if(append)i.history+history else history,offset=offset,more=history.size==50,comparison=comparison)
             }
             "AUDIT"->{
-                val rows=jsonRows(api.authorized(base+"/audit?limit=50&offset=$offset"))
+                val resource=if(i.query.isEmpty())"" else "&resourceType="+i.query.also{require(Regex("[A-Z_]{1,40}").matches(it))}
+                val rows=jsonRows(api.authorized(base+"/audit?limit=50&offset=$offset"+resource))
                 i.copy(rows=if(append)(i.rows+rows).distinctBy{it.getString("id")}else rows,offset=offset,more=rows.size==50)
             }
             "LEADERS"->{

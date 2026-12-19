@@ -1,6 +1,9 @@
 package com.gullycricket.app.offline
 
 import android.content.Context
+import com.gullycricket.app.Diagnostics
+import com.gullycricket.app.Area
+import com.gullycricket.app.Outcome
 import androidx.work.*
 import com.gullycricket.app.serverOrigin
 import com.gullycricket.app.data.ApiClient
@@ -32,7 +35,7 @@ class ScoringSync private constructor(context:Context) {
         if(queue.isNotEmpty()){
             // Retry the original batch before comparing revisions: the server may have committed before the reply was lost.
             if(lease?.optBoolean("currentDevice")!=true || lease.getLong("generation")!=existing?.generation){
-                dao.block(origin,account,match)
+                dao.block(origin,account,match);Diagnostics.record(Area.SYNC,Outcome.BLOCKED)
                 throw JournalConflict("Device changed; pending events retained")
             }
             return@withLock lease
@@ -63,7 +66,7 @@ class ScoringSync private constructor(context:Context) {
             try {
                 val lease=JSONObject(api.forAccount(account,p+"/scoring-device")).optJSONObject("lease")
                 if(lease?.optBoolean("currentDevice")!=true || lease.getLong("generation")!=snapshot.generation){
-                    dao.block(origin,account,match);return@withLock false
+                    dao.block(origin,account,match);Diagnostics.record(Area.SYNC,Outcome.BLOCKED);return@withLock false
                 }
                 val body=JSONObject().put("deliveries",JSONArray(pending.map{JSONObject(it.body)}))
                 val response=JSONObject(api.forAccount(account,p+"/events/batch","POST",body))
@@ -72,7 +75,7 @@ class ScoringSync private constructor(context:Context) {
                 val card=response.getJSONObject("scorecard")
                 if(!dao.acknowledge(origin,account,match,acks,snapshot.copy(revision=card.getLong("revision"),scorecard=card.toString())))return@withLock false
             }catch(e:ApiError){
-                if(e.status in setOf(400,403,404,409)){dao.block(origin,account,match);return@withLock false}
+                if(e.status in setOf(400,403,404,409)){dao.block(origin,account,match);Diagnostics.record(Area.SYNC,Outcome.BLOCKED);return@withLock false}
                 throw e
             }
         }
@@ -161,6 +164,6 @@ class ScoreSyncWorker(context:Context,params:WorkerParameters):CoroutineWorker(c
         Result.success()
     }catch(e:CancellationException){throw e}
     catch(_:AccountChanged){Result.success()}
-    catch(e:ApiError){if(e.status==401)Result.success() else Result.retry()}
-    catch(_:Exception){Result.retry()}
+    catch(e:ApiError){if(e.status==401)Result.success() else {Diagnostics.record(Area.SYNC,Outcome.RETRY,e.status);Result.retry()}}
+    catch(e:Exception){Diagnostics.failure(Area.SYNC,e);Result.retry()}
 }

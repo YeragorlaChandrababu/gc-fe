@@ -1,6 +1,9 @@
 package com.gullycricket.app.data
 
 import android.content.Context
+import com.gullycricket.app.Diagnostics
+import com.gullycricket.app.Area
+import com.gullycricket.app.Outcome
 import com.gullycricket.app.serverOrigin
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -37,7 +40,7 @@ class ApiClient(private val origin:String,private val sessions:SessionStorage) {
     }
     private val lock=Mutex()
     private val http=OkHttpClient.Builder().connectTimeout(10,TimeUnit.SECONDS).readTimeout(20,TimeUnit.SECONDS)
-        .callTimeout(30,TimeUnit.SECONDS).retryOnConnectionFailure(false).followRedirects(false).followSslRedirects(false).build()
+        .addInterceptor(Diagnostics).callTimeout(30,TimeUnit.SECONDS).retryOnConnectionFailure(false).followRedirects(false).followSslRedirects(false).build()
     private val jsonType="application/json".toMediaType()
     private fun request(path:String,method:String="GET",body:JSONObject?=null,access:String?=null):String {
         if(origin.isBlank())throw ServerNotConfigured()
@@ -104,6 +107,7 @@ class ApiClient(private val origin:String,private val sessions:SessionStorage) {
         }}
         emitAll(callbackFlow {
             val socket=http.newWebSocket(request,object:WebSocketListener(){
+                override fun onOpen(webSocket:WebSocket,response:Response){Diagnostics.record(Area.LIVE,Outcome.CONNECTED,response.code,response.header("X-Request-ID"))}
                 override fun onMessage(webSocket:WebSocket,text:String){
                     try {
                         val message=JSONObject(text)
@@ -114,8 +118,8 @@ class ApiClient(private val origin:String,private val sessions:SessionStorage) {
                     }catch(e:Exception){close(IOException("Invalid score update"));webSocket.cancel()}
                 }
                 override fun onClosing(webSocket:WebSocket,code:Int,reason:String){webSocket.close(code,null);close()}
-                override fun onClosed(webSocket:WebSocket,code:Int,reason:String){close()}
-                override fun onFailure(webSocket:WebSocket,t:Throwable,response:Response?){close(response?.let{ApiError(it.code)}?:IOException("Live connection interrupted",t))}
+                override fun onClosed(webSocket:WebSocket,code:Int,reason:String){Diagnostics.record(Area.LIVE,Outcome.CLOSED);close()}
+                override fun onFailure(webSocket:WebSocket,t:Throwable,response:Response?){if(response==null)Diagnostics.failure(Area.LIVE,t) else Diagnostics.record(Area.LIVE,Outcome.RESPONSE,response.code,response.header("X-Request-ID"));close(response?.let{ApiError(it.code)}?:IOException("Live connection interrupted",t))}
             })
             awaitClose{socket.cancel()}
         })

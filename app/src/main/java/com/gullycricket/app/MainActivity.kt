@@ -62,7 +62,7 @@ private enum class Tab(val label:String) { MATCHES("Matches"),TOURNAMENTS("Event
     val snack=remember{SnackbarHostState()}
     LaunchedEffect(s.message,s.error){val text=s.error?:s.message;if(text!=null){snack.showSnackbar(text);vm.dismiss()}}
     Scaffold(topBar={
-        TopAppBar(title={Column{Text("Gully Cricket",style=MaterialTheme.typography.titleLarge)
+        TopAppBar(actions={DiagnosticsButton()},title={Column{Text("Gully Cricket",style=MaterialTheme.typography.titleLarge)
             Text(if(s.account==null)"Public cricket" else "Welcome, "+s.account.name,style=MaterialTheme.typography.labelMedium,color=MaterialTheme.colorScheme.onSurfaceVariant)}})
     },snackbarHost={SnackbarHost(snack)},bottomBar={
         NavigationBar {
@@ -82,7 +82,7 @@ private enum class Tab(val label:String) { MATCHES("Matches"),TOURNAMENTS("Event
                 Tab.MATCHES->Matches(vm,s)
                 Tab.TOURNAMENTS->Tournaments(vm,s)
                 Tab.CLUBS->Clubs(vm,s){tab=Tab.ACCOUNT}
-                Tab.ACCOUNT->if(s.account==null)AuthScreen(vm,s.busy || s.restoring) else AccountManagementScreen(vm,s)
+                Tab.ACCOUNT->if(s.account==null)AuthScreen(vm,s.busy || s.restoring) else AccountManagementScreen(vm,s){tab=Tab.CLUBS}
             }
         }
     }

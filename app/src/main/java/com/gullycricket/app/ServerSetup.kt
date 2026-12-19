@@ -104,12 +104,14 @@ private fun setupError(error: Exception): String {
                                 throw ServerSetupFailure("Storage: The app reached the server but could not save its address.")
                             }
                         }
+                        Diagnostics.record(Area.SETUP,Outcome.CONNECTED)
                         connected()
                     }catch(e:CancellationException){throw e}
-                    catch(e:Exception){error=setupError(e)}
+                    catch(e:Exception){Diagnostics.failure(Area.SETUP,e);error=setupError(e)}
                     finally{checking=false}
                 }
             }){Text(if(checking)"Checking connection…" else "Check and connect")}
+            DiagnosticsButton()
         }
     }
 }

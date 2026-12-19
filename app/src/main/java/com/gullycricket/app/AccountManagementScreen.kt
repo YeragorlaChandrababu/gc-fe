@@ -16,7 +16,7 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
 
-@Composable internal fun AccountManagementScreen(vm:CricketViewModel,s:CricketState){
+@Composable internal fun AccountManagementScreen(vm:CricketViewModel,s:CricketState,showClub:()->Unit){
     val a=s.account?:return
     var name by remember(a.id,a.name){mutableStateOf(a.name)}
     var bio by remember(a.id,a.bio){mutableStateOf(a.bio)}
@@ -80,6 +80,9 @@ import androidx.compose.ui.unit.dp
                             Row{
                                 if(kind=="INVITATION" && n.optString("invitation_status")=="PENDING")TextButton(onClick={page="Invitations"}){Text("Invitations")}
                                 if(!n.isNull("public_match_id"))TextButton(onClick={vm.match(n.getString("public_match_id"))},enabled=!s.busy){Text("Scorecard")}
+                                else if(!n.isNull("member_org_id"))TextButton(onClick={
+                                    vm.openMemberMatch(n.getString("member_org_id"),n.getString(if(n.has("kind"))"resource_id" else "id"),showClub)
+                                },enabled=!s.busy){Text("Club match")}
                                 if(unread)TextButton(onClick={vm.readNotification(n.getString("id"))},enabled=!s.busy){Text("Mark read")}
                             }
                         }
@@ -104,6 +107,9 @@ import androidx.compose.ui.unit.dp
                     Text(human(n.optString("status"))+" · "+activityTime(n.optString("scheduled_start")),style=MaterialTheme.typography.bodySmall)
                     Row{
                         if(!n.isNull("public_match_id"))TextButton(onClick={vm.match(n.getString("public_match_id"))},enabled=!s.busy){Text("Scorecard")}
+                                else if(!n.isNull("member_org_id"))TextButton(onClick={
+                                    vm.openMemberMatch(n.getString("member_org_id"),n.getString(if(n.has("kind"))"resource_id" else "id"),showClub)
+                                },enabled=!s.busy){Text("Club match")}
                         TextButton(onClick={vm.followMatch(n.getString("id"),false)},enabled=!s.busy){Text("Unfollow")}
                     }
                 }}}

@@ -33,12 +33,12 @@ private fun JSONObject.value(key:String)=if(isNull(key))"—" else optString(key
         if(i.kind !in setOf("SEARCH","AUDIT"))item{Choice("Format",i.format,listOf("" to "All formats")+listOf("T5","T10","T20","ODI","CUSTOM").map{it to it}){if(!s.busy)vm.filterInsights(format=it)}}
         when(i.kind){
             "AUDIT"->{
-                val kinds=i.rows.map{it.optString("resource_type")}.distinct().sorted()
-                val filtered=i.rows.filter{search.isBlank() || it.optString("resource_type")==search}
+                val kinds=listOf("MATCH","TOURNAMENT","PLAYER","TEAM","VENUE","SQUAD","INVITATION","PLAYER_CLAIM","TEAM_MEMBERSHIP","AWARD","ORGANIZATION")
+                val filtered=i.rows.filter{i.query.isBlank() || it.optString("resource_type")==i.query}
                 item{
                     Text("Showing ${filtered.size} of ${i.rows.size} loaded events",style=MaterialTheme.typography.bodySmall)
-                    Choice("Filter loaded events",search,listOf("" to "All resources")+kinds.map{it to human(it)}){search=it}
-                    TextButton(onClick={search="";vm.filterInsights()},enabled=!s.busy){Text("Refresh activity")}
+                    Choice("Resource type",i.query,listOf("" to "All resources")+kinds.map{it to human(it)}){if(!s.busy)vm.filterInsights(query=it)}
+                    TextButton(onClick={vm.filterInsights()},enabled=!s.busy){Text("Refresh activity")}
                 }
                 items(filtered,key={it.getString("id")}){row->
                     OutlinedCard(Modifier.fillMaxWidth()){Column(Modifier.padding(10.dp),verticalArrangement=Arrangement.spacedBy(3.dp)){

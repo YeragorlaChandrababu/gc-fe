@@ -45,3 +45,5 @@ Batch 17: authenticated match report UI with innings selection, over-by-over run
 Batch 18: scrollable knockout brackets with linked rounds, visible result winners and unassigned future slots; private generated-fixture progress and registration dashboard; public fixture pagination and published scorecard links; player comparison from organization-scoped search with matching statistics filters. Older servers keep existing fixture/detail UI; full bracket and progress depend on updated API.
 
 Batch 19: unread filtering, paged inbox, following and security activity, contextual match results and published scorecard navigation, resource filtering on loaded admin audit events, compact player/team/venue cards and local activity timestamps. No push delivery or private account-to-match deep links. Invitation list remains limited to 50.
+
+Diagnostics retains 100 process-local events, using fixed categories, HTTP status, duration and a validated server request ID. It excludes URLs, bodies, raw exceptions and credentials. Copy manually after reviewing. Private match links require a current membership. Organization audit filters use server-side pagination with resourceType.
