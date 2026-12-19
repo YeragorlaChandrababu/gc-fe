@@ -1,7 +1,7 @@
 package com.gullycricket.app.data
 
 import android.content.Context
-import com.gullycricket.app.BuildConfig
+import com.gullycricket.app.serverOrigin
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.sync.Mutex
@@ -32,7 +32,7 @@ class ApiClient(private val origin:String,private val sessions:SessionStorage) {
     companion object {
         @Volatile private var instance:ApiClient?=null
         fun shared(context:Context):ApiClient=instance?:synchronized(this){
-            instance?:ApiClient(BuildConfig.API_URL,SessionStore(context.applicationContext,BuildConfig.API_URL)).also{instance=it}
+            instance?:ApiClient(serverOrigin(context),SessionStore(context.applicationContext,serverOrigin(context))).also{instance=it}
         }
     }
     private val lock=Mutex()

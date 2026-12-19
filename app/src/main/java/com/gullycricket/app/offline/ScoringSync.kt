@@ -2,7 +2,7 @@ package com.gullycricket.app.offline
 
 import android.content.Context
 import androidx.work.*
-import com.gullycricket.app.BuildConfig
+import com.gullycricket.app.serverOrigin
 import com.gullycricket.app.data.ApiClient
 import com.gullycricket.app.data.ApiError
 import com.gullycricket.app.data.AccountChanged
@@ -19,7 +19,7 @@ class ScoringSync private constructor(context:Context) {
     private val api=ApiClient.shared(app)
     private val dao=ScoringDatabase.get(app).journal()
     private val mutex=Mutex()
-    private val origin=BuildConfig.API_URL
+    private val origin=serverOrigin(app)
     private fun path(org:String,match:String)="organizations/"+UUID.fromString(org)+"/matches/"+UUID.fromString(match)
     suspend fun snapshots(account:String):List<MatchSnapshot> = dao.snapshots(origin,account)
     suspend fun hasPending(account:String):Boolean=dao.pendingMatches(origin,account).isNotEmpty()

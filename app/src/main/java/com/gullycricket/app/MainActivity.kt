@@ -37,6 +37,11 @@ class MainActivity:ComponentActivity() {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
         setContent {
+            var configured by remember{mutableStateOf(serverOrigin(applicationContext).isNotBlank())}
+            if(!configured){
+                CricketTheme("SYSTEM"){ServerSetup{configured=true}}
+                return@setContent
+            }
             val vm:CricketViewModel=viewModel()
             val s by vm.state.collectAsStateWithLifecycle()
             CricketTheme(s.theme){CricketApp(vm,s)}

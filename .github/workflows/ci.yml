@@ -22,3 +22,18 @@ jobs:
           packages: 'platform-tools'
       - run: sdkmanager "platforms;android-35" "build-tools;35.0.0"
       - run: gradle --no-daemon :app:assembleDebug :app:testDebugUnitTest :app:lintDebug
+      - name: Verify installable debug APK
+        run: |
+          set -euo pipefail
+          cp app/build/outputs/apk/debug/app-debug.apk GullyCricket-Test.apk
+          "$ANDROID_HOME/build-tools/35.0.0/apksigner" verify --verbose GullyCricket-Test.apk
+          sha256sum GullyCricket-Test.apk | tee GullyCricket-Test.apk.sha256 >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@v4
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+        with:
+          name: GullyCricket-Test
+          path: |
+            GullyCricket-Test.apk
+            GullyCricket-Test.apk.sha256
+          retention-days: 14
+          if-no-files-found: error

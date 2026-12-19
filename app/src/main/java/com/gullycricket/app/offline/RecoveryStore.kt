@@ -10,9 +10,10 @@ import java.security.MessageDigest
 // No tokens; app-private storage, scoped to server and account.
 data class RecoverableMatch(val snapshot:MatchSnapshot,val org:Organization,val context:MatchWorkspace,val pending:Int)
 class RecoveryStore(context:Context){
+    private val origin=serverOrigin(context)
     private val prefs=context.getSharedPreferences("scoring_context_v1",Context.MODE_PRIVATE)
     private fun key(account:String,match:String):String {
-        val bytes=MessageDigest.getInstance("SHA-256").digest((BuildConfig.API_URL+"|"+safeId(account)+"|"+safeId(match)).toByteArray())
+        val bytes=MessageDigest.getInstance("SHA-256").digest((origin+"|"+safeId(account)+"|"+safeId(match)).toByteArray())
         return bytes.joinToString(""){"%02x".format(it.toInt() and 255)}
     }
     fun matchesSession(account:String,match:String,marker:String):Boolean {
@@ -26,7 +27,7 @@ class RecoveryStore(context:Context){
         check(prefs.edit().putString(key(account,d.getString("id")),json.toString()).commit())
     }
     fun load(account:String,snapshot:MatchSnapshot,pending:Int):RecoverableMatch? {
-        require(snapshot.accountId==account && snapshot.origin==BuildConfig.API_URL)
+        require(snapshot.accountId==account && snapshot.origin==origin)
         val raw=prefs.getString(key(account,snapshot.matchId),null)?:return null
         return runCatching{
             val j=JSONObject(raw);val o=j.getJSONObject("org");val d=j.getJSONObject("detail")

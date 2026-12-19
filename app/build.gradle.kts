@@ -8,6 +8,7 @@ android {
     namespace = "com.gullycricket.app"
     compileSdk = 35
     defaultConfig {
+        manifestPlaceholders["appLabel"] = "@string/app_name"
         applicationId = "com.gullycricket.app"
         minSdk = 26
         targetSdk = 35
@@ -17,6 +18,14 @@ android {
         versionCode = 1
         versionName = "0.1.0"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
+    }
+    buildTypes {
+        getByName("debug") {
+            applicationIdSuffix = ".testing"
+            versionNameSuffix = "-test"
+            resValue("string","test_app_name","Gully Cricket Test")
+            manifestPlaceholders["appLabel"] = "@string/test_app_name"
+        }
     }
     buildFeatures { compose = true; buildConfig = true }
     compileOptions {
