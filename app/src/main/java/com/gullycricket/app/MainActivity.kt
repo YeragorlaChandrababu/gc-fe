@@ -68,7 +68,7 @@ private enum class Tab(val label:String) { MATCHES("Matches"),TOURNAMENTS("Event
         SnackbarHost(snack)
         }
     },bottomBar={
-        NavigationBar {
+        if(WindowInsets.ime.getBottom(androidx.compose.ui.platform.LocalDensity.current)==0)NavigationBar {
             Tab.entries.forEach{t->
                 NavigationBarItem(selected=tab==t,onClick={
                     if(tab!=t){tab=t;vm.closeDetail();when(t){Tab.MATCHES->vm.refreshMatches();Tab.TOURNAMENTS->vm.tournaments();Tab.CLUBS->vm.refreshAccount();Tab.ACCOUNT->Unit}}
@@ -221,7 +221,16 @@ private enum class AuthMode(val label:String){LOGIN("Sign in"),REGISTER("Registe
         if(mode in setOf(AuthMode.VERIFY,AuthMode.RESET))item{OutlinedTextField(token,{token=it},label={Text("Email code")},singleLine=true,modifier=Modifier.fillMaxWidth())}
         if(mode in setOf(AuthMode.LOGIN,AuthMode.REGISTER,AuthMode.RESET))item{OutlinedTextField(password,{password=it},label={Text("Password")},visualTransformation=PasswordVisualTransformation(),keyboardOptions=KeyboardOptions(keyboardType=KeyboardType.Password),singleLine=true,modifier=Modifier.fillMaxWidth(),supportingText={if(mode!=AuthMode.LOGIN)Text("12–128 characters")})}
         item{
-            val valid=when(mode){
+            val hint=when {
+                mode==AuthMode.REGISTER && !identifier.matches(Regex("[A-Za-z0-9_]{3,64}")) -> "Use 3–64 letters, numbers or underscores for your username."
+                mode==AuthMode.REGISTER && name.trim().length !in 1..120 -> "Enter a display name of up to 120 characters."
+                mode in setOf(AuthMode.REGISTER,AuthMode.RESEND,AuthMode.FORGOT) &&
+                    (email.trim().length>254 || !android.util.Patterns.EMAIL_ADDRESS.matcher(email.trim()).matches()) -> "Enter a valid email address."
+                mode in setOf(AuthMode.RESET,AuthMode.VERIFY) && token.trim().length!=43 -> "Paste the complete 43-character code from your email."
+                else -> null
+            }
+            if(hint!=null)Text(hint,style=MaterialTheme.typography.bodySmall)
+            val valid=hint==null && when(mode){
                 AuthMode.LOGIN->identifier.isNotBlank() && password.isNotEmpty()
                 AuthMode.REGISTER->identifier.matches(Regex("[A-Za-z0-9_]{3,64}")) && email.isNotBlank() && name.isNotBlank() && password.length in 12..128
                 AuthMode.VERIFY->token.trim().length==43
@@ -229,7 +238,7 @@ private enum class AuthMode(val label:String){LOGIN("Sign in"),REGISTER("Registe
                 AuthMode.RESET->token.trim().length==43 && password.length in 12..128
             }
             Button(onClick={
-                when(mode){AuthMode.LOGIN->vm.login(identifier,password);AuthMode.REGISTER->vm.register(identifier,email,name,password);AuthMode.VERIFY->vm.verify(token);AuthMode.RESEND->vm.emailAction("resend-verification",email);AuthMode.FORGOT->vm.emailAction("forgot-password",email);AuthMode.RESET->vm.reset(token,password)}
+                when(mode){AuthMode.LOGIN->vm.login(identifier,password);AuthMode.REGISTER->vm.register(identifier,email.trim(),name.trim(),password);AuthMode.VERIFY->vm.verify(token);AuthMode.RESEND->vm.emailAction("resend-verification",email.trim());AuthMode.FORGOT->vm.emailAction("forgot-password",email.trim());AuthMode.RESET->vm.reset(token,password)}
                 password="";token=""
             },enabled=!busy && valid,modifier=Modifier.fillMaxWidth()){Text(mode.label)}
         }

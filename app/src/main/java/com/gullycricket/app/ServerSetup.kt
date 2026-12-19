@@ -60,20 +60,24 @@ private fun setupError(error: Exception): String {
     var address by rememberSaveable{mutableStateOf("")}
     var checking by remember{mutableStateOf(false)}
     var error by remember{mutableStateOf<String?>(null)}
+    val focus=androidx.compose.ui.platform.LocalFocusManager.current
+    val scroll=rememberScrollState()
+    LaunchedEffect(error){if(error!=null)scroll.animateScrollTo(0)}
     val origin=validatedOrigin(address)
     Surface(Modifier.fillMaxSize()){
-        Column(Modifier.safeDrawingPadding().verticalScroll(rememberScrollState()).padding(22.dp),
+        Column(Modifier.safeDrawingPadding().verticalScroll(scroll).padding(22.dp),
             verticalArrangement=Arrangement.spacedBy(14.dp)){
             Text("Gully Cricket",style=MaterialTheme.typography.headlineMedium)
+            error?.let{Text(it,color=MaterialTheme.colorScheme.error)}
             Text("Connect to your server",style=MaterialTheme.typography.titleLarge)
             Text("For a private server, connect Tailscale first. Enter only your trusted HTTPS address. This installation will use it for sign-in and offline scoring.")
             OutlinedTextField(address,{address=it;error=null},enabled=!checking,singleLine=true,
                 label={Text("Server address")},placeholder={Text("https://your-server.example")},
                 modifier=Modifier.fillMaxWidth(),isError=address.isNotBlank() && origin==null)
             if(address.isNotBlank() && origin==null)Text("Use https:// and the hostname, without a path.",color=MaterialTheme.colorScheme.error)
-            error?.let{Text(it,color=MaterialTheme.colorScheme.error)}
             Button(enabled=origin!=null && !checking,modifier=Modifier.fillMaxWidth(),onClick={
                 val selected=origin?:return@Button
+                focus.clearFocus()
                 checking=true
                 error=null
                 scope.launch{

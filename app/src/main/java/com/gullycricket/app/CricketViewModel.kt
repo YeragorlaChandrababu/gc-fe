@@ -13,8 +13,6 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.Job
-import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.currentCoroutineContext
@@ -68,22 +66,17 @@ class CricketViewModel(app:Application):AndroidViewModel(app) {
         is AccountChanged->"The active account changed. Reopen this screen."
         else->"Unable to complete the request. Check your connection and try again."
     }
-    private var refreshJob:Job?=null
-
-    private fun cancelRefresh(){
-        refreshJob?.cancel()
-        refreshJob=null
-        mutable.update{it.copy(refreshing=false)}
-    }
+    private val refreshes by lazy { LatestRefresh(viewModelScope) { loading ->
+        mutable.update { it.copy(refreshing=loading) }
+    } }
+    private fun cancelRefresh()=refreshes.cancel()
 
     private fun refresh(block:suspend ()->Unit)=execute(true,block)
     private fun run(block:suspend ()->Unit)=execute(false,block)
 
     private fun execute(background:Boolean,block:suspend ()->Unit) {
         if(mutable.value.busy || mutable.value.restoring)return
-        cancelRefresh()
-        mutable.update{if(background)it.copy(refreshing=true) else it.copy(busy=true,error=null,message=null)}
-        val job=viewModelScope.launch(start=CoroutineStart.LAZY) {
+        val work:suspend ()->Unit = {
             try{block()}catch(e:Exception){
                 if(e is CancellationException)throw e
                 currentCoroutineContext().ensureActive()
@@ -95,14 +88,14 @@ class CricketViewModel(app:Application):AndroidViewModel(app) {
                 mutable.update{it.copy(error=describe(e),account=if(session)it.account else null,organizations=if(session)it.organizations else emptyList(),workspace=if(session)it.workspace else null,extras=if(session)it.extras else AccountExtras(),matchWorkspace=if(session)it.matchWorkspace else MatchWorkspace(),recoverable=if(session)it.recoverable else emptyList(),offlineIdentity=session && it.offlineIdentity,tournamentWorkspace=if(session)it.tournamentWorkspace else TournamentWorkspace(),insights=if(session)it.insights else null,awards=if(session)it.awards else null,photo=if(session)it.photo else null)}
             }finally{
                 if(!background)mutable.update{it.copy(busy=false)}
-                else if(refreshJob===currentCoroutineContext()[Job]){
-                    refreshJob=null
-                    mutable.update{it.copy(refreshing=false)}
-                }
             }
         }
-        if(background)refreshJob=job
-        job.start()
+        if(background)refreshes.start(work)
+        else {
+            cancelRefresh()
+            mutable.update{it.copy(busy=true,error=null,message=null)}
+            viewModelScope.launch{work()}
+        }
     }
     private suspend fun loadAccount() {
         val o=api.profile()
