@@ -148,10 +148,18 @@ private fun teamName(m:MatchWorkspace,id:String)=m.teams.firstOrNull{it.optStrin
         if(admin)item{OutlinedButton(onClick={action="Visibility"},enabled=!s.busy){Text(if(d.optString("visibility")=="PUBLIC")"Make private" else "Publish match")}}
         val innings=m.scorecard?.optJSONArray("innings")
         if(innings!=null && innings.length()>0)item{HorizontalDivider();Text("Scorecard",style=MaterialTheme.typography.titleMedium);Text(m.liveStatus,style=MaterialTheme.typography.labelMedium)}
-        items(innings?.length()?:0){i->val row=innings!!.getJSONObject(i);val balls=row.optInt("legalBalls")
-            Card(Modifier.fillMaxWidth()){Column(Modifier.padding(12.dp)){
-                Text(teamName(m,row.optString("battingTeam")));Text(row.optInt("runs").toString()+"/"+row.optInt("wickets"),style=MaterialTheme.typography.headlineMedium);Text("Overs "+balls/6+"."+balls%6)
-            }}
+        items(innings?.length()?:0){i->
+            val row=innings!!.getJSONObject(i)
+            val names=m.lineups.associate{it.optString("player_id") to it.optString("display_name")}
+            InningsScorecard(row,teamName(m,row.optString("battingTeam")),d.optInt("overs"),names)
+        }
+        m.scorecard?.optJSONObject("result")?.let{result->
+            item{
+                val label=if(result.optString("outcome")=="TIE")"Match tied"
+                    else teamName(m,result.optString("winnerTeamId"))+" won by "+result.optInt("margin")+" "+result.optString("marginUnit").lowercase()
+                Text(label,style=MaterialTheme.typography.titleMedium)
+                if(m.scorecard?.optBoolean("finalized")!=true)Text("Provisional result · awaiting approval",style=MaterialTheme.typography.labelMedium)
+            }
         }
     }
     action?.let{a->

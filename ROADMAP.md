@@ -37,3 +37,5 @@ Batch 14 tournaments: Android organization tournament workspace, creation, seede
 Batch 15: player/team statistics, format filtering, leaderboards with comparison bars, tournament leaders, scoped search, match history and audited award management UI. History is all formats; award eligibility remains server validated. No global player search or public private statistics.
 
 Batch 15 media: authenticated profile/player/team/venue photo view, select, replace and remove; bounded JPEG/PNG picker, 5 MiB upload and 2 MiB response cap, no persistent image cache. Server enforces resource permissions; player edit controls may be rejected for unlinked members. Device testing and inline thumbnails remain pending.
+
+Batch 16: shared scorecard UI with legal-ball overs notation, current/required run rate, chase progress, extras breakdown, private batting/bowling figures and provisional result labels. Public views remain aggregate-only. No maiden/fielding figures or batting-order reconstruction; those require additional event-derived projections. Unit tests cover rate and chase boundaries.

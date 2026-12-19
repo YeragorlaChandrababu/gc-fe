@@ -138,13 +138,7 @@ private enum class Tab(val label:String) { MATCHES("Matches"),TOURNAMENTS("Event
         item{Section(match?.optString("home").orEmpty()+" vs "+match?.optString("away").orEmpty(),match?.optString("status")?.replace('_',' '));Text("Last received score · refreshes every 10 seconds when connected",style=MaterialTheme.typography.labelMedium)}
         items(innings?.length()?:0){i->
             val a=innings!!.getJSONObject(i)
-            val balls=a.optInt("legalBalls")
-            Card(Modifier.fillMaxWidth()){Column(Modifier.padding(12.dp)){
-                Text(a.optString("battingTeam"),style=MaterialTheme.typography.titleMedium)
-                Text(a.optInt("runs").toString()+"/"+a.optInt("wickets"),style=MaterialTheme.typography.headlineLarge)
-                Text("Overs "+balls/6+"."+balls%6)
-                if(!a.isNull("target"))Text("Target "+a.optInt("target"))
-            }}
+            InningsScorecard(a,a.optString("battingTeam"),match?.optInt("overs")?:0)
         }
         val result=o.optJSONObject("result")
         if(result!=null)item{Text(if(result.optString("outcome")=="TIE")"Match tied" else result.optString("winner")+" won by "+result.optInt("margin")+" "+result.optString("marginUnit").lowercase())}
