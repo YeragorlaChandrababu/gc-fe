@@ -293,7 +293,7 @@ class CricketViewModel(app:Application):AndroidViewModel(app) {
         val lineups=jsonRows(api.authorized(path+"/lineups"))
         val officials=jsonRows(api.authorized(path+"/officials"))
         val card=JSONObject(api.authorized(path+"/scorecard"))
-        mutable.update{it.copy(matchWorkspace=it.matchWorkspace.copy(detail=detail,lineups=lineups,officials=officials,scorecard=card,lineupTeam=null,roster=emptyList()))}
+        mutable.update{it.copy(matchWorkspace=it.matchWorkspace.copy(detail=detail,lineups=lineups,officials=officials,scorecard=card,lineupTeam=null,roster=emptyList(),report=null))}
     }
     fun openMatch(id:String)=run{mutable.value.workspace?.let{loadMatchDetail(it,id)}}
     fun matchBack()=run{
@@ -301,10 +301,33 @@ class CricketViewModel(app:Application):AndroidViewModel(app) {
         val m=mutable.value.matchWorkspace
         when{
             m.recovered->mutable.update{it.copy(workspace=null,matchWorkspace=MatchWorkspace())}
+            m.report!=null->mutable.update{it.copy(matchWorkspace=m.copy(report=null))}
             m.scoringOpen->mutable.update{it.copy(matchWorkspace=m.copy(scoringOpen=false,localScore=null,lease=null))}
             m.lineupTeam!=null->mutable.update{it.copy(matchWorkspace=m.copy(lineupTeam=null,roster=emptyList()))}
             m.detail!=null->loadMatchWorkspace(w)
             else->loadWorkspace(Workspace(w.org,WorkspacePage.PLAYERS))
+        }
+    }
+    fun openMatchReport()=run{
+        val s=mutable.value
+        val account=s.account?.id?:return@run
+        val w=s.workspace?:return@run
+        val id=s.matchWorkspace.detail?.optString("id")?:return@run
+        if(s.offlineIdentity || s.matchWorkspace.recovered)return@run
+        val report=try{JSONObject(api.authorized(orgBase(w)+"/matches/"+safeId(id)+"/report?recentLimit=100"))}
+        catch(e:ApiError){
+            if(e.status in setOf(401,403,404))mutable.update{now->
+                if(now.account?.id==account && now.workspace?.org?.id==w.org.id && now.matchWorkspace.detail?.optString("id")==id)
+                    now.copy(matchWorkspace=now.matchWorkspace.copy(report=null)) else now
+            }
+            throw e
+        }
+        require(report.getString("matchId")==id)
+        mutable.update{now->
+            val m=now.matchWorkspace
+            if(now.account?.id!=account || now.workspace?.org?.id!=w.org.id || m.detail?.optString("id")!=id)now
+            else if((m.report?.optLong("revision")?:-1L)>report.getLong("revision"))now
+            else now.copy(matchWorkspace=m.copy(report=report))
         }
     }
     fun editLineup(team:String)=run{

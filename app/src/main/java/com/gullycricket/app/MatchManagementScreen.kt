@@ -31,6 +31,7 @@ private fun teamName(m:MatchWorkspace,id:String)=m.teams.firstOrNull{it.optStrin
     if(create){
         ScheduleMatchForm(vm,s){create=false};return
     }
+    if(m.report!=null && d!=null){MatchReportScreen(vm,s);return}
     if(m.scoringOpen && d!=null){ScoringScreen(vm,s);return}
     if(m.lineupTeam!=null && d!=null){
         LineupForm(vm,s);return
@@ -147,7 +148,10 @@ private fun teamName(m:MatchWorkspace,id:String)=m.teams.firstOrNull{it.optStrin
         if(admin && status in setOf("SCHEDULED","READY","TOSS_COMPLETED"))item{OutlinedButton(onClick={action="Cancel match"},enabled=!s.busy){Text("Cancel match")}}
         if(admin)item{OutlinedButton(onClick={action="Visibility"},enabled=!s.busy){Text(if(d.optString("visibility")=="PUBLIC")"Make private" else "Publish match")}}
         val innings=m.scorecard?.optJSONArray("innings")
-        if(innings!=null && innings.length()>0)item{HorizontalDivider();Text("Scorecard",style=MaterialTheme.typography.titleMedium);Text(m.liveStatus,style=MaterialTheme.typography.labelMedium)}
+        if(innings!=null && innings.length()>0)item{
+            HorizontalDivider();Text("Scorecard",style=MaterialTheme.typography.titleMedium);Text(m.liveStatus,style=MaterialTheme.typography.labelMedium)
+            if(!m.recovered && !s.offlineIdentity)OutlinedButton(onClick=vm::openMatchReport,enabled=!s.busy){Text("Match report")}
+        }
         items(innings?.length()?:0){i->
             val row=innings!!.getJSONObject(i)
             val names=m.lineups.associate{it.optString("player_id") to it.optString("display_name")}
