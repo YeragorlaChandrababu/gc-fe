@@ -131,11 +131,11 @@ private enum class Tab(val label:String) { MATCHES("Matches"),TOURNAMENTS("Event
         items(s.matches,key={it.id}){m->MatchCard(m,!s.busy){vm.match(m.id)}}
     }
 }
-@Composable private fun ScoreDetail(o:JSONObject,back:()->Unit,follow:(()->Unit)?=null) {
+@Composable internal fun ScoreDetail(o:JSONObject,back:()->Unit,follow:(()->Unit)?=null) {
     val match=o.optJSONObject("match")
     val innings=o.optJSONArray("innings")
     LazyColumn(Modifier.fillMaxSize(),contentPadding=PaddingValues(12.dp),verticalArrangement=Arrangement.spacedBy(8.dp)){
-        item{Row{TextButton(onClick=back){Text("Back to matches")};if(follow!=null)TextButton(onClick=follow){Text("Follow")}}}
+        item{Row{TextButton(onClick=back){Text("Back")};if(follow!=null)TextButton(onClick=follow){Text("Follow")}}}
         item{Section(match?.optString("home").orEmpty()+" vs "+match?.optString("away").orEmpty(),match?.optString("status")?.replace('_',' '));Text("Last received score · refreshes every 10 seconds when connected",style=MaterialTheme.typography.labelMedium)}
         items(innings?.length()?:0){i->
             val a=innings!!.getJSONObject(i)

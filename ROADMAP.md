@@ -43,3 +43,5 @@ Batch 16: shared scorecard UI with legal-ball overs notation, current/required r
 Batch 17: authenticated match report UI with innings selection, over-by-over run bars, fall of wickets, partnerships and recent delivery commentary. Server snapshot revision shown with explicit refresh, latest 100 effective deliveries per innings; no public player identities or local journal mutation.
 
 Batch 18: scrollable knockout brackets with linked rounds, visible result winners and unassigned future slots; private generated-fixture progress and registration dashboard; public fixture pagination and published scorecard links; player comparison from organization-scoped search with matching statistics filters. Older servers keep existing fixture/detail UI; full bracket and progress depend on updated API.
+
+Batch 19: unread filtering, paged inbox, following and security activity, contextual match results and published scorecard navigation, resource filtering on loaded admin audit events, compact player/team/venue cards and local activity timestamps. No push delivery or private account-to-match deep links. Invitation list remains limited to 50.

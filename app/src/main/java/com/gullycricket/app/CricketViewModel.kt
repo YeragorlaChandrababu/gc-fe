@@ -225,17 +225,43 @@ class CricketViewModel(app:Application):AndroidViewModel(app) {
         mutable.update{it.copy(message="Saved successfully.")}
     }
     private suspend fun loadExtras() {
-        val inbox=JSONObject(api.authorized("users/me/notifications?limit=50"))
+        val unreadOnly=mutable.value.extras.unreadOnly
+        val inbox=JSONObject(api.authorized("users/me/notifications?limit=51&unreadOnly=$unreadOnly"))
         val prefs=JSONObject(api.authorized("users/me/notification-preferences"))
         val rows=jsonRows(api.authorized("organization-invitations?limit=50"))
         val sessions=jsonRows(api.authorized("sessions"))
-        val follows=jsonRows(api.authorized("users/me/followed-matches?limit=50"))
-        val security=jsonRows(api.authorized("users/me/security-activity?limit=50"))
+        val follows=jsonRows(api.authorized("users/me/followed-matches?limit=51"))
+        val security=jsonRows(api.authorized("users/me/security-activity?limit=51"))
         val notifications=inbox.getJSONArray("notifications")
-        mutable.update{it.copy(extras=AccountExtras((0 until notifications.length()).map{i->notifications.getJSONObject(i)},
-            inbox.getLong("unread"),listOf(prefs.getBoolean("invitations"),prefs.getBoolean("claims"),prefs.getBoolean("matchResults")),rows,sessions,follows,security))}
+        mutable.update{it.copy(extras=AccountExtras((0 until minOf(50,notifications.length())).map{i->notifications.getJSONObject(i)},
+            inbox.getLong("unread"),listOf(prefs.getBoolean("invitations"),prefs.getBoolean("claims"),prefs.getBoolean("matchResults")),rows,sessions,follows.take(50),security.take(50),unreadOnly,
+            moreInbox=notifications.length()>50,moreFollowing=follows.size>50,moreSecurity=security.size>50))}
     }
     fun refreshExtras()=run{loadExtras()}
+    private suspend fun accountPage(section:String,offset:Int,unreadOnly:Boolean=mutable.value.extras.unreadOnly){
+        require(offset in 0..100000)
+        val account=mutable.value.account?.id?:return
+        val path=when(section){
+            "Inbox"->"notifications?unreadOnly=$unreadOnly&"
+            "Following"->"followed-matches?"
+            "Security activity"->"security-activity?"
+            else->error("Unknown account page")
+        }
+        val raw=api.authorized("users/me/"+path+"limit=51&offset=$offset")
+        val inbox=if(section=="Inbox")JSONObject(raw)else null
+        val rows=jsonRows(inbox?.getJSONArray("notifications")?.toString()?:raw)
+        if(rows.isEmpty() && offset>0){accountPage(section,0,unreadOnly);return}
+        mutable.update{s->
+            if(s.account?.id!=account)s else s.copy(extras=when(section){
+                "Inbox"->s.extras.copy(notifications=rows.take(50),moreInbox=rows.size>50,unread=requireNotNull(inbox).getLong("unread"),unreadOnly=unreadOnly,inboxOffset=offset)
+                "Following"->s.extras.copy(followed=rows.take(50),moreFollowing=rows.size>50,followingOffset=offset)
+                else->s.extras.copy(security=rows.take(50),moreSecurity=rows.size>50,securityOffset=offset)
+            })
+        }
+    }
+    fun showAccountPage(section:String,offset:Int,unreadOnly:Boolean=mutable.value.extras.unreadOnly)=run{
+        accountPage(section,offset,unreadOnly)
+    }
     fun saveNotifications(values:List<Boolean>)=run{
         require(values.size==3)
         api.authorized("users/me/notification-preferences","PUT",JSONObject().put("invitations",values[0]).put("claims",values[1]).put("matchResults",values[2]))
@@ -243,7 +269,7 @@ class CricketViewModel(app:Application):AndroidViewModel(app) {
     }
     fun readNotification(id:String?)=run{
         api.authorized(if(id==null)"users/me/notifications/read-all" else "users/me/notifications/"+safeId(id)+"/read","POST")
-        loadExtras()
+        accountPage("Inbox",if(id==null)0 else mutable.value.extras.inboxOffset)
     }
     fun decideInvitation(id:String,accept:Boolean)=run{
         api.authorized("organization-invitations/"+safeId(id)+"/decision","POST",JSONObject().put("accept",accept))
@@ -262,7 +288,7 @@ class CricketViewModel(app:Application):AndroidViewModel(app) {
     }
     fun followMatch(id:String,follow:Boolean)=run{
         api.authorized("users/me/followed-matches/"+safeId(id),if(follow)"PUT" else "DELETE")
-        if(!follow)loadExtras()
+        if(!follow)accountPage("Following",mutable.value.extras.followingOffset)
         mutable.update{it.copy(message=if(follow)"Match followed." else "Match unfollowed.")}
     }
     private fun orgBase(w:Workspace)="organizations/"+safeId(w.org.id)
@@ -562,6 +588,10 @@ class CricketViewModel(app:Application):AndroidViewModel(app) {
                     JSONObject(api.authorized(base+"/players/"+safeId(i.comparisonId)+"/statistics?"+filters.removePrefix("&")))
                     else null
                 i.copy(stats=stats,history=if(append)i.history+history else history,offset=offset,more=history.size==50,comparison=comparison)
+            }
+            "AUDIT"->{
+                val rows=jsonRows(api.authorized(base+"/audit?limit=50&offset=$offset"))
+                i.copy(rows=if(append)(i.rows+rows).distinctBy{it.getString("id")}else rows,offset=offset,more=rows.size==50)
             }
             "LEADERS"->{
                 require(i.metric in setOf("RUNS","WICKETS","FOURS","SIXES"))

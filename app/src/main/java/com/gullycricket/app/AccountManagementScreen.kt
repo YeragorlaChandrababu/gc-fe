@@ -6,6 +6,10 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import androidx.activity.compose.BackHandler
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.repeatOnLifecycle
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.input.KeyboardType
@@ -20,11 +24,24 @@ import androidx.compose.ui.unit.dp
     var page by remember(a.id){mutableStateOf("Profile")}
     var passwordDialog by remember{mutableStateOf(false)}
     var revoke by remember{mutableStateOf<Pair<String,Boolean>?>(null)}
-    LaunchedEffect(a.id){vm.refreshExtras()}
+    var initialLoad by remember(a.id){mutableStateOf(true)}
+    LaunchedEffect(a.id,s.busy,s.restoring){if(initialLoad && !s.busy && !s.restoring){initialLoad=false;vm.refreshExtras()}}
+    val match=s.detail
+    if(match!=null){
+        val id=match.getJSONObject("match").getString("id")
+        val lifecycle=LocalLifecycleOwner.current.lifecycle
+        LaunchedEffect(lifecycle,id){lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED){vm.watchPublicScore(id)}}
+        BackHandler(onBack=vm::closeDetail)
+        ScoreDetail(match,vm::closeDetail)
+        return
+    }
     LazyColumn(Modifier.fillMaxSize(),contentPadding=PaddingValues(12.dp),verticalArrangement=Arrangement.spacedBy(8.dp)){
         item{Text(a.name,style=MaterialTheme.typography.headlineSmall);Text(a.email);Text("@"+a.username,style=MaterialTheme.typography.bodySmall)}
-        item{Choice("Account section",page,listOf("Profile","Inbox","Invitations","Devices","Following","Security activity").map{it to it}){page=it;vm.refreshExtras()}}
-        item{TextButton(onClick=vm::refreshExtras,enabled=!s.busy){Text("Refresh account data")}}
+        item{Choice("Account section",page,listOf("Profile","Inbox","Invitations","Devices","Following","Security activity").map{it to if(it=="Inbox")"Inbox ("+s.extras.unread+")" else it}){page=it}}
+        item{Row(verticalAlignment=Alignment.CenterVertically){
+            TextButton(onClick=vm::refreshExtras,enabled=!s.busy){Text("Refresh")}
+            if(page!="Inbox")TextButton(onClick={page="Inbox"}){Text("${s.extras.unread} unread")}
+        }}
         when(page){
             "Profile"->{
                 item{OutlinedButton(onClick={vm.openPhoto("SELF")},enabled=!s.busy){Text("Manage profile photo")}}
@@ -41,12 +58,33 @@ import androidx.compose.ui.unit.dp
                 item{OutlinedButton(onClick={passwordDialog=true},enabled=!s.busy){Text("Change password")}}
             }
             "Inbox"->{
-                item{Text("Unread: "+s.extras.unread);TextButton(onClick={vm.readNotification(null)},enabled=!s.busy){Text("Mark all read")}}
-                items(s.extras.notifications){n->OutlinedCard(Modifier.fillMaxWidth()){Column(Modifier.padding(12.dp)){
-                    Text(human(n.optString("kind")),style=MaterialTheme.typography.titleMedium)
-                    Text(n.optString("created_at"),style=MaterialTheme.typography.bodySmall)
-                    if(n.isNull("read_at"))TextButton(onClick={vm.readNotification(n.getString("id"))},enabled=!s.busy){Text("Mark read")}
-                }}}
+                item{
+                    Row(verticalAlignment=Alignment.CenterVertically){
+                        FilterChip(selected=s.extras.unreadOnly,onClick={vm.showAccountPage("Inbox",0,!s.extras.unreadOnly)},enabled=!s.busy,label={Text("Unread only (${s.extras.unread})")})
+                        TextButton(onClick={vm.readNotification(null)},enabled=!s.busy && s.extras.unread>0){Text("Mark all read")}
+                    }
+                    if(s.extras.notifications.isEmpty() && !s.busy)Text(if(s.extras.unreadOnly)"No unread notifications." else "Your inbox is empty.")
+                }
+                items(s.extras.notifications,key={it.getString("id")}){n->
+                    val unread=n.isNull("read_at")
+                    val kind=n.optString("kind")
+                    Card(Modifier.fillMaxWidth(),colors=CardDefaults.cardColors(containerColor=if(unread)MaterialTheme.colorScheme.secondaryContainer else MaterialTheme.colorScheme.surfaceVariant)){
+                        Column(Modifier.padding(10.dp),verticalArrangement=Arrangement.spacedBy(3.dp)){
+                            Text((if(unread)"Unread · " else "")+human(kind),style=MaterialTheme.typography.labelMedium)
+                            when(kind){
+                                "MATCH_RESULT"->MatchSummary(n)
+                                "INVITATION"->if(!n.isNull("organization_name"))Text(n.optString("organization_name")+" · "+human(n.optString("invitation_status")))
+                                "CLAIM_REVIEW"->if(!n.isNull("claim_status"))Text("Claim "+human(n.optString("claim_status")).lowercase())
+                            }
+                            Text(activityTime(n.optString("created_at")),style=MaterialTheme.typography.bodySmall)
+                            Row{
+                                if(kind=="INVITATION" && n.optString("invitation_status")=="PENDING")TextButton(onClick={page="Invitations"}){Text("Invitations")}
+                                if(!n.isNull("public_match_id"))TextButton(onClick={vm.match(n.getString("public_match_id"))},enabled=!s.busy){Text("Scorecard")}
+                                if(unread)TextButton(onClick={vm.readNotification(n.getString("id"))},enabled=!s.busy){Text("Mark read")}
+                            }
+                        }
+                    }
+                }
             }
             "Invitations"->items(s.extras.invitations){n->OutlinedCard(Modifier.fillMaxWidth()){Column(Modifier.padding(12.dp)){
                 Text(n.optString("organization_name"),style=MaterialTheme.typography.titleMedium);Text(human(n.optString("role")))
@@ -59,13 +97,33 @@ import androidx.compose.ui.unit.dp
                 Text("Expires "+n.optString("expiresAt"),style=MaterialTheme.typography.bodySmall)
                 TextButton(onClick={revoke=n.getString("id") to current},enabled=!s.busy){Text("Revoke session")}
             }}}
-            "Following"->items(s.extras.followed){n->OutlinedCard(Modifier.fillMaxWidth()){Column(Modifier.padding(12.dp)){
-                Text(n.optString("home")+" vs "+n.optString("away"),style=MaterialTheme.typography.titleMedium);Text(human(n.optString("status")))
-                TextButton(onClick={vm.followMatch(n.getString("id"),false);},enabled=!s.busy){Text("Unfollow")}
-            }}}
+            "Following"->{
+                if(s.extras.followed.isEmpty() && !s.busy)item{Text("Follow a match from its public scorecard to see it here.")}
+                items(s.extras.followed,key={it.getString("id")}){n->OutlinedCard(Modifier.fillMaxWidth()){Column(Modifier.padding(10.dp)){
+                    MatchSummary(n)
+                    Text(human(n.optString("status"))+" · "+activityTime(n.optString("scheduled_start")),style=MaterialTheme.typography.bodySmall)
+                    Row{
+                        if(!n.isNull("public_match_id"))TextButton(onClick={vm.match(n.getString("public_match_id"))},enabled=!s.busy){Text("Scorecard")}
+                        TextButton(onClick={vm.followMatch(n.getString("id"),false)},enabled=!s.busy){Text("Unfollow")}
+                    }
+                }}}
+            }
             "Security activity"->items(s.extras.security){n->OutlinedCard(Modifier.fillMaxWidth()){Column(Modifier.padding(12.dp)){
-                Text(human(n.optString("action")));Text(n.optString("occurred_at"),style=MaterialTheme.typography.bodySmall)
+                Text(human(n.optString("action")));Text(activityTime(n.optString("occurred_at")),style=MaterialTheme.typography.bodySmall)
             }}}
+        }
+        val paging=when(page){
+            "Inbox"->s.extras.inboxOffset to s.extras.moreInbox
+            "Following"->s.extras.followingOffset to s.extras.moreFollowing
+            "Security activity"->s.extras.securityOffset to s.extras.moreSecurity
+            else->null
+        }
+        if(paging!=null && (paging.first>0 || paging.second))item{
+            Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.SpaceBetween,verticalAlignment=Alignment.CenterVertically){
+                TextButton(onClick={vm.showAccountPage(page,paging.first-50)},enabled=!s.busy && paging.first>0){Text("Previous")}
+                Text("Page "+(paging.first/50+1))
+                TextButton(onClick={vm.showAccountPage(page,paging.first+50)},enabled=!s.busy && paging.second && paging.first<100000){Text("Next")}
+            }
         }
         item{Button(onClick=vm::logout,enabled=!s.busy){Text("Sign out")}}
     }
@@ -81,4 +139,14 @@ import androidx.compose.ui.unit.dp
         },confirmButton={Button(onClick={vm.changePassword(current,replacement);passwordDialog=false},enabled=!s.busy && current.isNotEmpty() && replacement.length in 12..128 && replacement==confirmation){Text("Change")}},dismissButton={TextButton(onClick={passwordDialog=false}){Text("Cancel")}})
     }
     revoke?.let{(id,current)->AlertDialog(onDismissRequest={revoke=null},title={Text("Revoke session?")},text={Text("This device will need to sign in again.")},confirmButton={Button(onClick={vm.revokeDevice(id,current);revoke=null}){Text("Revoke")}},dismissButton={TextButton(onClick={revoke=null}){Text("Cancel")}})}
+}
+
+@Composable private fun MatchSummary(row:org.json.JSONObject){
+    if(!row.isNull("home") && !row.isNull("away"))Text(row.optString("home")+" vs "+row.optString("away"),style=MaterialTheme.typography.titleMedium)
+    if(row.optString("outcome")=="TIE")Text("Match tied")
+    else if(!row.isNull("winner")){
+        val margin=row.optInt("margin")
+        val unit=row.optString("margin_unit").lowercase()
+        Text(row.optString("winner")+" won by $margin "+(if(margin==1)unit.removeSuffix("s")else unit),style=MaterialTheme.typography.bodyMedium)
+    }
 }

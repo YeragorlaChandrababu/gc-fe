@@ -50,7 +50,7 @@ internal fun human(value:String)=value.replace('_',' ').lowercase().replaceFirst
         if(w.page in rootPages)item{Row(Modifier.horizontalScroll(rememberScrollState()),horizontalArrangement=Arrangement.spacedBy(6.dp)){
             rootPages.forEach{p->FilterChip(selected=w.page==p,onClick={vm.workspacePage(p)},enabled=!s.busy,label={Text(p.title)})}
         }}
-        if(w.page in rootPages)item{Row{TextButton(onClick={vm.openInsights("LEADERS",title="Leaderboards")},enabled=!s.busy){Text("Leaderboards")};TextButton(onClick={vm.openInsights("SEARCH",title="Search")},enabled=!s.busy){Text("Search")}}}
+        if(w.page in rootPages)item{Row(Modifier.horizontalScroll(rememberScrollState())){if(admin)TextButton(onClick={vm.openInsights("AUDIT",title="Organization activity")},enabled=!s.busy){Text("Audit log")};TextButton(onClick={vm.openInsights("LEADERS",title="Leaderboards")},enabled=!s.busy){Text("Leaderboards")};TextButton(onClick={vm.openInsights("SEARCH",title="Search")},enabled=!s.busy){Text("Search")}}}
         item{Row(horizontalArrangement=Arrangement.spacedBy(8.dp)){
             TextButton(onClick={vm.refreshWorkspace()},enabled=!s.busy){Text("Refresh")}
             val action=when(w.page){
@@ -68,23 +68,34 @@ internal fun human(value:String)=value.replace('_',' ').lowercase().replaceFirst
         if(w.rows.isEmpty())item{Text("No records loaded.",color=MaterialTheme.colorScheme.onSurfaceVariant)}
         items(w.rows){r->
             val name=if(w.page==WorkspacePage.CLAIMS)"Claim "+r.optString("id").take(8) else r.optString("display_name",r.optString("name",r.optString("id")))
-            OutlinedCard(Modifier.fillMaxWidth()){Column(Modifier.padding(12.dp),verticalArrangement=Arrangement.spacedBy(4.dp)){
+            OutlinedCard(Modifier.fillMaxWidth()){Column(Modifier.padding(10.dp),verticalArrangement=Arrangement.spacedBy(3.dp)){
                 Text(name,style=MaterialTheme.typography.titleMedium)
-                if(w.page in setOf(WorkspacePage.PLAYERS,WorkspacePage.TEAMS,WorkspacePage.VENUES))TextButton(onClick={vm.openPhoto(when(w.page){WorkspacePage.PLAYERS->"PLAYER";WorkspacePage.TEAMS->"TEAM";else->"VENUE"},r.getString("id"),name)},enabled=!s.busy){Text("Photo")}
                 when(w.page){
-                    WorkspacePage.PLAYERS->{
-                        TextButton(onClick={vm.openInsights("PLAYER",r.getString("id"),name)},enabled=!s.busy){Text("Statistics")}
-                        Text(human(r.optString("playing_role"))+" · "+human(r.optString("batting_style"))+" · "+human(r.optString("bowling_style")),style=MaterialTheme.typography.bodySmall)
-                        Text(if(r.optBoolean("claimed"))"Claimed profile" else "Unclaimed profile",style=MaterialTheme.typography.labelMedium)
-                        if(!r.optBoolean("claimed"))TextButton(onClick={target=r;dialog="Claim player"},enabled=!s.busy){Text("Claim this profile")}
+                    WorkspacePage.PLAYERS,WorkspacePage.TEAMS,WorkspacePage.VENUES->{
+                        val type=when(w.page){WorkspacePage.PLAYERS->"PLAYER";WorkspacePage.TEAMS->"TEAM";else->"VENUE"}
+                        val id=r.getString("id")
+                        when(type){
+                            "PLAYER"->{
+                                Text(human(r.optString("playing_role"))+" · "+(if(r.optBoolean("claimed"))"Claimed" else "Unclaimed"),style=MaterialTheme.typography.labelMedium,color=MaterialTheme.colorScheme.primary)
+                                Text("Batting · "+human(r.optString("batting_style")),style=MaterialTheme.typography.bodySmall)
+                                Text("Bowling · "+human(r.optString("bowling_style")),style=MaterialTheme.typography.bodySmall)
+                            }
+                            "TEAM"->if(r.optString("description").isNotBlank())Text(r.optString("description"),style=MaterialTheme.typography.bodySmall)
+                            else->{
+                                Text("Surface · "+human(r.optString("surface")),style=MaterialTheme.typography.labelMedium)
+                                if(r.optString("address").isNotBlank())androidx.compose.foundation.text.selection.SelectionContainer{Text(r.optString("address"),style=MaterialTheme.typography.bodySmall)}
+                            }
+                        }
+                        Row(Modifier.horizontalScroll(rememberScrollState())){
+                            if(type!="VENUE")TextButton(onClick={vm.openInsights(type,id,name)},enabled=!s.busy){Text("Statistics")}
+                            if(type=="TEAM"){
+                                TextButton(onClick={vm.workspaceTeam(id,name,WorkspacePage.ROSTER)},enabled=!s.busy){Text("Roster")}
+                                TextButton(onClick={vm.workspaceTeam(id,name,WorkspacePage.SQUADS)},enabled=!s.busy){Text("Squads")}
+                            }
+                            TextButton(onClick={vm.openPhoto(type,id,name)},enabled=!s.busy){Text("Photo")}
+                            if(type=="PLAYER" && !r.optBoolean("claimed"))TextButton(onClick={target=r;dialog="Claim player"},enabled=!s.busy){Text("Claim profile")}
+                        }
                     }
-                    WorkspacePage.TEAMS->{
-                        TextButton(onClick={vm.openInsights("TEAM",r.getString("id"),name)},enabled=!s.busy){Text("Statistics")}
-                        Text(r.optString("description"),style=MaterialTheme.typography.bodySmall)
-                        Row{TextButton(onClick={vm.workspaceTeam(r.getString("id"),name,WorkspacePage.ROSTER)},enabled=!s.busy){Text("Roster")}
-                            TextButton(onClick={vm.workspaceTeam(r.getString("id"),name,WorkspacePage.SQUADS)},enabled=!s.busy){Text("Squads")}}
-                    }
-                    WorkspacePage.VENUES->Text(r.optString("address")+" · "+human(r.optString("surface")),style=MaterialTheme.typography.bodySmall)
                     WorkspacePage.MEMBERS->Text(human(r.optString("role")))
                     WorkspacePage.CLAIMS->{
                         Text(human(r.optString("status")));Text("Player: "+r.optString("player_id"),style=MaterialTheme.typography.bodySmall)

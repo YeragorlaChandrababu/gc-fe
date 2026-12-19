@@ -29,9 +29,26 @@ private fun JSONObject.value(key:String)=if(isNull(key))"—" else optString(key
     BackHandler(enabled=!s.busy){vm.closeInsights()}
     LazyColumn(Modifier.fillMaxSize(),contentPadding=PaddingValues(12.dp),verticalArrangement=Arrangement.spacedBy(8.dp)){
         item{TextButton(onClick=vm::closeInsights,enabled=!s.busy){Text("Back")}}
-        item{Text(i.title,style=MaterialTheme.typography.headlineSmall);Text("Approved match results only",style=MaterialTheme.typography.labelMedium)}
-        if(i.kind!="SEARCH")item{Choice("Format",i.format,listOf("" to "All formats")+listOf("T5","T10","T20","ODI","CUSTOM").map{it to it}){if(!s.busy)vm.filterInsights(format=it)}}
+        item{Text(i.title,style=MaterialTheme.typography.headlineSmall);Text(if(i.kind=="AUDIT")s.workspace?.org?.name.orEmpty() else "Approved match results only",style=MaterialTheme.typography.labelMedium)}
+        if(i.kind !in setOf("SEARCH","AUDIT"))item{Choice("Format",i.format,listOf("" to "All formats")+listOf("T5","T10","T20","ODI","CUSTOM").map{it to it}){if(!s.busy)vm.filterInsights(format=it)}}
         when(i.kind){
+            "AUDIT"->{
+                val kinds=i.rows.map{it.optString("resource_type")}.distinct().sorted()
+                val filtered=i.rows.filter{search.isBlank() || it.optString("resource_type")==search}
+                item{
+                    Text("Showing ${filtered.size} of ${i.rows.size} loaded events",style=MaterialTheme.typography.bodySmall)
+                    Choice("Filter loaded events",search,listOf("" to "All resources")+kinds.map{it to human(it)}){search=it}
+                    TextButton(onClick={search="";vm.filterInsights()},enabled=!s.busy){Text("Refresh activity")}
+                }
+                items(filtered,key={it.getString("id")}){row->
+                    OutlinedCard(Modifier.fillMaxWidth()){Column(Modifier.padding(10.dp),verticalArrangement=Arrangement.spacedBy(3.dp)){
+                        Text(human(row.optString("action")),style=MaterialTheme.typography.titleSmall)
+                        Text(activityTime(row.optString("occurred_at")),style=MaterialTheme.typography.bodySmall)
+                        val actor=if(row.isNull("actor_id"))"System" else if(row.optString("actor_id")==s.account?.id)"You" else row.optString("actor_id").take(8)
+                        Text("Actor · $actor   /   "+human(row.optString("resource_type"))+" · "+row.optString("resource_id").take(8),style=MaterialTheme.typography.labelMedium)
+                    }}
+                }
+            }
             "PLAYER"->{
                 val d=i.stats
                 if(d!=null){
