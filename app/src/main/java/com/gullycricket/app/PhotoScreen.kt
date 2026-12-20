@@ -30,7 +30,7 @@ data class PhotoPanel(val account:String,val path:String,val title:String,val by
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(12.dp),verticalArrangement=Arrangement.spacedBy(10.dp)){
         if(image!=null)Image(image,"Private cricket photo",modifier=Modifier.fillMaxWidth().heightIn(max=320.dp),contentScale=ContentScale.Fit)
         else EmptyNotice("No photo yet.",R.drawable.gc_camera)
-        Text("Private photo · JPEG or PNG · Maximum 5 MiB",style=MaterialTheme.typography.bodySmall)
+        Text("Private photo · Automatically resized before upload",style=MaterialTheme.typography.bodySmall)
         if(photo.canEdit){
             Actions{Button(onClick={pick.launch("image/*")},enabled=!s.busy){Text(if(image==null)"Choose photo" else "Replace photo")}
             if(image!=null)OutlinedButton(onClick={remove=true},enabled=!s.busy){Text("Remove photo")}

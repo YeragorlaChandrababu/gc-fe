@@ -397,7 +397,7 @@ class CricketViewModel(app:Application):AndroidViewModel(app) {
         val bytes=try{api.photo(id,"users/me/photo")}
         catch(e:CancellationException){throw e}
         catch(e:Exception){
-            if(force || e is AccountChanged || (e is ApiError && e.status==401))throw e
+            if(e is AccountChanged || (e is ApiError && e.status==401))throw e
             Diagnostics.failure(Area.MEDIA,e)
             return
         }
@@ -450,13 +450,17 @@ class CricketViewModel(app:Application):AndroidViewModel(app) {
         val s=mutable.value
         if(s.account==null || page=="Change password" || s.detail!=null)return
         if(page=="Profile"){
-            if(manual || !s.extras.portraitChecked)browse("account:Profile",manual,quiet=!manual){loadPortrait(manual)}
+            if(manual || !s.extras.portraitChecked)browse("account:Profile",manual,quiet=!manual){
+                if(manual)loadAccount()
+                loadPortrait(manual)
+            }
             return
         }
         val cached=page in s.extras.loadedPages
         if(!manual && cached && BrowsePolicy.fresh(page,loadedAt[page],System.currentTimeMillis()))return
         if(!manual && s.refreshing && activeKey?.startsWith("account:")!=true)return
         browse("account:"+page,manual,quiet=cached && !manual){
+            if(manual && page=="Home")loadAccount()
             loadSection(page)
             if(page=="Home")loadPortrait(manual)
         }

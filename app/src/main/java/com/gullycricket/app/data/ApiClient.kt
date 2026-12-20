@@ -247,6 +247,8 @@ class ApiClient(private val origin:String,private val sessions:SessionStorage) {
                 return@withLock rememberPhoto(data)
             }
             if(profile.has("hasPhoto") && !profile.optBoolean("hasPhoto"))return@withLock rememberPhoto(null)
+            // A server advertising inline portraits should never require the legacy GET.
+            if(profile.optBoolean("directPhotoUpload"))throw PhotoUnavailable()
         }
         val direct=method=="PUT" && profile.optBoolean("directPhotoUpload")
         val base=origin.toHttpUrl()
