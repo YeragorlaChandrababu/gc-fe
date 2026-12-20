@@ -37,6 +37,7 @@ internal fun validatedOrigin(input:String):String? {
 private class ServerSetupFailure(val reason: String) : Exception()
 
 private fun setupError(error: Exception): String {
+    if (!BuildConfig.DEBUG) return "Couldn’t connect. Check the address and your connection."
     if (error is ServerSetupFailure) return error.reason
     val causes = generateSequence<Throwable>(error) { it.cause }.take(12).toList()
     return when {
@@ -62,13 +63,17 @@ private fun setupError(error: Exception): String {
     var error by remember{mutableStateOf<String?>(null)}
     val focus=androidx.compose.ui.platform.LocalFocusManager.current
     val scroll=rememberScrollState()
-    LaunchedEffect(error){if(error!=null)scroll.animateScrollTo(0)}
+    val snack=remember{SnackbarHostState()}
+    LaunchedEffect(error){
+        val message=error?:return@LaunchedEffect
+        snack.showSnackbar(message,withDismissAction=true,duration=SnackbarDuration.Long)
+        error=null
+    }
     val origin=validatedOrigin(address)
-    Surface(Modifier.fillMaxSize()){
-        Column(Modifier.safeDrawingPadding().verticalScroll(scroll).padding(22.dp),
+    Scaffold(modifier=Modifier.imePadding(),snackbarHost={SnackbarHost(snack)}){insets->
+        Column(Modifier.fillMaxSize().padding(insets).verticalScroll(scroll).padding(22.dp),
             verticalArrangement=Arrangement.spacedBy(14.dp)){
             Text("Gully Cricket",style=MaterialTheme.typography.headlineMedium)
-            error?.let{Text(it,color=MaterialTheme.colorScheme.error)}
             Text("Connect to your server",style=MaterialTheme.typography.titleLarge)
             Text("For a private server, connect Tailscale first. Enter only your trusted HTTPS address. This installation will use it for sign-in and offline scoring.")
             OutlinedTextField(address,{address=it;error=null},enabled=!checking,singleLine=true,
@@ -115,7 +120,7 @@ private fun setupError(error: Exception): String {
                     finally{checking=false}
                 }
             }){Text(if(checking)"Checking connection…" else "Check and connect")}
-            DiagnosticsButton()
+            if(BuildConfig.DEBUG)DiagnosticsButton()
         }
     }
 }

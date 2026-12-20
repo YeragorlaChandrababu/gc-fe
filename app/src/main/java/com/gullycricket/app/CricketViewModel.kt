@@ -56,14 +56,21 @@ class CricketViewModel(app:Application):AndroidViewModel(app) {
         is IllegalArgumentException->e.message?.takeIf{it in setOf("Choose a JPEG or PNG image","Photo exceeds 5 MiB")} ?: "Check the submitted details."
         is InvalidDelivery->e.message?:"Invalid delivery."
         is JournalConflict->e.message?:"Scoring conflict."
-        is ServerNotConfigured->"Server is not configured. Install a build with your HTTPS server address."
-        is ApiError->e.feedbackText()
+        is ServerNotConfigured->"Connect to your server to continue."
+        is ApiError->if(BuildConfig.DEBUG)e.feedbackText() else e.userMessage()
+        is java.io.IOException->if(!BuildConfig.DEBUG)when(e){
+            is AccountChanged->"Your account changed. Reopen this screen."
+            is java.io.InterruptedIOException->"That took too long. Refresh before trying again."
+            else->"Check your connection and try again."
+        } else when(e){
         is java.net.UnknownHostException->"Server name unavailable. Check Tailscale and DNS."
         is javax.net.ssl.SSLException->"Secure connection failed. Check the server certificate and device clock."
         is java.io.InterruptedIOException->"Request timed out. Refresh to check for changes before retrying."
         is java.net.ConnectException->"Cannot reach the server. Check Tailscale and your connection."
-        is org.json.JSONException->"Unexpected server response. Check Diagnostics and refresh."
         is AccountChanged->"The active account changed. Reopen this screen."
+        else->"Unable to connect. Check your connection and try again."
+        }
+        is org.json.JSONException->if(BuildConfig.DEBUG)"Unexpected server response. Check Diagnostics and refresh." else "Couldn’t load the latest information. Try again."
         else->"Unable to complete the request. Check your connection and try again."
     }
     private val refreshes by lazy { LatestRefresh(viewModelScope) { loading ->
@@ -261,7 +268,7 @@ class CricketViewModel(app:Application):AndroidViewModel(app) {
         val notifications=inbox.getJSONArray("notifications")
         mutable.update{it.copy(extras=AccountExtras((0 until minOf(50,notifications.length())).map{i->notifications.getJSONObject(i)},
             inbox.getLong("unread"),listOf(prefs.getBoolean("invitations"),prefs.getBoolean("claims"),prefs.getBoolean("matchResults")),rows,sessions,follows.take(50),security.take(50),unreadOnly,
-            moreInbox=notifications.length()>50,moreFollowing=follows.size>50,moreSecurity=security.size>50))}
+            moreInbox=notifications.length()>50,moreFollowing=follows.size>50,moreSecurity=security.size>50,loaded=true))}
     }
     fun refreshExtras()=refresh run@{loadExtras()}
     private suspend fun accountPage(section:String,offset:Int,unreadOnly:Boolean=mutable.value.extras.unreadOnly){

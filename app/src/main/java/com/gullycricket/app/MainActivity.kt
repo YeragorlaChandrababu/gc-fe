@@ -61,13 +61,11 @@ private enum class Tab(val label:String) { MATCHES("Matches"),TOURNAMENTS("Event
     LaunchedEffect(s.matchWorkspace.recovered){if(s.matchWorkspace.recovered)tab=Tab.CLUBS}
     val snack=remember{SnackbarHostState()}
     LaunchedEffect(s.message,s.error){val text=s.error?:s.message;if(text!=null){snack.showSnackbar(text,withDismissAction=true,duration=if(s.error!=null)SnackbarDuration.Long else SnackbarDuration.Short);vm.dismiss()}}
+    val accountPages=key(s.account?.id){androidx.compose.runtime.saveable.rememberSaveableStateHolder()}
     Scaffold(modifier=Modifier.imePadding(),topBar={
-        Column {
-        TopAppBar(actions={DiagnosticsButton()},title={Column{Text("Gully Cricket",style=MaterialTheme.typography.titleLarge)
-            Text(if(s.account==null)"Public cricket" else "Welcome, "+s.account.name,style=MaterialTheme.typography.labelMedium,color=MaterialTheme.colorScheme.onSurfaceVariant)}})
-        SnackbarHost(snack)
-        }
-    },bottomBar={
+        TopAppBar(actions={if(BuildConfig.DEBUG)DiagnosticsButton()},title={Column{Text(if(tab==Tab.ACCOUNT)"Account" else "Gully Cricket",style=MaterialTheme.typography.titleLarge)
+            if(tab!=Tab.ACCOUNT)Text(if(s.account==null)"Public cricket" else "Welcome, "+s.account.name,style=MaterialTheme.typography.labelMedium,color=MaterialTheme.colorScheme.onSurfaceVariant)}})
+    },snackbarHost={SnackbarHost(snack)},bottomBar={
         if(WindowInsets.ime.getBottom(androidx.compose.ui.platform.LocalDensity.current)==0)NavigationBar {
             Tab.entries.forEach{t->
                 NavigationBarItem(selected=tab==t,onClick={
@@ -85,7 +83,9 @@ private enum class Tab(val label:String) { MATCHES("Matches"),TOURNAMENTS("Event
                 Tab.MATCHES->Matches(vm,s)
                 Tab.TOURNAMENTS->Tournaments(vm,s)
                 Tab.CLUBS->Clubs(vm,s){tab=Tab.ACCOUNT}
-                Tab.ACCOUNT->if(s.account==null)AuthScreen(vm,s.busy || s.restoring) else AccountManagementScreen(vm,s){tab=Tab.CLUBS}
+                Tab.ACCOUNT->if(s.account==null)AuthScreen(vm,s.busy || s.restoring) else accountPages.SaveableStateProvider(s.account.id){
+                    AccountManagementScreen(vm,s){tab=Tab.CLUBS}
+                }
             }
         }
     }
@@ -243,18 +243,5 @@ private enum class AuthMode(val label:String){LOGIN("Sign in"),REGISTER("Registe
             },enabled=!busy && valid,modifier=Modifier.fillMaxWidth()){Text(mode.label)}
         }
         items(AuthMode.entries.filter{it!=mode}){m->TextButton(onClick={switch(m)},enabled=!busy){Text(m.label)}}
-    }
-}
-@Composable private fun AccountScreen(vm:CricketViewModel,s:CricketState){
-    val a=s.account?:return
-    LazyColumn(Modifier.fillMaxSize(),contentPadding=PaddingValues(12.dp),verticalArrangement=Arrangement.spacedBy(8.dp)){
-        item{Section(a.name,a.email);Text("@"+a.username,style=MaterialTheme.typography.labelMedium)}
-        item{HorizontalDivider();Text("Appearance",style=MaterialTheme.typography.titleMedium)}
-        items(listOf("SYSTEM" to "System default","LIGHT" to "Light","DARK" to "Dark")){(key,label)->
-            Row(verticalAlignment=Alignment.CenterVertically){RadioButton(selected=s.theme==key,onClick={vm.theme(key)});Text(label)}
-        }
-        item{Text("Theme is saved on this device.",style=MaterialTheme.typography.bodySmall)}
-        item{OutlinedButton(onClick=vm::refreshAccount,enabled=!s.busy){Text("Refresh account")}}
-        item{Button(onClick=vm::logout,enabled=!s.busy){Text("Sign out")}}
     }
 }

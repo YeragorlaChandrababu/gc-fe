@@ -61,6 +61,25 @@ private val feedback = mapOf(
 internal val knownFeedbackCodes = feedback.keys
 
 class ApiError(val status:Int, val code:String?=null):IOException("Server response $status") {
+    fun userMessage():String = when(code) {
+        "INVALID_CREDENTIALS" -> "Check your sign-in details and verify your email."
+        "SYNC_CONFLICT","SCORING_STATE_CONFLICT" -> "The score changed. Review pending deliveries."
+        "INVALID_BATCH" -> "Check your pending deliveries."
+        "INVALID_TOKEN","INVALID_CURRENT_PASSWORD","INVALID_IMAGE","INSUFFICIENT_BOWLING_CAPACITY",
+        "HANDOVER_REASON_REQUIRED","RATE_LIMITED","INVALID_SESSION" -> feedbackText()
+        else -> when(status) {
+            400,422 -> "Check the details and try again."
+            401 -> "Sign in again to continue."
+            403 -> "You don’t have permission to do that."
+            404 -> "This item is unavailable."
+            409 -> "Something changed. Refresh and try again."
+            413 -> "Choose a smaller file."
+            415 -> "Choose a supported file format."
+            429 -> "Please wait a few minutes and try again."
+            else -> "Something went wrong. Try again later."
+        }
+    }
+
     fun feedbackText():String = feedback[code] ?: when(status) {
         400,422 -> "Check the submitted details or verification code."
         401 -> "Sign in again to continue."
