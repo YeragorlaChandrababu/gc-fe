@@ -54,9 +54,11 @@ class MainActivity:ComponentActivity() {
         primary=Color(0xFF76DEB4),onPrimary=Color(0xFF003827),primaryContainer=Color(0xFF105342),onPrimaryContainer=Color(0xFFACF6D8),
         secondary=Color(0xFFA8CBFF),secondaryContainer=Color(0xFF203E5D),onSecondaryContainer=Color(0xFFD1E6FF),
         tertiary=Color(0xFFFFCA74),tertiaryContainer=Color(0xFF563C0C),onTertiaryContainer=Color(0xFFFFE0A8),
-        background=Color(0xFF0E1719),surface=Color(0xFF131E21),surfaceContainer=Color(0xFF19282C),
-        surfaceContainerLow=Color(0xFF172427),surfaceContainerHigh=Color(0xFF233337),surfaceContainerHighest=Color(0xFF2A3D41),
-        surfaceVariant=Color(0xFF26383A),onSurface=Color(0xFFEBF4F2),onSurfaceVariant=Color(0xFFB7CDC9),outlineVariant=Color(0xFF364B4E))
+        background=Color.Black,surface=Color.Black,surfaceContainerLowest=Color.Black,surfaceDim=Color.Black,
+        surfaceContainerLow=Color(0xFF101313),surfaceContainer=Color(0xFF141818),
+        surfaceContainerHigh=Color(0xFF191F20),surfaceContainerHighest=Color(0xFF212929),
+        surfaceVariant=Color(0xFF1A2121),onSurface=Color(0xFFE5EEEB),onBackground=Color(0xFFE5EEEB),
+        onSurfaceVariant=Color(0xFFB0BFBC),outlineVariant=Color(0xFF323D3B),surfaceTint=Color.Transparent)
     else lightColorScheme(
         primary=Color(0xFF00684E),onPrimary=Color.White,primaryContainer=Color(0xFFC7F4E0),onPrimaryContainer=Color(0xFF003B2B),
         secondary=Color(0xFF285D91),secondaryContainer=Color(0xFFDEEDFF),onSecondaryContainer=Color(0xFF113D69),
@@ -71,7 +73,13 @@ private enum class Tab(val label:String) { MATCHES("Matches"),TOURNAMENTS("Event
 @Composable private fun CricketApp(vm:CricketViewModel,s:CricketState) {
     var tab by rememberSaveable{mutableStateOf(Tab.MATCHES)}
     LaunchedEffect(s.matchWorkspace.recovered){if(s.matchWorkspace.recovered)tab=Tab.CLUBS}
+    val accountPage=rememberSaveable(s.account?.id){mutableStateOf("Home")}
     val lifecycle=LocalLifecycleOwner.current.lifecycle
+    LaunchedEffect(lifecycle,s.account?.id,s.restoring){
+        if(s.account!=null && !s.restoring)lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED){
+            while(true){vm.notificationCount();kotlinx.coroutines.delay(60000)}
+        }
+    }
     LaunchedEffect(lifecycle,tab,s.restoring,s.account?.id,s.busy){
         lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED){
             while(true){
@@ -88,10 +96,27 @@ private enum class Tab(val label:String) { MATCHES("Matches"),TOURNAMENTS("Event
             navigationIcon={Box(Modifier.padding(start=16.dp,end=4.dp)){Mark(R.drawable.gc_cricket)}},
             colors=TopAppBarDefaults.topAppBarColors(containerColor=MaterialTheme.colorScheme.surface,
                 navigationIconContentColor=MaterialTheme.colorScheme.primary),
-            actions={if(s.manual)SmallProgress();if(BuildConfig.DEBUG)DiagnosticsButton()},
+            actions={
+                if(s.account!=null && s.photo==null && s.insights==null && s.awards==null &&
+                    !(tab==Tab.ACCOUNT && accountPage.value=="Inbox")){
+                    IconButton(onClick={vm.closeDetail();accountPage.value="Inbox";tab=Tab.ACCOUNT}){
+                        BadgedBox(badge={if(s.extras.unread>0)Badge{Text(if(s.extras.unread>99)"99+" else s.extras.unread.toString())}}){
+                            Icon(Icons.Default.Notifications,"Inbox, ${s.extras.unread} unread")
+                        }
+                    }
+                }
+                if(BuildConfig.DEBUG)DiagnosticsButton()
+            },
             title={Text(if(tab==Tab.ACCOUNT)"Account" else "Gully Cricket",style=MaterialTheme.typography.titleLarge,maxLines=1,
                 overflow=androidx.compose.ui.text.style.TextOverflow.Ellipsis)})
     },snackbarHost={SnackbarHost(snack)},bottomBar={
+        Column(Modifier.fillMaxWidth(),horizontalAlignment=Alignment.CenterHorizontally){
+            androidx.compose.animation.AnimatedVisibility(visible=s.offline || s.offlineIdentity){
+                Surface(Modifier.padding(vertical=6.dp),shape=androidx.compose.foundation.shape.CircleShape,
+                    color=MaterialTheme.colorScheme.tertiaryContainer){
+                    Text("Offline · Showing saved data",Modifier.padding(horizontal=16.dp,vertical=7.dp),style=MaterialTheme.typography.labelMedium)
+                }
+            }
         if(WindowInsets.ime.getBottom(androidx.compose.ui.platform.LocalDensity.current)==0)NavigationBar(containerColor=MaterialTheme.colorScheme.surface) {
             Tab.entries.forEach{t->
                 NavigationBarItem(selected=tab==t,onClick={
@@ -100,19 +125,15 @@ private enum class Tab(val label:String) { MATCHES("Matches"),TOURNAMENTS("Event
                     Tab.MATCHES->Mark(R.drawable.gc_cricket,selected=tab==t)
                     Tab.TOURNAMENTS->Mark(R.drawable.gc_trophy,selected=tab==t)
                     Tab.CLUBS->Mark(R.drawable.gc_club,selected=tab==t)
-                    Tab.ACCOUNT->BadgedBox(badge={if(s.extras.unread>0)Badge{Text(if(s.extras.unread>99)"99+" else s.extras.unread.toString())}}){Icon(Icons.Default.Person,null)}
+                    Tab.ACCOUNT->Icon(Icons.Default.Person,null)
                 }},colors=NavigationBarItemDefaults.colors(indicatorColor=MaterialTheme.colorScheme.primaryContainer,
                     selectedIconColor=MaterialTheme.colorScheme.onPrimaryContainer,selectedTextColor=MaterialTheme.colorScheme.primary),label={Text(t.label)})
             }
         }
+        }
     }){insets->
         Box(Modifier.fillMaxSize().padding(insets),contentAlignment=Alignment.TopCenter){
         Column(Modifier.widthIn(max=760.dp).fillMaxSize()){
-            androidx.compose.animation.AnimatedVisibility(visible=s.offline || s.offlineIdentity){
-                Surface(Modifier.fillMaxWidth(),color=MaterialTheme.colorScheme.tertiaryContainer){
-                    Text("Offline · Showing saved data",Modifier.padding(horizontal=16.dp,vertical=5.dp),style=MaterialTheme.typography.labelMedium)
-                }
-            }
             if(s.photo!=null && s.account!=null){PhotoScreen(vm,s);return@Column}
             if(s.insights!=null && s.account!=null){InsightsScreen(vm,s);return@Column}
             if(s.awards!=null && s.account!=null){AwardsScreen(vm,s);return@Column}
@@ -134,7 +155,7 @@ private enum class Tab(val label:String) { MATCHES("Matches"),TOURNAMENTS("Event
                 Tab.TOURNAMENTS->Tournaments(vm,s)
                 Tab.CLUBS->Clubs(vm,s){tab=Tab.ACCOUNT}
                 Tab.ACCOUNT->if(s.account==null)AuthScreen(vm,s.busy || s.restoring,s.saving!=null) else {
-                    AccountManagementScreen(vm,s){tab=Tab.CLUBS}
+                    AccountManagementScreen(vm,s,accountPage){tab=Tab.CLUBS}
                 }
             }
                 }
@@ -164,8 +185,8 @@ private enum class Tab(val label:String) { MATCHES("Matches"),TOURNAMENTS("Event
     val publicId=detail?.optJSONObject("match")?.optString("id")
     LaunchedEffect(lifecycle,publicId){if(!publicId.isNullOrBlank())lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED){vm.watchPublicScore(publicId)}}
     if(detail!=null){ScoreDetail(detail,{vm.closeDetail()},if(s.account!=null && !s.busy){{vm.followMatch(detail.getJSONObject("match").getString("id"),true)}} else null);return}
-    LazyColumn(Modifier.fillMaxSize(),contentPadding=PaddingValues(12.dp),verticalArrangement=Arrangement.spacedBy(8.dp)){
-        item{Heading("Match center",refresh=vm::refreshMatches,enabled=!s.busy && !s.restoring,emblem=R.drawable.gc_cricket)}
+    RefreshList(s.refreshing,vm::refreshMatches){
+        item{Heading("Match center",emblem=R.drawable.gc_cricket)}
         if(s.account!=null && s.recoverable.isNotEmpty())item{
             OutlinedCard(Modifier.fillMaxWidth()){Column(Modifier.padding(12.dp),verticalArrangement=Arrangement.spacedBy(4.dp)){
                 Text("Resume saved scoring",style=MaterialTheme.typography.titleMedium)
@@ -219,11 +240,11 @@ private enum class Tab(val label:String) { MATCHES("Matches"),TOURNAMENTS("Event
     }
     if(d!=null){
         val id=d.getJSONObject("tournament").getString("id")
-        PublicTournamentDetail(d,vm::closePublicTournament,{offset->vm.publicTournament(id,offset)},s.busy,vm::match)
+        PublicTournamentDetail(d,vm::closePublicTournament,{offset->vm.publicTournament(id,offset)},s.busy,s.refreshing,vm::match)
         return
     }
-    LazyColumn(Modifier.fillMaxSize(),contentPadding=PaddingValues(12.dp),verticalArrangement=Arrangement.spacedBy(8.dp)){
-        item{Heading("Tournaments",refresh=vm::tournaments,enabled=!s.busy && !s.restoring,emblem=R.drawable.gc_trophy)}
+    RefreshList(s.refreshing,vm::tournaments){
+        item{Heading("Tournaments",emblem=R.drawable.gc_trophy)}
         if("TOURNAMENTS" !in s.loadedLists && s.refreshing)item{ListPlaceholder()}
         else if(s.publicTournaments.isEmpty())item{EmptyNotice("No published tournaments yet.",R.drawable.gc_trophy)}
         items(s.publicTournaments){t->OutlinedCard(onClick={vm.publicTournament(t.getString("id"))},enabled=!s.busy,modifier=Modifier.fillMaxWidth()){Column(Modifier.padding(12.dp)){
@@ -241,29 +262,45 @@ private enum class Tab(val label:String) { MATCHES("Matches"),TOURNAMENTS("Event
     var name by rememberSaveable{mutableStateOf("")}
     var kind by rememberSaveable{mutableStateOf("CLUB")}
     var creating by rememberSaveable{mutableStateOf(false)}
-    LazyColumn(Modifier.fillMaxSize(),contentPadding=PaddingValues(12.dp),verticalArrangement=Arrangement.spacedBy(8.dp)){
-        item{Heading("My organizations",refresh=if(s.account!=null)vm::refreshAccount else null,enabled=!s.busy,emblem=R.drawable.gc_club){
-            if(s.account!=null && s.organizations.isNotEmpty())IconButton(onClick={creating=!creating}){Icon(if(creating)Icons.Default.Close else Icons.Default.Add,if(creating)"Close form" else "Create organization")}
+    RefreshList(s.refreshing,if(s.account!=null)vm::refreshAccount else null,contentPadding=PaddingValues(16.dp),verticalArrangement=Arrangement.spacedBy(12.dp)){
+        item{Heading("My organizations",if(s.account!=null && s.organizations.isNotEmpty())"Select a club to manage it" else null){
+            if(s.account!=null && s.organizations.isNotEmpty())FilledTonalIconButton(onClick={creating=!creating}){
+                Icon(if(creating)Icons.Default.Close else Icons.Default.Add,if(creating)"Close form" else "Create organization")
+            }
         }}
         if(s.account==null)item{Card(Modifier.fillMaxWidth()){Column(Modifier.padding(12.dp)){
             Text("Sign in to create organizations, manage teams and score matches.")
             Button(onClick=signIn){Text("Sign in or register")}
         }}} else {
             if(creating || s.organizations.isEmpty()){
-            item{HorizontalDivider();Text("Create organization",style=MaterialTheme.typography.titleMedium)}
-            item{OutlinedTextField(name,{name=it},label={Text("Organization name")},singleLine=true,modifier=Modifier.fillMaxWidth())}
-            item{Choice("Organization type",kind,listOf("CLUB","ACADEMY","ASSOCIATION","CORPORATE","LOCAL_GROUP","ORGANIZER","INDEPENDENT_TEAM").map{it to human(it)}){kind=it}}
-            item{Button(onClick={vm.createOrganization(name,kind)},enabled=!s.busy && name.isNotBlank() && name.length<=120){if(s.saving=="createOrganization")SmallProgress();Text("Create organization")}}
-        }
-            items(s.organizations,key={it.id}){o->OutlinedCard(onClick={vm.openOrganization(o)},enabled=!s.busy,modifier=Modifier.fillMaxWidth()){
-                Row(Modifier.padding(14.dp),verticalAlignment=Alignment.CenterVertically){
-                    Column(Modifier.weight(1f)){
-                        Text(o.name,style=MaterialTheme.typography.titleMedium)
-                        Text(human(o.kind)+" · "+human(o.role),style=MaterialTheme.typography.bodySmall)
+            item{Card(Modifier.fillMaxWidth(),colors=CardDefaults.cardColors(containerColor=MaterialTheme.colorScheme.surfaceContainerLow)){
+                    Column(Modifier.padding(16.dp),verticalArrangement=Arrangement.spacedBy(12.dp)){
+                        Heading("Create organization",emblem=R.drawable.gc_club)
+                        CompactField(name,{name=it},"Organization name")
+                        Choice("Organization type",kind,listOf("CLUB","ACADEMY","ASSOCIATION","CORPORATE","LOCAL_GROUP","ORGANIZER","INDEPENDENT_TEAM").map{it to human(it)}){kind=it}
+                        Button(onClick={vm.createOrganization(name,kind)},modifier=Modifier.fillMaxWidth(),enabled=!s.busy && name.isNotBlank() && name.length<=120){
+                            if(s.saving=="createOrganization")SmallProgress()
+                            Text("Create organization")
+                        }
                     }
-                    Icon(Icons.Default.KeyboardArrowRight,"Open organization")
+                }}
+            }
+            items(s.organizations,key={it.id}){o->
+                Card(onClick={vm.openOrganization(o)},enabled=!s.busy,modifier=Modifier.fillMaxWidth(),
+                    colors=CardDefaults.cardColors(containerColor=MaterialTheme.colorScheme.surfaceContainerLow)){
+                    Row(Modifier.fillMaxWidth().padding(14.dp),verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(10.dp)){
+                        Surface(shape=MaterialTheme.shapes.medium,color=MaterialTheme.colorScheme.primaryContainer){
+                            Box(Modifier.size(42.dp),contentAlignment=Alignment.Center){Mark(R.drawable.gc_club)}
+                        }
+                        Column(Modifier.weight(1f)){
+                            Text(o.name,style=MaterialTheme.typography.titleMedium)
+                            Text(human(o.kind),style=MaterialTheme.typography.bodySmall,color=MaterialTheme.colorScheme.onSurfaceVariant)
+                        }
+                        StatusTag(o.role)
+                        Icon(Icons.Default.KeyboardArrowRight,"Open organization")
+                    }
                 }
-            }}
+            }
         }
     }
 }

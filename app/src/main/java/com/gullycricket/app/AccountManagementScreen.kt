@@ -1,6 +1,8 @@
 package com.gullycricket.app
 
 import androidx.compose.foundation.layout.*
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.draw.clip
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
@@ -24,14 +26,15 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
 
-@Composable internal fun AccountManagementScreen(vm:CricketViewModel,s:CricketState,showClub:()->Unit){
+@Composable internal fun AccountManagementScreen(vm:CricketViewModel,s:CricketState,section:MutableState<String>,showClub:()->Unit){
     val a=s.account?:return
     var name by rememberSaveable(a.id,a.name){mutableStateOf(a.name)}
     var bio by rememberSaveable(a.id,a.bio){mutableStateOf(a.bio)}
     var preferences by remember(a.id,s.extras.preferences){mutableStateOf(s.extras.preferences)}
-    var page by rememberSaveable(a.id){mutableStateOf("Home")}
+    var page by section
     var signOut by remember{mutableStateOf(false)}
     var revoke by remember{mutableStateOf<Pair<String,Boolean>?>(null)}
+    var decline by remember{mutableStateOf<String?>(null)}
     val owner=LocalLifecycleOwner.current.lifecycle
     LaunchedEffect(owner,a.id,page,s.restoring,s.busy,s.detail!=null){
         if(!s.restoring && !s.busy && s.detail==null)owner.repeatOnLifecycle(Lifecycle.State.STARTED){
@@ -53,12 +56,24 @@ import androidx.compose.ui.unit.dp
     val homeScroll=rememberLazyListState()
     val detailScroll=key(page){rememberLazyListState()}
     BackHandler(enabled=page!="Home"){page="Home"}
-    LazyColumn(Modifier.fillMaxSize(),state=if(page=="Home")homeScroll else detailScroll,
+    RefreshList(s.refreshing,if(page=="Change password")null else ({vm.accountSection(page,true)}),state=if(page=="Home")homeScroll else detailScroll,
         contentPadding=PaddingValues(horizontal=16.dp,vertical=10.dp),verticalArrangement=Arrangement.spacedBy(10.dp)){
         if(page!="Home")item{
-            Heading(page,back={page="Home"}){
-                if(page!="Profile" && page!="Change password")IconButton(onClick={vm.accountSection(page,true)},enabled=!s.busy){
-                    Icon(Icons.Default.Refresh,"Refresh account activity")
+            Heading(page,when(page){
+                "Inbox"->if(s.extras.unreadOnly)"Unread only · ${s.extras.unread}" else "${s.extras.unread} unread"
+                "Invitations"->"Club and team requests"
+                "Devices"->"Signed-in sessions"
+                "Security activity"->"Recent account events"
+                else->null
+            },back={page="Home"}){
+                if(page=="Inbox"){
+                    IconToggleButton(checked=s.extras.unreadOnly,onCheckedChange={vm.showAccountPage("Inbox",0,it)},enabled=!s.busy){
+                        Icon(if(s.extras.unreadOnly)Icons.Default.Email else Icons.Default.List,
+                            if(s.extras.unreadOnly)"Show all messages" else "Show unread only")
+                    }
+                    IconButton(onClick={vm.readNotification(null)},enabled=!s.busy && s.extras.unread>0){
+                        Icon(Icons.Default.Done,"Mark all read")
+                    }
                 }
             }
         }
@@ -67,33 +82,27 @@ import androidx.compose.ui.unit.dp
                 if(s.refreshing || s.busy)ListPlaceholder()
                 else TextButton(onClick={vm.accountSection(page,true)}){Text("Try loading again")}
             }
-            return@LazyColumn
+            return@RefreshList
         }
         when(page){
             "Home"->{
                 item{
                     Card(onClick={page="Profile"},modifier=Modifier.fillMaxWidth(),
                         colors=CardDefaults.cardColors(containerColor=MaterialTheme.colorScheme.primaryContainer)){
-                        Row(Modifier.padding(16.dp),verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(12.dp)){
-                            Surface(shape=CircleShape,color=MaterialTheme.colorScheme.primary){
-                                Box(Modifier.size(50.dp),contentAlignment=Alignment.Center){
-                                    Text(a.name.trim().take(1).uppercase(),style=MaterialTheme.typography.headlineSmall)
-                                }
-                            }
-                            Column(Modifier.weight(1f)){
+                        Row(Modifier.fillMaxWidth().padding(16.dp),verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(14.dp)){
+                            Portrait(a,s.extras.portrait,68)
+                            Column(Modifier.weight(1f),verticalArrangement=Arrangement.spacedBy(3.dp)){
                                 Text(a.name,style=MaterialTheme.typography.titleLarge,maxLines=2,overflow=TextOverflow.Ellipsis)
                                 Text("@"+a.username,style=MaterialTheme.typography.bodyMedium,maxLines=1,overflow=TextOverflow.Ellipsis)
+                                if(a.bio.isNotBlank())Text(a.bio,style=MaterialTheme.typography.bodySmall,maxLines=2,overflow=TextOverflow.Ellipsis)
                                 Text("Edit profile",style=MaterialTheme.typography.labelLarge,modifier=Modifier.padding(top=4.dp))
                             }
-                            Icon(Icons.Default.Edit,null)
+                            Icon(Icons.Default.Edit,null,Modifier.size(20.dp))
                         }
                     }
                 }
                 item{
-                    Row(verticalAlignment=Alignment.CenterVertically){
-                        Text("My cricket",Modifier.weight(1f),style=MaterialTheme.typography.titleMedium)
-                        IconButton(onClick={vm.accountSection(page,true)},enabled=!s.busy){Icon(Icons.Default.Refresh,"Refresh account activity")}
-                    }
+                    Text("My cricket",style=MaterialTheme.typography.titleMedium,modifier=Modifier.padding(vertical=8.dp))
                     AccountGroup {
                         AccountLink("Inbox",Icons.Default.Email,s.extras.unread){page="Inbox"}
                         AccountLink("Invitations",Icons.Default.Add,s.extras.invitations.size.toLong()){page="Invitations"}
@@ -115,8 +124,24 @@ import androidx.compose.ui.unit.dp
                 }
             }
             "Profile"->{
-                item{Text(a.email,style=MaterialTheme.typography.bodyMedium,color=MaterialTheme.colorScheme.onSurfaceVariant)}
-                item{OutlinedButton(onClick={vm.openPhoto("SELF")},enabled=!s.busy){Text("Manage profile photo")}}
+                item{
+                    Surface(onClick={vm.openPhoto("SELF")},enabled=!s.busy,shape=MaterialTheme.shapes.large,
+                        color=MaterialTheme.colorScheme.surfaceContainerLow){
+                        Row(Modifier.fillMaxWidth().padding(14.dp),horizontalArrangement=Arrangement.spacedBy(14.dp),verticalAlignment=Alignment.CenterVertically){
+                            Box{
+                                Portrait(a,s.extras.portrait,84)
+                                Surface(Modifier.align(Alignment.BottomEnd),shape=CircleShape,color=MaterialTheme.colorScheme.primary){
+                                    Box(Modifier.size(32.dp),contentAlignment=Alignment.Center){Mark(R.drawable.gc_camera)}
+                                }
+                            }
+                            Column(Modifier.weight(1f),verticalArrangement=Arrangement.spacedBy(4.dp)){
+                                Text("@"+a.username,style=MaterialTheme.typography.titleMedium)
+                                Text(a.email,style=MaterialTheme.typography.bodySmall,color=MaterialTheme.colorScheme.onSurfaceVariant)
+                                Text(if(s.extras.portrait==null)"Add photo" else "Manage photo",style=MaterialTheme.typography.labelLarge,color=MaterialTheme.colorScheme.primary)
+                            }
+                        }
+                    }
+                }
                 item{OutlinedTextField(name,{name=it},label={Text("Display name")},singleLine=true,modifier=Modifier.fillMaxWidth(),
                     isError=name.isBlank() || name.length>120,supportingText={Text("${name.length} / 120")})}
                 item{OutlinedTextField(bio,{bio=it},label={Text("Biography")},modifier=Modifier.fillMaxWidth(),minLines=2,maxLines=4,
@@ -124,8 +149,9 @@ import androidx.compose.ui.unit.dp
                 item{Choice("Theme",s.theme,listOf("SYSTEM" to "System default","LIGHT" to "Light","DARK" to "Dark"),vm::theme)}
                 item{Button(onClick={vm.saveProfile(name,bio)},modifier=Modifier.fillMaxWidth(),enabled=!s.busy && name.isNotBlank() && name.length<=120 && bio.length<=500){if(s.saving=="saveProfile")SmallProgress();Text("Save changes")}}
                 item{
-                    Text("Account ID",style=MaterialTheme.typography.labelMedium)
-                    androidx.compose.foundation.text.selection.SelectionContainer{Text(a.id,style=MaterialTheme.typography.bodySmall)}
+                    var expanded by rememberSaveable{mutableStateOf(false)}
+                    TextButton(onClick={expanded=!expanded}){Text(if(expanded)"Hide account ID" else "Show account ID")}
+                    if(expanded)androidx.compose.foundation.text.selection.SelectionContainer{Text(a.id,style=MaterialTheme.typography.bodySmall)}
                 }
             }
             "Notifications"->{
@@ -140,19 +166,21 @@ import androidx.compose.ui.unit.dp
             }
             "Change password"->item{PasswordForm(vm,s.busy,s.saving=="changePassword")}
             "Inbox"->{
-                item{
-                    Actions{
-                        FilterChip(selected=s.extras.unreadOnly,onClick={vm.showAccountPage("Inbox",0,!s.extras.unreadOnly)},enabled=!s.busy,label={Text("Unread only (${s.extras.unread})")})
-                        TextButton(onClick={vm.readNotification(null)},enabled=!s.busy && s.extras.unread>0){Text("Mark all read")}
-                    }
-                    if(s.extras.notifications.isEmpty() && !s.busy)Text(if(s.extras.unreadOnly)"No unread notifications." else "Your inbox is empty.")
+                if(s.extras.notifications.isEmpty() && !s.busy)item{
+                    EmptyNotice(if(s.extras.unreadOnly)"You’re all caught up." else "Your inbox is empty.",R.drawable.gc_cricket)
                 }
                 items(s.extras.notifications,key={it.getString("id")}){n->
                     val unread=n.isNull("read_at")
                     val kind=n.optString("kind")
-                    Card(Modifier.fillMaxWidth(),colors=CardDefaults.cardColors(containerColor=if(unread)MaterialTheme.colorScheme.secondaryContainer else MaterialTheme.colorScheme.surfaceVariant)){
-                        Column(Modifier.padding(10.dp),verticalArrangement=Arrangement.spacedBy(3.dp)){
-                            Text((if(unread)"Unread · " else "")+human(kind),style=MaterialTheme.typography.labelMedium)
+                    Card(Modifier.fillMaxWidth(),colors=CardDefaults.cardColors(containerColor=if(unread)MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surfaceContainerLow)){
+                        Column(Modifier.padding(horizontal=14.dp,vertical=10.dp),verticalArrangement=Arrangement.spacedBy(5.dp)){
+                            Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(8.dp)){
+                                Icon(if(kind=="INVITATION")Icons.Default.Person else Icons.Default.Notifications,null,Modifier.size(18.dp))
+                                Text(human(kind),Modifier.weight(1f),style=MaterialTheme.typography.titleSmall)
+                                if(unread)IconButton(onClick={vm.readNotification(n.getString("id"))},enabled=!s.busy){
+                                    Icon(Icons.Default.Check,"Unread. Mark as read")
+                                }
+                            }
                             when(kind){
                                 "MATCH_RESULT"->MatchSummary(n)
                                 "INVITATION"->if(!n.isNull("organization_name"))Text(n.optString("organization_name")+" · "+human(n.optString("invitation_status")))
@@ -165,23 +193,30 @@ import androidx.compose.ui.unit.dp
                                 else if(!n.isNull("member_org_id"))TextButton(onClick={
                                     vm.openMemberMatch(n.getString("member_org_id"),n.getString(if(n.has("kind"))"resource_id" else "id"),showClub)
                                 },enabled=!s.busy){Text("Club match")}
-                                if(unread)TextButton(onClick={vm.readNotification(n.getString("id"))},enabled=!s.busy){Text("Mark read")}
                             }
                         }
                     }
                 }
             }
-            "Invitations"->items(s.extras.invitations){n->OutlinedCard(Modifier.fillMaxWidth()){Column(Modifier.padding(12.dp)){
-                Text(n.optString("organization_name"),style=MaterialTheme.typography.titleMedium);Text(human(n.optString("role")))
-                Actions{TextButton(onClick={vm.decideInvitation(n.getString("id"),true)},enabled=!s.busy){Text("Accept")}
-                    TextButton(onClick={vm.decideInvitation(n.getString("id"),false)},enabled=!s.busy){Text("Decline")}}
-            }}}
-            "Devices"->items(s.extras.sessions){n->OutlinedCard(Modifier.fillMaxWidth()){Column(Modifier.padding(12.dp)){
+            "Invitations"->items(s.extras.invitations,key={it.getString("id")}){n->
+                ActivityRow(Icons.Default.Person,n.optString("organization_name"),human(n.optString("role"))){
+                    FilledTonalIconButton(onClick={vm.decideInvitation(n.getString("id"),true)},enabled=!s.busy){
+                        Icon(Icons.Default.Check,"Accept invitation")
+                    }
+                    IconButton(onClick={decline=n.getString("id")},enabled=!s.busy){
+                        Icon(Icons.Default.Close,"Decline invitation",tint=MaterialTheme.colorScheme.error)
+                    }
+                }
+            }
+            "Devices"->items(s.extras.sessions,key={it.getString("id")}){n->
                 val current=n.optBoolean("current")
-                Text(if(current)"Current device" else n.optString("deviceLabel","Other device"),style=MaterialTheme.typography.titleMedium)
-                Text("Expires "+activityTime(n.optString("expiresAt")),style=MaterialTheme.typography.bodySmall)
-                Actions{TextButton(onClick={revoke=n.getString("id") to current},enabled=!s.busy){Text("Revoke session")}}
-            }}}
+                ActivityRow(Icons.Default.Phone,if(current)"This device" else n.optString("deviceLabel","Other device"),
+                    "Expires "+activityTime(n.optString("expiresAt"))){
+                    TextButton(onClick={revoke=n.getString("id") to current},enabled=!s.busy){
+                        Text("Revoke",color=MaterialTheme.colorScheme.error)
+                    }
+                }
+            }
             "Following"->{
                 if(s.extras.followed.isEmpty() && !s.busy)item{EmptyNotice("Follow a match from its scorecard to see it here.",R.drawable.gc_cricket)}
                 items(s.extras.followed,key={it.getString("id")}){n->OutlinedCard(Modifier.fillMaxWidth()){Column(Modifier.padding(10.dp)){
@@ -196,9 +231,13 @@ import androidx.compose.ui.unit.dp
                     }
                 }}}
             }
-            "Security activity"->items(s.extras.security){n->OutlinedCard(Modifier.fillMaxWidth()){Column(Modifier.padding(12.dp)){
-                Text(human(n.optString("action")));Text(activityTime(n.optString("occurred_at")),style=MaterialTheme.typography.bodySmall)
-            }}}
+            "Security activity"->items(s.extras.security,key={it.getString("id")}){n->
+                ActivityRow(Icons.Default.Lock,human(n.optString("action")),null){
+                    Text(activityTime(n.optString("occurred_at")),Modifier.widthIn(max=132.dp),
+                        textAlign=androidx.compose.ui.text.style.TextAlign.End,style=MaterialTheme.typography.bodySmall,
+                        color=MaterialTheme.colorScheme.onSurfaceVariant)
+                }
+            }
         }
         val paging=when(page){
             "Inbox"->s.extras.inboxOffset to s.extras.moreInbox
@@ -213,10 +252,13 @@ import androidx.compose.ui.unit.dp
                 TextButton(onClick={vm.showAccountPage(page,paging.first+50)},enabled=!s.busy && paging.second && paging.first<100000){Text("Next")}
             }
         }
-        if(page=="Invitations" && s.extras.invitations.isEmpty())item{Text("No pending invitations.")}
+        if(page=="Invitations" && s.extras.invitations.isEmpty())item{EmptyNotice("No pending invitations.",R.drawable.gc_club)}
         if(page=="Devices" && s.extras.sessions.isEmpty())item{Text("No active devices.")}
-        if(page=="Security activity" && s.extras.security.isEmpty())item{Text("No recent security activity.")}
+        if(page=="Security activity" && s.extras.security.isEmpty())item{EmptyNotice("No recent security activity.",R.drawable.gc_pulse)}
     }
+    decline?.let{id->AlertDialog(onDismissRequest={decline=null},title={Text("Decline invitation?")},
+        confirmButton={TextButton(onClick={decline=null;vm.decideInvitation(id,false)},enabled=!s.busy){Text("Decline")}},
+        dismissButton={TextButton(onClick={decline=null}){Text("Cancel")}})}
     if(signOut)AlertDialog(onDismissRequest={signOut=false},title={Text("Sign out?")},
         text={Text("You’ll need to sign in again on this device.")},
         confirmButton={TextButton(onClick={signOut=false;vm.logout()},enabled=!s.busy){Text("Sign out")}},
@@ -273,4 +315,42 @@ import androidx.compose.ui.unit.dp
 @Composable private fun PasswordInput(label:String,value:String,change:(String)->Unit){
     OutlinedTextField(value,change,modifier=Modifier.fillMaxWidth(),label={Text(label)},singleLine=true,
         visualTransformation=PasswordVisualTransformation(),keyboardOptions=KeyboardOptions(keyboardType=KeyboardType.Password))
+}
+
+@Composable private fun ActivityRow(icon:ImageVector,title:String,subtitle:String?,trailing:@Composable RowScope.()->Unit){
+    Surface(shape=MaterialTheme.shapes.large,color=MaterialTheme.colorScheme.surfaceContainerLow){
+        Row(Modifier.fillMaxWidth().heightIn(min=62.dp).padding(horizontal=12.dp,vertical=8.dp),
+            verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(6.dp)){
+            Icon(icon,null,Modifier.size(20.dp),tint=MaterialTheme.colorScheme.primary)
+            Column(Modifier.weight(1f).padding(horizontal=4.dp)){
+                Text(title,style=MaterialTheme.typography.titleSmall)
+                if(subtitle!=null)Text(subtitle,style=MaterialTheme.typography.bodySmall,color=MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+            trailing()
+        }
+    }
+}
+
+@Composable private fun Portrait(a:Account,bytes:ByteArray?,size:Int){
+    val image by produceState<androidx.compose.ui.graphics.ImageBitmap?>(null,bytes){
+        value=null
+        if(bytes!=null)value=kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Default){
+            val options=android.graphics.BitmapFactory.Options().apply{inJustDecodeBounds=true}
+            android.graphics.BitmapFactory.decodeByteArray(bytes,0,bytes.size,options)
+            if(options.outWidth in 1..1024 && options.outHeight in 1..1024){
+                options.inJustDecodeBounds=false
+                if(minOf(options.outWidth,options.outHeight)>=640)options.inSampleSize=2
+                android.graphics.BitmapFactory.decodeByteArray(bytes,0,bytes.size,options)?.asImageBitmap()
+            }else null
+        }
+    }
+    Surface(Modifier.size(size.dp),shape=CircleShape,color=MaterialTheme.colorScheme.primary){
+        val avatar=image
+        if(avatar!=null)androidx.compose.foundation.Image(avatar,"Profile photo",modifier=Modifier.fillMaxSize().clip(CircleShape),
+            contentScale=androidx.compose.ui.layout.ContentScale.Crop)
+        else Box(contentAlignment=Alignment.Center){
+            Text(a.name.trim().split(' ').filter{it.isNotBlank()}.take(2).joinToString(""){it.take(1)}.uppercase(),
+                style=MaterialTheme.typography.headlineSmall,maxLines=1)
+        }
+    }
 }

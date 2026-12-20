@@ -29,9 +29,9 @@ private fun JSONObject.reportRows(key:String):List<JSONObject> {
     var inning by rememberSaveable(report.optString("matchId")){mutableIntStateOf(1)}
     var page by rememberSaveable(report.optString("matchId")){mutableStateOf("Overs")}
     val selected=innings.firstOrNull{it.optInt("number")==inning}?:innings.firstOrNull()
-    LazyColumn(Modifier.fillMaxSize(),contentPadding=PaddingValues(12.dp),verticalArrangement=Arrangement.spacedBy(8.dp)){
+    RefreshList(s.refreshing,vm::openMatchReport,Modifier.fillMaxSize(),contentPadding=PaddingValues(12.dp),verticalArrangement=Arrangement.spacedBy(8.dp)){
         item{
-            Heading("Match report",human(report.optString("status")),vm::matchBack,vm::openMatchReport,!s.busy)
+            Heading("Match report",human(report.optString("status")),vm::matchBack,!s.busy)
         }
         if(selected==null)item{EmptyNotice("No innings started.",R.drawable.gc_chart)}
         else{

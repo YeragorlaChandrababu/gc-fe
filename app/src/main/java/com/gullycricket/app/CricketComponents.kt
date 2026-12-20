@@ -7,6 +7,8 @@ import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.lazy.*
+import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
@@ -26,7 +28,7 @@ import androidx.compose.ui.unit.dp
 }
 
 @Composable internal fun Heading(
-    title:String,subtitle:String?=null,back:(()->Unit)?=null,refresh:(()->Unit)?=null,
+    title:String,subtitle:String?=null,back:(()->Unit)?=null,
     enabled:Boolean=true,emblem:Int?=null,actions:@Composable RowScope.()->Unit={}
 ){
     Row(Modifier.fillMaxWidth().heightIn(min=48.dp),verticalAlignment=Alignment.CenterVertically){
@@ -43,7 +45,7 @@ import androidx.compose.ui.unit.dp
             if(!subtitle.isNullOrBlank())Text(subtitle,style=MaterialTheme.typography.bodySmall,
                 color=MaterialTheme.colorScheme.onSurfaceVariant)
         }
-        if(refresh!=null)IconButton(onClick=refresh,enabled=enabled){Icon(Icons.Default.Refresh,"Refresh $title")}
+
         actions()
     }
 }
@@ -104,4 +106,28 @@ import androidx.compose.ui.unit.dp
         Text(score,style=if(large)MaterialTheme.typography.displaySmall else MaterialTheme.typography.headlineMedium,
             color=if(large)LocalContentColor.current else MaterialTheme.colorScheme.primary)
     }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable internal fun RefreshList(
+    refreshing:Boolean, onRefresh:(()->Unit)?, modifier:Modifier=Modifier.fillMaxSize(),
+    state:LazyListState=rememberLazyListState(),contentPadding:PaddingValues=PaddingValues(12.dp),
+    verticalArrangement:Arrangement.Vertical=Arrangement.spacedBy(8.dp),
+    content:LazyListScope.()->Unit
+){
+    var pulled by remember{mutableStateOf(false)}
+    LaunchedEffect(pulled,refreshing){
+        if(pulled && !refreshing){
+            kotlinx.coroutines.delay(180)
+            pulled=false
+        }
+    }
+    val list:@Composable ()->Unit={
+        LazyColumn(Modifier.fillMaxSize(),state=state,contentPadding=contentPadding,
+            verticalArrangement=verticalArrangement,content=content)
+    }
+    if(onRefresh==null)Box(modifier){list()}
+    else PullToRefreshBox(isRefreshing=pulled && refreshing,onRefresh={
+        if(!refreshing){pulled=true;onRefresh()}
+    },modifier=modifier){list()}
 }

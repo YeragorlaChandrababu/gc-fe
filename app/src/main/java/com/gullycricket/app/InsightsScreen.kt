@@ -27,9 +27,9 @@ private fun JSONObject.value(key:String)=if(isNull(key))"—" else optString(key
     var search by remember(i.kind,i.org){mutableStateOf(i.query)}
     var compareSearch by remember(i.kind,i.org,i.id){mutableStateOf(i.comparisonQuery)}
     BackHandler(enabled=!s.busy){vm.closeInsights()}
-    LazyColumn(Modifier.fillMaxSize(),contentPadding=PaddingValues(12.dp),verticalArrangement=Arrangement.spacedBy(8.dp)){
+    RefreshList(s.refreshing,{vm.filterInsights()},Modifier.fillMaxSize(),contentPadding=PaddingValues(12.dp),verticalArrangement=Arrangement.spacedBy(8.dp)){
         item{Heading(i.title,if(i.kind=="AUDIT")s.workspace?.org?.name else "Approved match results",
-            back=vm::closeInsights,refresh=if(i.kind=="AUDIT")({vm.filterInsights()}) else null,enabled=!s.busy)}
+            back=vm::closeInsights,enabled=!s.busy)}
         if(i.kind !in setOf("SEARCH","AUDIT"))item{Choice("Format",i.format,listOf("" to "All formats")+listOf("T5","T10","T20","ODI","CUSTOM").map{it to it}){if(!s.busy)vm.filterInsights(format=it)}}
         when(i.kind){
             "AUDIT"->{

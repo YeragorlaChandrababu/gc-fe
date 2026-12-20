@@ -38,8 +38,8 @@ private fun teamName(m:MatchWorkspace,id:String)=m.teams.firstOrNull{it.optStrin
         LineupForm(vm,s);return
     }
     if(d!=null){MatchDetailScreen(vm,s,admin);return}
-    LazyColumn(Modifier.fillMaxSize(),state=matchListState,contentPadding=PaddingValues(12.dp),verticalArrangement=Arrangement.spacedBy(8.dp)){
-        item{Heading("Matches",w.org.name,vm::matchBack,{vm.refreshWorkspace()},!s.busy)}
+    RefreshList(s.refreshing,{vm.refreshWorkspace()},Modifier.fillMaxSize(),state=matchListState,contentPadding=PaddingValues(12.dp),verticalArrangement=Arrangement.spacedBy(8.dp)){
+        item{Heading("Matches",w.org.name,vm::matchBack,!s.busy)}
         if(admin)item{Actions{Button(onClick={create=true},enabled=!s.busy && w.loaded){Text("Schedule match")}}}
         if(m.matches.isEmpty())item{if(!w.loaded && s.refreshing)ListPlaceholder() else if(w.loaded)Text("No scheduled matches.")}
         items(m.matches,key={it.getString("id")}){row->
@@ -119,10 +119,10 @@ private fun teamName(m:MatchWorkspace,id:String)=m.teams.firstOrNull{it.optStrin
     var decision by androidx.compose.runtime.saveable.rememberSaveable{mutableStateOf("BAT")}
     var reason by androidx.compose.runtime.saveable.rememberSaveable{mutableStateOf("")}
     var remove by remember{mutableStateOf<Pair<String,String>?>(null)}
-    LazyColumn(Modifier.fillMaxSize(),contentPadding=PaddingValues(12.dp),verticalArrangement=Arrangement.spacedBy(8.dp)){
+    RefreshList(s.refreshing,{vm.openMatch(d.getString("id"))},Modifier.fillMaxSize(),contentPadding=PaddingValues(12.dp),verticalArrangement=Arrangement.spacedBy(8.dp)){
         item{Heading(teamName(m,home)+" vs "+teamName(m,away),
             human(status)+" · "+d.optString("format")+" · "+d.optInt("team_size")+" players",
-            vm::matchBack,{vm.openMatch(d.getString("id"))},!s.busy){
+            vm::matchBack,!s.busy){
                 Options("Match options",!s.busy,buildList<Pair<String,()->Unit>>{
                     add("Match awards" to {vm.openAwards("matches",d.getString("id"))})
                     if(admin)add((if(d.optString("visibility")=="PUBLIC")"Make private" else "Publish match") to {action="Visibility"})

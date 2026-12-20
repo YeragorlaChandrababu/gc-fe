@@ -10,16 +10,16 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import org.json.JSONObject
 
-@Composable internal fun PublicTournamentDetail(data:JSONObject,back:()->Unit,loadPage:(Int)->Unit,busy:Boolean,onMatch:(String)->Unit){
+@Composable internal fun PublicTournamentDetail(data:JSONObject,back:()->Unit,loadPage:(Int)->Unit,busy:Boolean,refreshing:Boolean,onMatch:(String)->Unit){
     val t=data.getJSONObject("tournament")
     val fixtures=jsonRows(data.getJSONArray("fixtures").toString())
     val offset=data.optInt("fixtureOffset")
     val knockout=t.optString("competition_type") in setOf("KNOCKOUT","GROUP_KNOCKOUT")
     var page by rememberSaveable(t.optString("id")){mutableStateOf("Fixtures")}
     BackHandler(enabled=!busy,onBack=back)
-    LazyColumn(Modifier.fillMaxSize(),contentPadding=PaddingValues(12.dp),verticalArrangement=Arrangement.spacedBy(8.dp)){
+    RefreshList(refreshing,{loadPage(offset)},Modifier.fillMaxSize(),contentPadding=PaddingValues(12.dp),verticalArrangement=Arrangement.spacedBy(8.dp)){
         item{Heading(t.optString("name"),human(t.optString("competition_type"))+" · "+human(t.optString("status")),
-            back=back,refresh={loadPage(offset)},enabled=!busy)
+            back=back,enabled=!busy)
             if(!t.isNull("champion"))Heading(t.optString("champion"),"Champion",emblem=R.drawable.gc_trophy)
         }
         if(knockout)item{Choice("Tournament section",page,listOf("Fixtures" to "Fixtures","Bracket" to "Bracket")){page=it}}

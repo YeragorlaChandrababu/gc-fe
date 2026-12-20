@@ -100,6 +100,7 @@ internal fun Response.apiFailure():ApiError {
     } catch (_:Exception) { null }
     return ApiError(this.code,code?.takeIf { it in feedback })
 }
+class PhotoUnavailable:IllegalStateException("Photo service unavailable")
 class AccountChanged:IOException("Active account changed")
 class ServerNotConfigured:IOException("Configure the HTTPS server address in the build.")
 class ApiClient(private val origin:String,private val sessions:SessionStorage) {
@@ -153,9 +154,12 @@ class ApiClient(private val origin:String,private val sessions:SessionStorage) {
     }}
     suspend fun publicGet(path:String):String=withContext(Dispatchers.IO){request("/api/v1/public/"+path)}
     suspend fun authAction(action:String,body:JSONObject)=withContext(Dispatchers.IO){request("/api/v1/auth/"+action,"POST",body)}
-    private fun authorizedLocked(path:String,method:String="GET",body:JSONObject?=null):String {
+    private fun authorizedLocked(path:String,method:String="GET",body:JSONObject?=null):String =
+        withAccess { access->request("/api/v1/"+path,method,body,access) }
+
+    private fun <T> withAccess(send:(String)->T):T {
         val current=sessions.read()?:throw ApiError(401)
-        return try{request("/api/v1/"+path,method,body,current.access)}catch(e:ApiError){
+        return try{send(current.access)}catch(e:ApiError){
             if(e.status!=401)throw e
             // Refresh rotates tokens; never retry a refresh whose response may have been lost.
             val fresh=try{tokens(request("/api/v1/auth/refresh","POST",JSONObject().put("token",current.refresh)))}
@@ -167,7 +171,7 @@ class ApiClient(private val origin:String,private val sessions:SessionStorage) {
                     throw ApiError(401,"INVALID_SESSION")
                 }
             try{sessions.write(fresh.copy(profile=current.profile,verifiedAt=current.verifiedAt,marker=current.marker))}catch(error:Exception){sessions.clear();throw error}
-            request("/api/v1/"+path,method,body,fresh.access)
+            send(fresh.access)
         }
     }
     suspend fun authorized(path:String,method:String="GET",body:JSONObject?=null):String=withContext(Dispatchers.IO){lock.withLock{authorizedLocked(path,method,body)}}
@@ -221,8 +225,9 @@ class ApiClient(private val origin:String,private val sessions:SessionStorage) {
     suspend fun photo(account:String,path:String,method:String="GET",bytes:ByteArray?=null,mime:String?=null):ByteArray?=withContext(Dispatchers.IO){lock.withLock{
         require(path=="users/me/photo" || path.matches(Regex("organizations/[0-9a-f-]{36}/photos/(PLAYER|TEAM|VENUE)/[0-9a-f-]{36}")))
         require(method in setOf("GET","PUT","DELETE"))
-        if(JSONObject(authorizedLocked("users/me/profile")).getString("id")!=account)throw AccountChanged()
-        val token=sessions.read()?.access?:throw ApiError(401)
+        val profile=JSONObject(authorizedLocked("users/me/profile"))
+        if(profile.getString("id")!=account)throw AccountChanged()
+        if(method=="GET" && path=="users/me/photo" && profile.has("hasPhoto") && !profile.optBoolean("hasPhoto"))return@withLock null
         val base=origin.toHttpUrl()
         require(base.isHttps && base.username.isEmpty() && base.password.isEmpty())
         val url=requireNotNull(base.resolve("/api/v1/"+path))
@@ -230,11 +235,13 @@ class ApiClient(private val origin:String,private val sessions:SessionStorage) {
             require(bytes!=null && bytes.size in 1..5*1024*1024 && mime in setOf("image/jpeg","image/png"))
             MultipartBody.Builder().setType(MultipartBody.FORM).addFormDataPart("file",if(mime=="image/png")"photo.png" else "photo.jpg",bytes.toRequestBody(requireNotNull(mime).toMediaType())).build()
         }else null
-        val req=Request.Builder().url(url).header("Authorization","Bearer "+token).method(method,payload).build()
+        try {
+        withAccess { token->
+            val req=Request.Builder().url(url).header("Authorization","Bearer "+token).method(method,payload).build()
         http.newCall(req).execute().use{r->
-            if(method=="GET" && r.code==404)return@withLock null
+            if(method=="GET" && (r.code==404 || r.code==204))return@use null
             if(!r.isSuccessful)throw r.apiFailure()
-            if(method!="GET")return@withLock null
+            if(method!="GET")return@use null
             val body=requireNotNull(r.body)
             require(body.contentType()?.toString()?.startsWith("image/jpeg")==true)
             val source=body.source()
@@ -246,6 +253,13 @@ class ApiClient(private val origin:String,private val sessions:SessionStorage) {
             }
             require(buffer.size in 1..max)
             buffer.readByteArray()
+        }
+        }
+        }catch(e:ApiError){
+            // A media-only rejection must not tell a verified user to log in again.
+            if(e.status==401 && sessions.read()!=null &&
+                JSONObject(authorizedLocked("users/me/profile")).getString("id")==account)throw PhotoUnavailable()
+            throw e
         }
     }}
     suspend fun hasSession():Boolean=withContext(Dispatchers.IO){lock.withLock{sessions.read()!=null}}

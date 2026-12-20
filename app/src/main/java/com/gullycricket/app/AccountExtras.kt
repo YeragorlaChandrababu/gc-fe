@@ -6,4 +6,5 @@ data class AccountExtras(val notifications:List<JSONObject> = emptyList(),val un
     val preferences:List<Boolean> = listOf(true,true,true),val invitations:List<JSONObject> = emptyList(),
     val sessions:List<JSONObject> = emptyList(),val followed:List<JSONObject> = emptyList(),val security:List<JSONObject> = emptyList(),
     val unreadOnly:Boolean=false,val inboxOffset:Int=0,val followingOffset:Int=0,val securityOffset:Int=0,
-    val moreInbox:Boolean=false,val moreFollowing:Boolean=false,val moreSecurity:Boolean=false,val loadedPages:Set<String> = emptySet())
+    val moreInbox:Boolean=false,val moreFollowing:Boolean=false,val moreSecurity:Boolean=false,val loadedPages:Set<String> = emptySet(),
+    val portrait:ByteArray?=null,val portraitChecked:Boolean=false)

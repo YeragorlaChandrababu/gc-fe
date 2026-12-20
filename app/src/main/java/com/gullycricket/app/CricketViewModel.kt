@@ -58,6 +58,7 @@ class CricketViewModel(app:Application):AndroidViewModel(app) {
         is InvalidDelivery->e.message?:"Invalid delivery."
         is JournalConflict->e.message?:"Scoring conflict."
         is ServerNotConfigured->"Connect to your server to continue."
+        is PhotoUnavailable->"Couldn’t access photos. Please try again later."
         is ApiError->if(BuildConfig.DEBUG)e.feedbackText() else e.userMessage()
         is java.io.IOException->if(!BuildConfig.DEBUG)when(e){
             is AccountChanged->"Your account changed. Reopen this screen."
@@ -374,6 +375,25 @@ class CricketViewModel(app:Application):AndroidViewModel(app) {
         loadWorkspace(w)
         mutable.update{it.copy(message="Saved successfully.")}
     }
+    private suspend fun loadPortrait(force:Boolean){
+        val state=mutable.value
+        val id=state.account?.id?:return
+        if(state.offlineIdentity || (state.extras.portraitChecked && !force))return
+        val bytes=api.photo(id,"users/me/photo")
+        mutable.update{if(it.account?.id==id)it.copy(extras=it.extras.copy(portrait=bytes,portraitChecked=true)) else it}
+    }
+
+    suspend fun notificationCount(){
+        val state=mutable.value
+        val account=state.account?.id?:return
+        if(state.offlineIdentity || !connected() || state.busy || state.restoring)return
+        try{
+            val count=JSONObject(api.authorized("users/me/notifications?limit=1")).getLong("unread")
+            mutable.update{if(it.account?.id==account && it.extras===state.extras)it.copy(extras=it.extras.copy(unread=count)) else it}
+        }catch(e:CancellationException){throw e}
+        catch(e:Exception){Diagnostics.failure(Area.API,e)}
+    }
+
     private suspend fun loadSection(page:String){
         val e=mutable.value.extras
         when(page){
@@ -407,11 +427,18 @@ class CricketViewModel(app:Application):AndroidViewModel(app) {
     }
     fun accountSection(page:String,manual:Boolean=false){
         val s=mutable.value
-        if(s.account==null || page in setOf("Profile","Change password") || s.detail!=null)return
+        if(s.account==null || page=="Change password" || s.detail!=null)return
+        if(page=="Profile"){
+            if(manual || !s.extras.portraitChecked)browse("account:Profile",manual,quiet=!manual){loadPortrait(manual)}
+            return
+        }
         val cached=page in s.extras.loadedPages
         if(!manual && cached && BrowsePolicy.fresh(page,loadedAt[page],System.currentTimeMillis()))return
         if(!manual && s.refreshing && activeKey?.startsWith("account:")!=true)return
-        browse("account:"+page,manual,quiet=cached && !manual){loadSection(page)}
+        browse("account:"+page,manual,quiet=cached && !manual){
+            loadSection(page)
+            if(page=="Home")loadPortrait(manual)
+        }
     }
     private suspend fun accountPage(section:String,offset:Int,unreadOnly:Boolean=mutable.value.extras.unreadOnly){
         require(offset in 0..100000)
@@ -936,7 +963,7 @@ class CricketViewModel(app:Application):AndroidViewModel(app) {
             require(type in setOf("PLAYER","TEAM","VENUE"))
             "organizations/"+safeId(requireNotNull(s.workspace).org.id)+"/photos/"+type+"/"+safeId(requireNotNull(id))
         }
-        val bytes=api.photo(a.id,path)
+        val bytes=if(type=="SELF" && s.extras.portraitChecked)s.extras.portrait else api.photo(a.id,path)
         mutable.update{it.copy(photo=PhotoPanel(a.id,path,title,bytes,type=="SELF" || s.workspace?.org?.role in setOf("OWNER","ADMIN") || type=="PLAYER"))}
     }
     fun uploadPhoto(uri:android.net.Uri)=run{
@@ -960,13 +987,13 @@ class CricketViewModel(app:Application):AndroidViewModel(app) {
         }
         api.photo(p.account,p.path,"PUT",input.first,input.second)
         val updated=api.photo(p.account,p.path)
-        mutable.update{it.copy(photo=p.copy(bytes=updated),message="Photo saved.")}
+        mutable.update{it.copy(photo=p.copy(bytes=updated),extras=if(p.path=="users/me/photo")it.extras.copy(portrait=updated,portraitChecked=true) else it.extras,message="Photo saved.")}
     }
     fun removePhoto()=run{
         val p=mutable.value.photo?:return@run
         require(mutable.value.account?.id==p.account && p.canEdit)
         api.photo(p.account,p.path,"DELETE")
-        mutable.update{it.copy(photo=p.copy(bytes=null),message="Photo removed.")}
+        mutable.update{it.copy(photo=p.copy(bytes=null),extras=if(p.path=="users/me/photo")it.extras.copy(portrait=null,portraitChecked=true) else it.extras,message="Photo removed.")}
     }
     fun closePhoto(){cancelRefresh();mutable.update{it.copy(photo=null)}}
     fun dismiss(){mutable.update{it.copy(message=null,error=null)}}

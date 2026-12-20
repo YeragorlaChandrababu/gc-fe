@@ -47,10 +47,10 @@ internal fun human(value:String)=value.replace('_',' ').lowercase().replaceFirst
     var dialog by remember(w.org.id,w.page,w.teamId,w.squadId){mutableStateOf<String?>(null)}
     var target by remember{mutableStateOf<JSONObject?>(null)}
     BackHandler(enabled=!s.busy){vm.workspaceBack()}
-    LazyColumn(Modifier.fillMaxSize(),contentPadding=PaddingValues(12.dp),verticalArrangement=Arrangement.spacedBy(8.dp)){
+    RefreshList(s.refreshing,{vm.refreshWorkspace()},Modifier.fillMaxSize(),contentPadding=PaddingValues(12.dp),verticalArrangement=Arrangement.spacedBy(8.dp)){
         item{
             Heading(w.teamName?:w.org.name,(w.squadName?.let{it+" · "}?:"")+w.page.title+" · "+human(w.org.role),
-                back=vm::workspaceBack,refresh={vm.refreshWorkspace()},enabled=!s.busy){
+                back=vm::workspaceBack,enabled=!s.busy){
                 if(w.page in rootPages)Options("Organization options",!s.busy,buildList<Pair<String,()->Unit>>{
                     add("Search" to {vm.openInsights("SEARCH",title="Search")})
                     add("Leaderboards" to {vm.openInsights("LEADERS",title="Leaderboards")})
