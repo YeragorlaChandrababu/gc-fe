@@ -988,11 +988,38 @@ class CricketViewModel(app:Application):AndroidViewModel(app) {
             require(type in setOf("PLAYER","TEAM","VENUE"))
             "organizations/"+safeId(requireNotNull(s.workspace).org.id)+"/photos/"+type+"/"+safeId(requireNotNull(id))
         }
+        if(type=="VENUE"){
+            val panel=PhotoPanel(a.id,path,title,null,s.workspace?.org?.role in setOf("OWNER","ADMIN"),loading=true)
+            mutable.update{it.copy(photo=panel)}
+            readVenuePhoto(panel)
+            return@run
+        }
         val bytes=if(type=="SELF"){
             if(!s.extras.portraitChecked && s.extras.portrait==null)loadPortrait(false)
             mutable.value.extras.portrait
         }else api.photo(a.id,path)
         mutable.update{it.copy(photo=PhotoPanel(a.id,path,title,bytes,type=="SELF" || s.workspace?.org?.role in setOf("OWNER","ADMIN") || type=="PLAYER"))}
+    }
+    private suspend fun readVenuePhoto(panel:PhotoPanel){
+        try{
+            val data=api.photo(panel.account,panel.path)
+            mutable.update{if(it.photo===panel)it.copy(photo=panel.copy(bytes=data,loading=false)) else it}
+        }catch(e:CancellationException){throw e}
+        catch(e:Exception){
+            if(e is AccountChanged || (e is ApiError && e.status in setOf(401,403,404))){
+                mutable.update{if(it.photo===panel)it.copy(photo=null) else it}
+                throw e
+            }
+            Diagnostics.failure(Area.MEDIA,e)
+            mutable.update{if(it.photo===panel)it.copy(photo=panel.copy(loading=false,failed=true)) else it}
+        }
+    }
+    fun retryVenuePhoto()=refresh {
+        val previous=mutable.value.photo?:return@refresh
+        if(!previous.failed || previous.account!=mutable.value.account?.id)return@refresh
+        val panel=previous.copy(loading=true,failed=false)
+        mutable.update{it.copy(photo=panel)}
+        readVenuePhoto(panel)
     }
     fun uploadPhoto(uri:android.net.Uri)=run{
         val p=mutable.value.photo?:return@run
@@ -1002,7 +1029,7 @@ class CricketViewModel(app:Application):AndroidViewModel(app) {
             prepareUpload(resolver,uri)
         }
         val updated=api.photo(p.account,p.path,"PUT",input.first,input.second) ?: api.photo(p.account,p.path)
-        mutable.update{it.copy(photo=p.copy(bytes=updated),extras=if(p.path=="users/me/photo")it.extras.copy(portrait=updated,portraitChecked=true) else it.extras,message="Photo saved.")}
+        mutable.update{it.copy(photo=p.copy(bytes=updated,failed=false,loading=false),extras=if(p.path=="users/me/photo")it.extras.copy(portrait=updated,portraitChecked=true) else it.extras,message="Photo saved.")}
     }
     fun removePhoto()=run{
         val p=mutable.value.photo?:return@run

@@ -253,7 +253,9 @@ class ApiClient(private val origin:String,private val sessions:SessionStorage) {
         val direct=method=="PUT" && profile.optBoolean("directPhotoUpload")
         val base=origin.toHttpUrl()
         require(base.isHttps && base.username.isEmpty() && base.password.isEmpty())
-        val url=requireNotNull(base.resolve("/api/v1/"+path))
+        val venue=profile.optBoolean("venuePhotoApi") && "/photos/VENUE/" in path
+        val endpoint=if(venue)path.replace("/photos/VENUE/","/venues/")+"/photo" else path
+        val url=requireNotNull(base.resolve("/api/v1/"+endpoint))
         val payload=if(method=="PUT"){
             require(bytes!=null && bytes.size in 1..5*1024*1024 && mime in setOf("image/jpeg","image/png"))
             if(direct)bytes.toRequestBody(requireNotNull(mime).toMediaType()) else MultipartBody.Builder().setType(MultipartBody.FORM).addFormDataPart("file",if(mime=="image/png")"photo.png" else "photo.jpg",bytes.toRequestBody(requireNotNull(mime).toMediaType())).build()
@@ -264,7 +266,7 @@ class ApiClient(private val origin:String,private val sessions:SessionStorage) {
         val token=sessions.read()?.access?:throw ApiError(401)
             val req=Request.Builder().url(url).header("Authorization","Bearer "+token).method(method,payload).build()
         val result=http.newCall(req).execute().use{r->
-            if(method=="GET" && (r.code==404 || r.code==204))return@use null
+            if(method=="GET" && ((!venue && r.code==404) || r.code==204))return@use null
             if(!r.isSuccessful)throw r.apiFailure()
             if(method!="GET" && !direct)return@use null
             val body=requireNotNull(r.body)
