@@ -70,7 +70,7 @@ internal object Diagnostics:Interceptor {
 
 @Composable internal fun DiagnosticsButton(){
     var open by remember{mutableStateOf(false)}
-    TextButton(onClick={open=true}){Text("Diagnostics")}
+    IconButton(onClick={open=true}){Mark(R.drawable.gc_pulse,"Diagnostics")}
     if(!open)return
     val entries by Diagnostics.entries.collectAsState()
     val context=LocalContext.current
@@ -84,7 +84,7 @@ internal object Diagnostics:Interceptor {
             LazyColumn(Modifier.heightIn(max=310.dp),verticalArrangement=Arrangement.spacedBy(6.dp)){
                 items(entries){entry->Text(entry,style=MaterialTheme.typography.bodySmall);HorizontalDivider()}
             }
-            Row{
+            Actions{
                 TextButton(enabled=entries.isNotEmpty(),onClick={
                     val clipboard=context.getSystemService(ClipboardManager::class.java)
                     clipboard?.setPrimaryClip(ClipData.newPlainText("Diagnostics",label+"\n"+entries.joinToString("\n")))

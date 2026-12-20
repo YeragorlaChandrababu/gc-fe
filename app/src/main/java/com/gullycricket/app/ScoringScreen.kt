@@ -34,11 +34,10 @@ private fun overs(balls:Int)="${balls/6}.${balls%6}"
     val usable=local!=null && !local.snapshot.blocked && m.lease?.optBoolean("currentDevice")!=false
     val canBall=usable && local?.status=="IN_PROGRESS" && innings?.complete==false && selected!=null && !s.busy
     LazyColumn(Modifier.fillMaxSize(),contentPadding=PaddingValues(12.dp),verticalArrangement=Arrangement.spacedBy(8.dp)){
-        item{TextButton(onClick=vm::matchBack,enabled=!s.busy){Text("Back to match")}}
-        item{Text("Score match",style=MaterialTheme.typography.headlineSmall);Text(team(d.getString("home_team_id"))+" vs "+team(d.getString("away_team_id")))}
+        item{Heading("Score match",team(d.getString("home_team_id"))+" vs "+team(d.getString("away_team_id")),back=vm::matchBack,enabled=!s.busy)}
         item{OutlinedCard(Modifier.fillMaxWidth()){Column(Modifier.padding(12.dp),verticalArrangement=Arrangement.spacedBy(4.dp)){
             Text(when{local?.snapshot?.blocked==true->"Sync conflict — scoring blocked";m.lease?.optBoolean("currentDevice")==false->"Another device is authorized";local==null->"Authorization required";local.pending.isNotEmpty()->"Provisional score · ${local.pending.size} pending";else->"Last confirmed score"},style=MaterialTheme.typography.titleMedium,color=if(local?.snapshot?.blocked==true)MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.primary)
-            if(local!=null)Text("Confirmed revision ${local.snapshot.revision} · Device generation ${local.snapshot.generation}")
+            if(BuildConfig.DEBUG && local!=null)Text("Revision ${local.snapshot.revision} · Device ${local.snapshot.generation}",style=MaterialTheme.typography.labelSmall)
             if(local?.snapshot?.blocked==true){
                 Text("Your original deliveries are retained on this device. Do not clear app data or take over from another device.")
                 OutlinedButton(onClick=vm::reconcileBalls,enabled=!s.busy){Text("Check server event history")}
@@ -55,10 +54,12 @@ private fun overs(balls:Int)="${balls/6}.${balls%6}"
             Card(Modifier.fillMaxWidth(),colors=CardDefaults.cardColors(containerColor=MaterialTheme.colorScheme.primaryContainer)){
                 Column(Modifier.padding(16.dp),verticalArrangement=Arrangement.spacedBy(6.dp)){
                     Text(team(innings.battingTeam.toString())+" · Innings "+innings.number,style=MaterialTheme.typography.titleMedium)
-                    Text("${innings.runs}/${innings.wickets}",style=MaterialTheme.typography.displaySmall)
-                    Text("${overs(innings.legalBalls)} / ${innings.rules.overs} overs")
+                    Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically){
+                    Box(Modifier.weight(1f)){ScoreNumber("${innings.runs}/${innings.wickets}",true)}
+                    Text("${overs(innings.legalBalls)} / ${innings.rules.overs} overs",style=MaterialTheme.typography.titleSmall)
+                }
                     innings.target?.let{target->Text("Target $target · Need "+(target-innings.runs).coerceAtLeast(0)+" from "+(innings.rules.overs*6-innings.legalBalls).coerceAtLeast(0)+" balls")}
-                    if(innings.freeHit && !innings.complete)Text("FREE HIT",style=MaterialTheme.typography.labelLarge)
+                    if(innings.freeHit && !innings.complete)StatusTag("Free hit")
                     Text("Extras ${innings.wides+innings.noBalls+innings.byes+innings.legByes}  ·  Wd ${innings.wides}  Nb ${innings.noBalls}  B ${innings.byes}  Lb ${innings.legByes}")
                 }
             }
@@ -74,17 +75,28 @@ private fun overs(balls:Int)="${balls/6}.${balls%6}"
             item{Choice("Bowler",selected?.toString()?:"",eligible.map{it.toString() to name(it)}){bowler=it}}
             if(selected!=null)item{val b=innings.bowling[selected]?:Bowling();Text("Bowling: ${overs(b.balls)} overs · ${b.runs} runs · ${b.wickets} wickets")}
             item{Text("Runs off the bat",style=MaterialTheme.typography.titleMedium)}
-            item{Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.spacedBy(6.dp)){
-                listOf(0,1,2).forEach{r->FilledTonalButton(onClick={selected?.let{vm.recordBall(Delivery(it,runs=r))}},enabled=canBall,modifier=Modifier.weight(1f)){Text(r.toString())}}
-            }}
-            item{Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.spacedBy(6.dp)){
-                listOf(3,4,6).forEach{r->Button(onClick={selected?.let{vm.recordBall(Delivery(it,runs=r,boundary=r>=4))}},enabled=canBall,modifier=Modifier.weight(1f)){Text(r.toString())}}
+            item{Column(verticalArrangement=Arrangement.spacedBy(8.dp)){
+                listOf(0,1,2,3,4,6).chunked(3).forEach{runs->
+                    Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.spacedBy(8.dp)){
+                        runs.forEach{r->
+                            Button(onClick={selected?.let{vm.recordBall(Delivery(it,runs=r,boundary=r>=4))}},
+                                enabled=canBall,modifier=Modifier.weight(1f).heightIn(min=52.dp),
+                                shape=MaterialTheme.shapes.medium,contentPadding=PaddingValues(8.dp),
+                                colors=if(r>=4)ButtonDefaults.buttonColors() else ButtonDefaults.filledTonalButtonColors()){
+                                Text(r.toString(),style=MaterialTheme.typography.titleLarge)
+                            }
+                        }
+                    }
+                }
             }}
             item{Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.spacedBy(6.dp)){
                 OutlinedButton(onClick={selected?.let{vm.recordBall(Delivery(it,DeliveryType.WIDE,RunKind.WIDE))}},enabled=canBall,modifier=Modifier.weight(1f)){Text("Wide")}
                 OutlinedButton(onClick={selected?.let{vm.recordBall(Delivery(it,DeliveryType.NO_BALL))}},enabled=canBall,modifier=Modifier.weight(1f)){Text("No ball")}
             }}
-            item{Button(onClick={advanced=true},enabled=canBall,modifier=Modifier.fillMaxWidth()){Text("Extras / wicket / other runs")}}
+            item{Button(onClick={advanced=true},enabled=canBall,modifier=Modifier.fillMaxWidth(),
+                colors=ButtonDefaults.buttonColors(containerColor=MaterialTheme.colorScheme.tertiary,contentColor=MaterialTheme.colorScheme.onTertiary)){
+                Text("Extras, wicket or other runs")
+            }}
         }
         if(usable && local!=null && local.pending.isEmpty() && local.status in setOf("TOSS_COMPLETED","INNINGS_BREAK")){
             item{OpeningForm(m,local,vm,s.busy,names)}

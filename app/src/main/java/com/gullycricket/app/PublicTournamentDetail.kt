@@ -18,9 +18,9 @@ import org.json.JSONObject
     var page by rememberSaveable(t.optString("id")){mutableStateOf("Fixtures")}
     BackHandler(enabled=!busy,onBack=back)
     LazyColumn(Modifier.fillMaxSize(),contentPadding=PaddingValues(12.dp),verticalArrangement=Arrangement.spacedBy(8.dp)){
-        item{Row{TextButton(onClick=back,enabled=!busy){Text("Back to tournaments")};TextButton(onClick={loadPage(offset)},enabled=!busy){Text("Refresh")}}}
-        item{Text(t.optString("name"),style=MaterialTheme.typography.headlineSmall);Text(human(t.optString("competition_type"))+" · "+human(t.optString("status")))
-            if(!t.isNull("champion"))Text("Champion: "+t.optString("champion"))
+        item{Heading(t.optString("name"),human(t.optString("competition_type"))+" · "+human(t.optString("status")),
+            back=back,refresh={loadPage(offset)},enabled=!busy)
+            if(!t.isNull("champion"))Heading(t.optString("champion"),"Champion",emblem=R.drawable.gc_trophy)
         }
         if(knockout)item{Choice("Tournament section",page,listOf("Fixtures" to "Fixtures","Bracket" to "Bracket")){page=it}}
         if(knockout && page=="Bracket"){
@@ -32,12 +32,12 @@ import org.json.JSONObject
         items(fixtures){f->OutlinedCard(Modifier.fillMaxWidth()){Column(Modifier.padding(12.dp)){
             Text(human(f.optString("phase"))+" · Round "+f.optInt("round_number"),style=MaterialTheme.typography.labelMedium)
             Text(f.optString("home")+" vs "+f.optString("away"),style=MaterialTheme.typography.titleMedium)
-            if(!f.isNull("match_status"))Text(human(f.optString("match_status")))
+            if(!f.isNull("match_status"))StatusTag(f.optString("match_status"))
             if(!f.isNull("winner"))Text("Winner: "+f.optString("winner"))
-            if(!f.isNull("public_match_id"))TextButton(onClick={onMatch(f.getString("public_match_id"))},enabled=!busy){Text("View scorecard")}
+            if(!f.isNull("public_match_id"))Actions{TextButton(onClick={onMatch(f.getString("public_match_id"))},enabled=!busy){Text("View scorecard")}}
         }}}
         val hasMore=if(data.has("fixtureCount"))offset+fixtures.size<data.optInt("fixtureCount") else fixtures.size==50
-        if(fixtures.isEmpty())item{Text("No fixtures on this page.")}
+        if(fixtures.isEmpty())item{EmptyNotice("No fixtures on this page.",R.drawable.gc_trophy)}
         if(offset>0 || hasMore)item{
             Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.SpaceBetween){
                 TextButton(onClick={loadPage((offset-50).coerceAtLeast(0))},enabled=!busy && offset>0){Text("Previous")}

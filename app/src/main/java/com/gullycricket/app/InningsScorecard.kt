@@ -32,14 +32,15 @@ private val extraKeys=listOf("wides","noBalls","byes","legByes")
                     Text(team,style=MaterialTheme.typography.titleMedium)
                     Text("Innings ${row.optInt("number")} · "+(if(complete)"Complete" else "In progress"),style=MaterialTheme.typography.labelMedium)
                 }
-                Text("$runs/$wickets",style=MaterialTheme.typography.headlineMedium,color=MaterialTheme.colorScheme.primary)
+                ScoreNumber("$runs/$wickets")
             }
             Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.SpaceBetween){
-                Text("Overs "+oversText(balls)+(if(overs>0)" / $overs" else ""),style=MaterialTheme.typography.bodyMedium)
+                Text("Overs "+oversText(balls)+(if(overs>0)" / $overs" else ""),Modifier.weight(1f),style=MaterialTheme.typography.bodyMedium)
                 Text("Run rate "+rateText(runs,balls),style=MaterialTheme.typography.bodyMedium)
             }
             if(overs in 1..50){
-                LinearProgressIndicator(progress={ (balls.toFloat()/(overs*6)).coerceIn(0f,1f) },modifier=Modifier.fillMaxWidth())
+                val progress by androidx.compose.animation.core.animateFloatAsState((balls.toFloat()/(overs*6)).coerceIn(0f,1f),label="Overs")
+            LinearProgressIndicator(progress={progress},modifier=Modifier.fillMaxWidth())
             }
             if(target!=null)Text("Target $target",style=MaterialTheme.typography.labelLarge)
             if(chase!=null){

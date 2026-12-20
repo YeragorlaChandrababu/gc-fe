@@ -102,8 +102,8 @@ import org.json.JSONObject
     if(!detail.isNull("champion_team_id")){
         val name=teams.firstOrNull{it.optString("id")==detail.optString("champion_team_id")}?.optString("name")
             ?:entries.firstOrNull{it.optString("team_id")==detail.optString("champion_team_id")}?.optString("name")
-        if(!name.isNullOrBlank())Card(Modifier.fillMaxWidth(),colors=CardDefaults.cardColors(containerColor=MaterialTheme.colorScheme.primaryContainer)){
-            Column(Modifier.padding(12.dp)){Text("Champion",style=MaterialTheme.typography.labelMedium);Text(name,style=MaterialTheme.typography.titleLarge)}
+        if(!name.isNullOrBlank())Card(Modifier.fillMaxWidth(),colors=CardDefaults.cardColors(containerColor=MaterialTheme.colorScheme.tertiaryContainer)){
+            Box(Modifier.padding(12.dp)){Heading(name,"Champion",emblem=R.drawable.gc_trophy)}
         }
     }
     OutlinedCard(Modifier.fillMaxWidth()){

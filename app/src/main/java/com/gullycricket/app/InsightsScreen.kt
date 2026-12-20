@@ -16,7 +16,7 @@ private fun JSONObject.value(key:String)=if(isNull(key))"—" else optString(key
         Text(title,style=MaterialTheme.typography.titleMedium)
         fields.chunked(3).forEach{row->Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.spacedBy(8.dp)){
             row.forEach{(label,key)->Column(Modifier.weight(1f)){
-                Text(data.value(key),style=MaterialTheme.typography.titleLarge)
+                Text(data.value(key),style=MaterialTheme.typography.titleLarge,color=MaterialTheme.colorScheme.primary)
                 Text(label,style=MaterialTheme.typography.labelSmall)
             }}
         }}
@@ -28,8 +28,8 @@ private fun JSONObject.value(key:String)=if(isNull(key))"—" else optString(key
     var compareSearch by remember(i.kind,i.org,i.id){mutableStateOf(i.comparisonQuery)}
     BackHandler(enabled=!s.busy){vm.closeInsights()}
     LazyColumn(Modifier.fillMaxSize(),contentPadding=PaddingValues(12.dp),verticalArrangement=Arrangement.spacedBy(8.dp)){
-        item{TextButton(onClick=vm::closeInsights,enabled=!s.busy){Text("Back")}}
-        item{Text(i.title,style=MaterialTheme.typography.headlineSmall);Text(if(i.kind=="AUDIT")s.workspace?.org?.name.orEmpty() else "Approved match results only",style=MaterialTheme.typography.labelMedium)}
+        item{Heading(i.title,if(i.kind=="AUDIT")s.workspace?.org?.name else "Approved match results",
+            back=vm::closeInsights,refresh=if(i.kind=="AUDIT")({vm.filterInsights()}) else null,enabled=!s.busy)}
         if(i.kind !in setOf("SEARCH","AUDIT"))item{Choice("Format",i.format,listOf("" to "All formats")+listOf("T5","T10","T20","ODI","CUSTOM").map{it to it}){if(!s.busy)vm.filterInsights(format=it)}}
         when(i.kind){
             "AUDIT"->{
@@ -38,7 +38,6 @@ private fun JSONObject.value(key:String)=if(isNull(key))"—" else optString(key
                 item{
                     Text("Showing ${filtered.size} of ${i.rows.size} loaded events",style=MaterialTheme.typography.bodySmall)
                     Choice("Resource type",i.query,listOf("" to "All resources")+kinds.map{it to human(it)}){if(!s.busy)vm.filterInsights(query=it)}
-                    TextButton(onClick={vm.filterInsights()},enabled=!s.busy){Text("Refresh activity")}
                 }
                 items(filtered,key={it.getString("id")}){row->
                     OutlinedCard(Modifier.fillMaxWidth()){Column(Modifier.padding(10.dp),verticalArrangement=Arrangement.spacedBy(3.dp)){
@@ -128,17 +127,18 @@ private fun JSONObject.value(key:String)=if(isNull(key))"—" else optString(key
     val active=a.rows.any{it.isNull("revoked_at")}
     BackHandler(enabled=!s.busy){vm.closeAwards()}
     LazyColumn(Modifier.fillMaxSize(),contentPadding=PaddingValues(12.dp),verticalArrangement=Arrangement.spacedBy(8.dp)){
-        item{TextButton(onClick=vm::closeAwards,enabled=!s.busy){Text("Back")}}
-        item{Text(if(a.kind=="matches")"Player of the Match" else "Player of the Tournament",style=MaterialTheme.typography.headlineSmall)}
+        item{Heading(if(a.kind=="matches")"Player of the Match" else "Player of the Tournament",back=vm::closeAwards,enabled=!s.busy){
+            Mark(R.drawable.gc_trophy)
+        }}
         items(a.rows){r->OutlinedCard(Modifier.fillMaxWidth()){Column(Modifier.padding(12.dp)){
             Text(r.optString("display_name"),style=MaterialTheme.typography.titleMedium)
             Text(r.optString("reason"));Text(if(r.isNull("revoked_at"))"Active award" else "Revoked: "+r.optString("revocation_reason"))
-            if(a.admin && r.isNull("revoked_at"))TextButton(onClick={revoke=r.getString("id");reason=""},enabled=!s.busy){Text("Revoke")}
+            if(a.admin && r.isNull("revoked_at"))Actions{TextButton(onClick={revoke=r.getString("id");reason=""},enabled=!s.busy){Text("Revoke")}}
         }}}
         if(a.admin && !active)item{
             Choice("Player",player,a.players.map{it.getString("id") to it.optString("display_name")}){player=it}
             CompactField(reason,{reason=it},"Award reason")
-            Text("Only finalized match participants are eligible. Server validates selection.",style=MaterialTheme.typography.bodySmall)
+            Text("Only players from finalized matches are eligible.",style=MaterialTheme.typography.bodySmall)
             Button(onClick={vm.saveAward(player,reason)},enabled=!s.busy && player.isNotEmpty() && reason.isNotBlank() && reason.length<=500){Text("Grant award")}
         }
     }

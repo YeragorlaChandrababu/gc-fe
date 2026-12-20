@@ -73,8 +73,9 @@ private fun setupError(error: Exception): String {
     Scaffold(modifier=Modifier.imePadding(),snackbarHost={SnackbarHost(snack)}){insets->
         Column(Modifier.fillMaxSize().padding(insets).verticalScroll(scroll).padding(22.dp),
             verticalArrangement=Arrangement.spacedBy(14.dp)){
-            Text("Gully Cricket",style=MaterialTheme.typography.headlineMedium)
-            Text("Connect to your server",style=MaterialTheme.typography.titleLarge)
+            Heading("Gully Cricket","Connect to your server",emblem=R.drawable.gc_cricket){
+                if(BuildConfig.DEBUG)DiagnosticsButton()
+            }
             Text("For a private server, connect Tailscale first. Enter only your trusted HTTPS address. This installation will use it for sign-in and offline scoring.")
             OutlinedTextField(address,{address=it;error=null},enabled=!checking,singleLine=true,
                 label={Text("Server address")},placeholder={Text("https://your-server.example")},
@@ -119,8 +120,7 @@ private fun setupError(error: Exception): String {
                     catch(e:Exception){Diagnostics.failure(Area.SETUP,e);error=setupError(e)}
                     finally{checking=false}
                 }
-            }){Text(if(checking)"Checking connection…" else "Check and connect")}
-            if(BuildConfig.DEBUG)DiagnosticsButton()
+            }){if(checking)SmallProgress();Text(if(checking)"Checking connection…" else "Check and connect")}
         }
     }
 }

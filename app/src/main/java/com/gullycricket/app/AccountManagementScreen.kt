@@ -56,9 +56,7 @@ import androidx.compose.ui.unit.dp
     LazyColumn(Modifier.fillMaxSize(),state=if(page=="Home")homeScroll else detailScroll,
         contentPadding=PaddingValues(horizontal=16.dp,vertical=10.dp),verticalArrangement=Arrangement.spacedBy(10.dp)){
         if(page!="Home")item{
-            Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically){
-                IconButton(onClick={page="Home"}){Icon(Icons.Default.ArrowBack,"Back to account")}
-                Text(page,Modifier.weight(1f),style=MaterialTheme.typography.titleLarge)
+            Heading(page,back={page="Home"}){
                 if(page!="Profile" && page!="Change password")IconButton(onClick={vm.accountSection(page,true)},enabled=!s.busy){
                     Icon(Icons.Default.Refresh,"Refresh account activity")
                 }
@@ -143,7 +141,7 @@ import androidx.compose.ui.unit.dp
             "Change password"->item{PasswordForm(vm,s.busy,s.saving=="changePassword")}
             "Inbox"->{
                 item{
-                    Row(verticalAlignment=Alignment.CenterVertically){
+                    Actions{
                         FilterChip(selected=s.extras.unreadOnly,onClick={vm.showAccountPage("Inbox",0,!s.extras.unreadOnly)},enabled=!s.busy,label={Text("Unread only (${s.extras.unread})")})
                         TextButton(onClick={vm.readNotification(null)},enabled=!s.busy && s.extras.unread>0){Text("Mark all read")}
                     }
@@ -161,7 +159,7 @@ import androidx.compose.ui.unit.dp
                                 "CLAIM_REVIEW"->if(!n.isNull("claim_status"))Text("Claim "+human(n.optString("claim_status")).lowercase())
                             }
                             Text(activityTime(n.optString("created_at")),style=MaterialTheme.typography.bodySmall)
-                            Row{
+                            Actions{
                                 if(kind=="INVITATION" && n.optString("invitation_status")=="PENDING")TextButton(onClick={page="Invitations"}){Text("Invitations")}
                                 if(!n.isNull("public_match_id"))TextButton(onClick={vm.match(n.getString("public_match_id"))},enabled=!s.busy){Text("Scorecard")}
                                 else if(!n.isNull("member_org_id"))TextButton(onClick={
@@ -175,21 +173,21 @@ import androidx.compose.ui.unit.dp
             }
             "Invitations"->items(s.extras.invitations){n->OutlinedCard(Modifier.fillMaxWidth()){Column(Modifier.padding(12.dp)){
                 Text(n.optString("organization_name"),style=MaterialTheme.typography.titleMedium);Text(human(n.optString("role")))
-                Row{TextButton(onClick={vm.decideInvitation(n.getString("id"),true)},enabled=!s.busy){Text("Accept")}
+                Actions{TextButton(onClick={vm.decideInvitation(n.getString("id"),true)},enabled=!s.busy){Text("Accept")}
                     TextButton(onClick={vm.decideInvitation(n.getString("id"),false)},enabled=!s.busy){Text("Decline")}}
             }}}
             "Devices"->items(s.extras.sessions){n->OutlinedCard(Modifier.fillMaxWidth()){Column(Modifier.padding(12.dp)){
                 val current=n.optBoolean("current")
                 Text(if(current)"Current device" else n.optString("deviceLabel","Other device"),style=MaterialTheme.typography.titleMedium)
                 Text("Expires "+activityTime(n.optString("expiresAt")),style=MaterialTheme.typography.bodySmall)
-                TextButton(onClick={revoke=n.getString("id") to current},enabled=!s.busy){Text("Revoke session")}
+                Actions{TextButton(onClick={revoke=n.getString("id") to current},enabled=!s.busy){Text("Revoke session")}}
             }}}
             "Following"->{
-                if(s.extras.followed.isEmpty() && !s.busy)item{Text("Follow a match from its public scorecard to see it here.")}
+                if(s.extras.followed.isEmpty() && !s.busy)item{EmptyNotice("Follow a match from its scorecard to see it here.",R.drawable.gc_cricket)}
                 items(s.extras.followed,key={it.getString("id")}){n->OutlinedCard(Modifier.fillMaxWidth()){Column(Modifier.padding(10.dp)){
                     MatchSummary(n)
                     Text(human(n.optString("status"))+" · "+activityTime(n.optString("scheduled_start")),style=MaterialTheme.typography.bodySmall)
-                    Row{
+                    Actions{
                         if(!n.isNull("public_match_id"))TextButton(onClick={vm.match(n.getString("public_match_id"))},enabled=!s.busy){Text("Scorecard")}
                                 else if(!n.isNull("member_org_id"))TextButton(onClick={
                                     vm.openMemberMatch(n.getString("member_org_id"),n.getString(if(n.has("kind"))"resource_id" else "id"),showClub)

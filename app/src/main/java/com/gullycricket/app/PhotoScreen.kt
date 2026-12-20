@@ -28,15 +28,14 @@ data class PhotoPanel(val account:String,val path:String,val title:String,val by
     }}
     BackHandler(enabled=!s.busy){vm.closePhoto()}
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(12.dp),verticalArrangement=Arrangement.spacedBy(10.dp)){
-        TextButton(onClick=vm::closePhoto,enabled=!s.busy){Text("Back")}
-        Text(photo.title,style=MaterialTheme.typography.headlineSmall)
+        Heading(photo.title,back=vm::closePhoto,enabled=!s.busy){Mark(R.drawable.gc_camera)}
         if(image!=null)Image(image,"Private cricket photo",modifier=Modifier.fillMaxWidth().heightIn(max=320.dp),contentScale=ContentScale.Fit)
-        else Text("No photo available.")
+        else EmptyNotice("No photo yet.",R.drawable.gc_camera)
         Text("Private photo · JPEG or PNG · Maximum 5 MiB",style=MaterialTheme.typography.bodySmall)
         if(photo.canEdit){
-            Button(onClick={pick.launch("image/*")},enabled=!s.busy){Text(if(image==null)"Choose photo" else "Replace photo")}
+            Actions{Button(onClick={pick.launch("image/*")},enabled=!s.busy){Text(if(image==null)"Choose photo" else "Replace photo")}
             if(image!=null)OutlinedButton(onClick={remove=true},enabled=!s.busy){Text("Remove photo")}
-            Text("The server checks edit permissions and processes uploaded images.",style=MaterialTheme.typography.bodySmall)
+            }
         }
     }
     if(remove)AlertDialog(onDismissRequest={remove=false},title={Text("Remove photo?")},text={Text("This removes the stored photo from the server.")},confirmButton={Button(onClick={vm.removePhoto();remove=false},enabled=!s.busy){Text("Remove")}},dismissButton={TextButton(onClick={remove=false}){Text("Cancel")}})

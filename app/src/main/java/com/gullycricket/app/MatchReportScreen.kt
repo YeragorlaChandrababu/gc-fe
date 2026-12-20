@@ -31,15 +31,9 @@ private fun JSONObject.reportRows(key:String):List<JSONObject> {
     val selected=innings.firstOrNull{it.optInt("number")==inning}?:innings.firstOrNull()
     LazyColumn(Modifier.fillMaxSize(),contentPadding=PaddingValues(12.dp),verticalArrangement=Arrangement.spacedBy(8.dp)){
         item{
-            Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.SpaceBetween){
-                TextButton(onClick=vm::matchBack,enabled=!s.busy){Text("Back")}
-                TextButton(onClick=vm::openMatchReport,enabled=!s.busy){Text("Refresh report")}
-            }
-            Text("Match report",style=MaterialTheme.typography.headlineSmall)
-            Text("Server snapshot · revision ${report.optLong("revision")}",style=MaterialTheme.typography.labelMedium)
-            Text(report.optString("status").replace('_',' '),style=MaterialTheme.typography.bodySmall)
+            Heading("Match report",human(report.optString("status")),vm::matchBack,vm::openMatchReport,!s.busy)
         }
-        if(selected==null)item{Text("No innings started.")}
+        if(selected==null)item{EmptyNotice("No innings started.",R.drawable.gc_chart)}
         else{
             item{
                 Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),horizontalArrangement=Arrangement.spacedBy(6.dp)){
@@ -51,7 +45,7 @@ private fun JSONObject.reportRows(key:String):List<JSONObject> {
                 Card(Modifier.fillMaxWidth()){
                     Column(Modifier.padding(12.dp)){
                         Text(team(selected.optString("battingTeam")),style=MaterialTheme.typography.titleMedium)
-                        Text("${selected.optInt("runs")}/${selected.optInt("wickets")}",style=MaterialTheme.typography.headlineLarge,color=MaterialTheme.colorScheme.primary)
+                        ScoreNumber("${selected.optInt("runs")}/${selected.optInt("wickets")}")
                         Text(oversText(selected.optInt("legalBalls"))+" overs · "+(if(selected.optBoolean("complete"))"Complete" else "In progress"))
                     }
                 }
@@ -107,7 +101,7 @@ private fun JSONObject.reportRows(key:String):List<JSONObject> {
                             Column(Modifier.padding(10.dp),verticalArrangement=Arrangement.spacedBy(5.dp)){
                                 Text(player(row.optString("batterOne"))+" & "+player(row.optString("batterTwo")),style=MaterialTheme.typography.titleSmall)
                                 Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.SpaceBetween){
-                                    Text("${row.optInt("runs")} runs · ${row.optInt("legalBalls")} legal balls")
+                                    Text("${row.optInt("runs")} runs · ${row.optInt("legalBalls")} legal balls",Modifier.weight(1f))
                                     Text(if(row.optBoolean("endedByWicket"))"Wicket" else if(selected.optBoolean("complete"))"Innings ended" else "Unbroken",style=MaterialTheme.typography.labelSmall)
                                 }
                                 LinearProgressIndicator(progress={row.optInt("runs").toFloat()/maxRuns},modifier=Modifier.fillMaxWidth())

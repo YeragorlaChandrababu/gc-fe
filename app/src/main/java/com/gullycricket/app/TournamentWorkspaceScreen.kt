@@ -20,32 +20,39 @@ private fun choices(rows:List<JSONObject>)=rows.map{it.getString("id") to it.opt
     var page by androidx.compose.runtime.saveable.rememberSaveable(d?.optString("id")){mutableStateOf("Overview")}
     BackHandler(enabled=!s.busy){vm.tournamentBack()}
     LazyColumn(Modifier.fillMaxSize(),contentPadding=PaddingValues(12.dp),verticalArrangement=Arrangement.spacedBy(8.dp)){
-        item{Row{TextButton(onClick=vm::tournamentBack,enabled=!s.busy){Text("Back")};TextButton(onClick={vm.tournamentRefresh()},enabled=!s.busy){Text("Refresh")}}}
+        item{Heading(when{d==null->"Tournaments";t.attempts!=null->"Fixture history";else->d.getString("name")},
+            if(d==null)w.org.name else human(d.optString("competition_type"))+" · "+human(d.optString("status")),
+            back=vm::tournamentBack,refresh={vm.tournamentRefresh()},enabled=!s.busy){
+                if(d!=null && t.attempts==null)Options("Tournament options",!s.busy,buildList<Pair<String,()->Unit>>{
+                    add("Leaders" to {vm.openInsights("LEADERS",title="Tournament leaders",tournament=d.getString("id"))})
+                    add("Awards" to {vm.openAwards("tournaments",d.getString("id"))})
+                    if(admin)add((if(d.optString("visibility")=="PUBLIC")"Make private" else "Publish tournament") to {action="Visibility"})
+                })
+            }
+        }
         if(d==null){
-            item{Text("Tournaments",style=MaterialTheme.typography.headlineSmall);Text(w.org.name)}
-            if(admin)item{Button(onClick={action="Create"},enabled=!s.busy){Text("New tournament")}}
+            if(admin)item{Actions{Button(onClick={action="Create"},enabled=!s.busy){Text("New tournament")}}}
             if(t.tournaments.isEmpty() && !w.loaded && s.refreshing)item{ListPlaceholder()}
             items(t.tournaments,key={it.getString("id")}){r->OutlinedCard(onClick={vm.tournamentOpen(r.getString("id"))},enabled=!s.busy,modifier=Modifier.fillMaxWidth()){Column(Modifier.padding(12.dp)){
-                Text(r.getString("name"),style=MaterialTheme.typography.titleMedium);Text(human(r.optString("competition_type"))+" · "+human(r.optString("status")));Text(r.optString("season")+" · "+r.optString("format"))
+                Heading(r.getString("name"),r.optString("season")+" · "+r.optString("format")+" · "+human(r.optString("competition_type"))){
+                    StatusTag(r.optString("status"))
+                }
             }}}
             if(t.more)item{TextButton(onClick={vm.tournamentRefresh(true)},enabled=!s.busy){Text("Load more")}}
         }else if(t.attempts!=null){
-            item{Text("Fixture match history",style=MaterialTheme.typography.headlineSmall)}
             items(t.attempts){r->OutlinedCard(onClick={vm.tournamentMatch(r.getString("match_id"))},enabled=!s.busy,modifier=Modifier.fillMaxWidth()){Column(Modifier.padding(12.dp)){
-                Text(human(r.optString("status")));Text(r.optString("scheduled_start"))
+                StatusTag(r.optString("status"));Text(activityTime(r.optString("scheduled_start")))
             }}}
         }else{
             val status=d.getString("status");val type=d.getString("competition_type")
-            item{Text(d.getString("name"),style=MaterialTheme.typography.headlineSmall);Text(human(type)+" · "+human(status));Text(d.optString("format")+" · "+d.optInt("overs")+" overs")}
+            item{Text(d.optString("format")+" · "+d.optInt("overs")+" overs",style=MaterialTheme.typography.labelLarge)}
             val pages=listOf("Overview","Entries","Fixtures")+(if(type!="KNOCKOUT")listOf("Standings")else emptyList())+
                 (if(type in setOf("KNOCKOUT","GROUP_KNOCKOUT"))listOf("Bracket")else emptyList())
             item{Choice("Tournament section",page,pages.map{it to it}){page=it}}
-            item{Row{TextButton(onClick={vm.openInsights("LEADERS",title="Tournament leaders",tournament=d.getString("id"))},enabled=!s.busy){Text("Leaders")};TextButton(onClick={vm.openAwards("tournaments",d.getString("id"))},enabled=!s.busy){Text("Awards")}}}
-            if(admin)item{OutlinedButton(onClick={action="Visibility"},enabled=!s.busy){Text(if(d.optString("visibility")=="PUBLIC")"Make private" else "Publish tournament")}}
-            if(status=="REGISTRATION"){
-                item{Button(onClick={action="Register"},enabled=!s.busy){Text("Register team")}}
-                if(admin)item{OutlinedButton(onClick={action="Generate"},enabled=!s.busy){Text("Generate fixtures")}}
-            }
+            if(status=="REGISTRATION")item{Actions{
+                Button(onClick={action="Register"},enabled=!s.busy){Text("Register team")}
+                if(admin)OutlinedButton(onClick={action="Generate"},enabled=!s.busy){Text("Generate fixtures")}
+            }}
             if(admin && status=="IN_PROGRESS")item{Button(onClick={action=if(type in setOf("KNOCKOUT","GROUP_KNOCKOUT"))"Advance" else "Finish"},enabled=!s.busy){Text(if(type in setOf("KNOCKOUT","GROUP_KNOCKOUT"))"Advance competition" else "Finish league")}}
             when(page){
                 "Overview"->item{Column(verticalArrangement=Arrangement.spacedBy(8.dp)){TournamentOverview(d,t.entries,t.standings,t.teams)}}
@@ -55,7 +62,7 @@ private fun choices(rows:List<JSONObject>)=rows.map{it.getString("id") to it.opt
                 }}
                 "Entries"->items(t.entries){r->OutlinedCard(Modifier.fillMaxWidth()){Column(Modifier.padding(10.dp)){
                     Text(r.optString("name"),style=MaterialTheme.typography.titleMedium);Text("Seed "+r.optInt("seed")+" · Group "+r.optInt("group_number")+" · "+human(r.optString("status")))
-                    if(admin && status=="REGISTRATION" && r.optString("status")=="PENDING")Row{
+                    if(admin && status=="REGISTRATION" && r.optString("status")=="PENDING")Actions{
                         TextButton(onClick={target=r;action="Approve"},enabled=!s.busy){Text("Approve")}
                         TextButton(onClick={target=r;action="Reject"},enabled=!s.busy){Text("Reject")}
                     }
@@ -65,13 +72,13 @@ private fun choices(rows:List<JSONObject>)=rows.map{it.getString("id") to it.opt
                         Text(human(r.optString("phase"))+" · Round "+r.optInt("round_number")+" · Match "+r.optInt("slot"),style=MaterialTheme.typography.labelMedium)
                         Text(r.optString("home_name")+" vs "+r.optString("away_name"),style=MaterialTheme.typography.titleMedium)
                         val state=if(r.isNull("match_status"))"Unscheduled" else human(r.optString("match_status"))
-                        Text(state)
-                        Row{
+                        StatusTag(state)
+                        Actions{
                             if(!r.isNull("current_match_id"))TextButton(onClick={vm.tournamentMatch(r.getString("current_match_id"))},enabled=!s.busy){Text("Open match")}
                             TextButton(onClick={vm.tournamentAttempts(r.getString("id"))},enabled=!s.busy){Text("History")}
-                        }
                         val replay=r.optString("match_status") in setOf("CANCELLED","ABANDONED") || (r.optString("phase")=="KNOCKOUT" && r.optString("outcome")=="TIE")
                         if(admin && status=="IN_PROGRESS" && (r.isNull("current_match_id") || replay))TextButton(onClick={target=r;action="Schedule"},enabled=!s.busy){Text(if(replay)"Replay fixture" else "Schedule fixture")}
+                    }
                     }}}
                     if(t.moreFixtures)item{TextButton(onClick={vm.tournamentRefresh(true)},enabled=!s.busy){Text("Load more fixtures")}}
                 }

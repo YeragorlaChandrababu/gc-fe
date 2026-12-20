@@ -8,6 +8,8 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.ArrowDropDown
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
@@ -18,14 +20,18 @@ private val rootPages=listOf(WorkspacePage.PLAYERS,WorkspacePage.TEAMS,Workspace
 internal fun human(value:String)=value.replace('_',' ').lowercase().replaceFirstChar{it.uppercase()}
 @Composable internal fun Choice(title:String,value:String,choices:List<Pair<String,String>>,onSelect:(String)->Unit){
     var open by remember{mutableStateOf(false)}
-    Column {
-        Text(title,style=MaterialTheme.typography.labelMedium)
-        Box {
-            OutlinedButton(onClick={open=true},modifier=Modifier.fillMaxWidth()){Text(choices.firstOrNull{it.first==value}?.second ?: "Select")}
+    Box {
+        OutlinedButton(onClick={open=true},modifier=Modifier.fillMaxWidth(),shape=MaterialTheme.shapes.medium,
+            contentPadding=PaddingValues(horizontal=14.dp,vertical=8.dp)){
+            Column(Modifier.weight(1f)){
+                Text(title,style=MaterialTheme.typography.labelMedium,color=MaterialTheme.colorScheme.onSurfaceVariant)
+                Text(choices.firstOrNull{it.first==value}?.second ?: "Select",style=MaterialTheme.typography.bodyLarge)
+            }
+            Icon(androidx.compose.material.icons.Icons.Default.ArrowDropDown,null)
+        }
             DropdownMenu(open,{open=false},modifier=Modifier.heightIn(max=320.dp)){
                 choices.forEach{(id,name)->DropdownMenuItem(text={Text(name)},onClick={onSelect(id);open=false})}
             }
-        }
     }
 }
 @Composable private fun EnumChoice(title:String,value:String,choices:List<String>,onSelect:(String)->Unit)=
@@ -42,17 +48,20 @@ internal fun human(value:String)=value.replace('_',' ').lowercase().replaceFirst
     var target by remember{mutableStateOf<JSONObject?>(null)}
     BackHandler(enabled=!s.busy){vm.workspaceBack()}
     LazyColumn(Modifier.fillMaxSize(),contentPadding=PaddingValues(12.dp),verticalArrangement=Arrangement.spacedBy(8.dp)){
-        item{TextButton(onClick=vm::workspaceBack,enabled=!s.busy){Text("Back")}}
         item{
-            Text(w.teamName?:w.org.name,style=MaterialTheme.typography.headlineSmall)
-            Text((w.squadName?.let{it+" · "}?:"")+w.page.title+" · "+human(w.org.role),style=MaterialTheme.typography.bodySmall)
+            Heading(w.teamName?:w.org.name,(w.squadName?.let{it+" · "}?:"")+w.page.title+" · "+human(w.org.role),
+                back=vm::workspaceBack,refresh={vm.refreshWorkspace()},enabled=!s.busy){
+                if(w.page in rootPages)Options("Organization options",!s.busy,buildList<Pair<String,()->Unit>>{
+                    add("Search" to {vm.openInsights("SEARCH",title="Search")})
+                    add("Leaderboards" to {vm.openInsights("LEADERS",title="Leaderboards")})
+                    if(admin)add("Audit log" to {vm.openInsights("AUDIT",title="Organization activity")})
+                })
+            }
         }
         if(w.page in rootPages)item{Row(Modifier.horizontalScroll(rememberScrollState()),horizontalArrangement=Arrangement.spacedBy(6.dp)){
             rootPages.forEach{p->FilterChip(selected=w.page==p,onClick={vm.workspacePage(p)},enabled=!s.busy,label={Text(p.title)})}
         }}
-        if(w.page in rootPages)item{Row(Modifier.horizontalScroll(rememberScrollState())){if(admin)TextButton(onClick={vm.openInsights("AUDIT",title="Organization activity")},enabled=!s.busy){Text("Audit log")};TextButton(onClick={vm.openInsights("LEADERS",title="Leaderboards")},enabled=!s.busy){Text("Leaderboards")};TextButton(onClick={vm.openInsights("SEARCH",title="Search")},enabled=!s.busy){Text("Search")}}}
-        item{Row(horizontalArrangement=Arrangement.spacedBy(8.dp)){
-            TextButton(onClick={vm.refreshWorkspace()},enabled=!s.busy){Text("Refresh")}
+        item{
             val action=when(w.page){
                 WorkspacePage.PLAYERS->if(admin)"New player" else null
                 WorkspacePage.TEAMS->if(admin)"New team" else null
@@ -63,13 +72,27 @@ internal fun human(value:String)=value.replace('_',' ').lowercase().replaceFirst
                 WorkspacePage.SQUAD_PLAYERS->"Edit selection"
                 else->null
             }
-            if(action!=null)Button(onClick={dialog=action},enabled=!s.busy && w.loaded){Text(action)}
-        }}
-        if(w.rows.isEmpty() && w.loaded)item{Text("No records loaded.",color=MaterialTheme.colorScheme.onSurfaceVariant)}
+            if(action!=null)Actions{Button(onClick={dialog=action},enabled=!s.busy && w.loaded){
+                Icon(androidx.compose.material.icons.Icons.Default.Add,null,Modifier.size(18.dp))
+                Spacer(Modifier.width(6.dp));Text(action)
+            }}
+        }
+        if(w.rows.isEmpty() && w.loaded)item{EmptyNotice("No records yet.",R.drawable.gc_club)}
         items(w.rows){r->
             val name=if(w.page==WorkspacePage.CLAIMS)"Claim "+r.optString("id").take(8) else r.optString("display_name",r.optString("name",r.optString("id")))
             OutlinedCard(Modifier.fillMaxWidth()){Column(Modifier.padding(10.dp),verticalArrangement=Arrangement.spacedBy(3.dp)){
-                Text(name,style=MaterialTheme.typography.titleMedium)
+                Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically){
+                    Text(name,Modifier.weight(1f),style=MaterialTheme.typography.titleMedium)
+                    if(w.page in setOf(WorkspacePage.PLAYERS,WorkspacePage.TEAMS,WorkspacePage.VENUES)){
+                        val type=when(w.page){WorkspacePage.PLAYERS->"PLAYER";WorkspacePage.TEAMS->"TEAM";else->"VENUE"}
+                        val id=r.getString("id")
+                        Options("Options for "+name,!s.busy,buildList<Pair<String,()->Unit>>{
+                            if(type!="VENUE")add("Statistics" to {vm.openInsights(type,id,name)})
+                            add("Photo" to {vm.openPhoto(type,id,name)})
+                            if(type=="PLAYER" && !r.optBoolean("claimed"))add("Claim profile" to {target=r;dialog="Claim player"})
+                        })
+                    }
+                }
                 when(w.page){
                     WorkspacePage.PLAYERS,WorkspacePage.TEAMS,WorkspacePage.VENUES->{
                         val type=when(w.page){WorkspacePage.PLAYERS->"PLAYER";WorkspacePage.TEAMS->"TEAM";else->"VENUE"}
@@ -86,20 +109,15 @@ internal fun human(value:String)=value.replace('_',' ').lowercase().replaceFirst
                                 if(r.optString("address").isNotBlank())androidx.compose.foundation.text.selection.SelectionContainer{Text(r.optString("address"),style=MaterialTheme.typography.bodySmall)}
                             }
                         }
-                        Row(Modifier.horizontalScroll(rememberScrollState())){
-                            if(type!="VENUE")TextButton(onClick={vm.openInsights(type,id,name)},enabled=!s.busy){Text("Statistics")}
-                            if(type=="TEAM"){
-                                TextButton(onClick={vm.workspaceTeam(id,name,WorkspacePage.ROSTER)},enabled=!s.busy){Text("Roster")}
-                                TextButton(onClick={vm.workspaceTeam(id,name,WorkspacePage.SQUADS)},enabled=!s.busy){Text("Squads")}
-                            }
-                            TextButton(onClick={vm.openPhoto(type,id,name)},enabled=!s.busy){Text("Photo")}
-                            if(type=="PLAYER" && !r.optBoolean("claimed"))TextButton(onClick={target=r;dialog="Claim player"},enabled=!s.busy){Text("Claim profile")}
+                        if(type=="TEAM")Actions{
+                            TextButton(onClick={vm.workspaceTeam(id,name,WorkspacePage.ROSTER)},enabled=!s.busy){Text("Roster")}
+                            TextButton(onClick={vm.workspaceTeam(id,name,WorkspacePage.SQUADS)},enabled=!s.busy){Text("Squads")}
                         }
                     }
                     WorkspacePage.MEMBERS->Text(human(r.optString("role")))
                     WorkspacePage.CLAIMS->{
                         Text(human(r.optString("status")));Text("Player: "+r.optString("player_id"),style=MaterialTheme.typography.bodySmall)
-                        if(admin && r.optString("status")=="PENDING")Row{
+                        if(admin && r.optString("status")=="PENDING")Actions{
                             TextButton(onClick={target=r;dialog="Approve claim"},enabled=!s.busy){Text("Approve")}
                             TextButton(onClick={target=r;dialog="Reject claim"},enabled=!s.busy){Text("Reject")}
                         }
@@ -107,7 +125,7 @@ internal fun human(value:String)=value.replace('_',' ').lowercase().replaceFirst
                     WorkspacePage.ROSTER->{
                         val active=r.isNull("left_at")
                         Text("Jersey "+if(r.isNull("jersey_number"))"—" else r.optString("jersey_number"))
-                        Text(if(active)"Active" else "Former member")
+                        StatusTag(if(active)"Active" else "Former member")
                         if(active && admin)TextButton(onClick={target=r;dialog="Remove player"},enabled=!s.busy){Text("End membership")}
                     }
                     WorkspacePage.SQUADS->{Text(r.optString("season"));TextButton(onClick={vm.workspaceSquad(r.getString("id"),name)},enabled=!s.busy){Text("View players")}}
