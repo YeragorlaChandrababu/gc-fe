@@ -1,6 +1,9 @@
 <resources>
     <color name="gc_evergreen">#031B16</color>
     <style name="GullyLaunch" parent="Theme.SplashScreen">
+        <item name="android:statusBarColor">@color/gc_evergreen</item>
+        <item name="android:navigationBarColor">@color/gc_evergreen</item>
+        <item name="android:windowLightStatusBar">false</item>
         <item name="windowSplashScreenBackground">@color/gc_evergreen</item>
         <item name="windowSplashScreenAnimatedIcon">@drawable/gc_start</item>
         <item name="postSplashScreenTheme">@android:style/Theme.Material.Light.NoActionBar</item>

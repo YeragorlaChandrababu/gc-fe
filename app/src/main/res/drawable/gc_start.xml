@@ -1,5 +1,8 @@
-<layer-list xmlns:android="http://schemas.android.com/apk/res/android">
-    <item android:width="288dp" android:height="288dp" android:gravity="center">
-        <inset android:inset="19%" android:drawable="@drawable/gc_logo"/>
-    </item>
-</layer-list>
+<!-- Android can supply a smaller icon view than the nominal 288dp canvas.
+     Keep the emblem inside the central two thirds at every density. -->
+<inset xmlns:android="http://schemas.android.com/apk/res/android"
+    android:inset="21%">
+    <bitmap android:src="@drawable/gc_logo"
+        android:gravity="fill"
+        android:filter="true"/>
+</inset>

@@ -46,10 +46,10 @@ class MainActivity:ComponentActivity() {
                 animation.addUpdateListener { frame ->
                     val t=frame.animatedFraction
                     val wave=kotlin.math.sin(t*Math.PI).toFloat()
-                    val scale=1f+0.09f*wave
+                    val scale=1f+0.045f*wave
                     icon.scaleX=scale
                     icon.scaleY=scale
-                    icon.translationY=-icon.height*0.055f*wave
+                    icon.translationY=-icon.height*0.022f*wave
                     icon.rotation=-9f*kotlin.math.sin(t*2*Math.PI).toFloat()*(1f-t)
                     screen.view.alpha=((1f-t)/0.34f).coerceIn(0f,1f)
                 }
