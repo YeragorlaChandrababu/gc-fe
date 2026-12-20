@@ -34,7 +34,7 @@ android {
             versionNameSuffix = "-public-test"
             resValue("string", "public_test_name", "Gully Cricket Public Test")
             manifestPlaceholders["appLabel"] = "@string/public_test_name"
-            buildConfigField("String", "API_URL", "\"https://home-server.tailba779a.ts.net:8443\"")
+            buildConfigField("String", "API_URL", "\"https://home-server.tailba779a.ts.net:10000\"")
         }
     }
     buildFeatures { compose = true; buildConfig = true }
