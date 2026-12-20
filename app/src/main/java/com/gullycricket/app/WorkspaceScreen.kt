@@ -1,6 +1,7 @@
 package com.gullycricket.app
 
 import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.layout.*
@@ -16,7 +17,7 @@ import androidx.compose.ui.unit.dp
 import org.json.JSONObject
 import org.json.JSONArray
 
-private val rootPages=listOf(WorkspacePage.PLAYERS,WorkspacePage.TEAMS,WorkspacePage.VENUES,WorkspacePage.MEMBERS,WorkspacePage.CLAIMS,WorkspacePage.MATCHES,WorkspacePage.TOURNAMENTS)
+internal val rootPages=listOf(WorkspacePage.PLAYERS,WorkspacePage.TEAMS,WorkspacePage.VENUES,WorkspacePage.MEMBERS,WorkspacePage.CLAIMS,WorkspacePage.MATCHES,WorkspacePage.TOURNAMENTS)
 internal fun human(value:String)=value.replace('_',' ').lowercase().replaceFirstChar{it.uppercase()}
 @Composable internal fun Choice(title:String,value:String,choices:List<Pair<String,String>>,onSelect:(String)->Unit){
     var open by remember{mutableStateOf(false)}
@@ -44,6 +45,14 @@ internal fun human(value:String)=value.replace('_',' ').lowercase().replaceFirst
     if(w.page==WorkspacePage.MATCHES){MatchManagementScreen(vm,s,scheduling);return}
     if(w.page==WorkspacePage.TOURNAMENTS){TournamentWorkspaceScreen(vm,s);return}
     val admin=w.org.role in setOf("OWNER","ADMIN")
+    var filter by remember(w.org.id,w.page){mutableStateOf("")}
+    val field=when(w.page){
+        WorkspacePage.MEMBERS->"role"
+        WorkspacePage.CLAIMS->"status"
+        WorkspacePage.PLAYERS->"playing_role"
+        WorkspacePage.VENUES->"surface"
+        else->null
+    }
     var dialog by remember(w.org.id,w.page,w.teamId,w.squadId){mutableStateOf<String?>(null)}
     var target by remember{mutableStateOf<JSONObject?>(null)}
     BackHandler(enabled=!s.busy){vm.workspaceBack()}
@@ -58,11 +67,8 @@ internal fun human(value:String)=value.replace('_',' ').lowercase().replaceFirst
                 })
             }
         }
-        if(w.page in rootPages)item{Row(Modifier.horizontalScroll(rememberScrollState()),horizontalArrangement=Arrangement.spacedBy(6.dp)){
-            rootPages.forEach{p->FilterChip(selected=w.page==p,onClick={vm.workspacePage(p)},enabled=!s.busy,label={Text(p.title)})}
-        }}
-        item{
-            val action=when(w.page){
+        if(w.page in rootPages)item{ClubTabs(vm,w,s.busy)}
+        val action=when(w.page){
                 WorkspacePage.PLAYERS->if(admin)"New player" else null
                 WorkspacePage.TEAMS->if(admin)"New team" else null
                 WorkspacePage.VENUES->if(admin)"New venue" else null
@@ -72,79 +78,87 @@ internal fun human(value:String)=value.replace('_',' ').lowercase().replaceFirst
                 WorkspacePage.SQUAD_PLAYERS->"Edit selection"
                 else->null
             }
-            if(action!=null)Actions{Button(onClick={dialog=action},enabled=!s.busy && w.loaded){
-                Icon(androidx.compose.material.icons.Icons.Default.Add,null,Modifier.size(18.dp))
-                Spacer(Modifier.width(6.dp));Text(action)
-            }}
-        }
-        if(w.rows.isEmpty() && w.loaded)item{EmptyNotice("No records yet.",R.drawable.gc_club)}
-        items(w.rows){r->
-            val name=if(w.page==WorkspacePage.CLAIMS)"Claim "+r.optString("id").take(8) else r.optString("display_name",r.optString("name",r.optString("id")))
-            OutlinedCard(Modifier.fillMaxWidth()){Column(Modifier.padding(10.dp),verticalArrangement=Arrangement.spacedBy(3.dp)){
-                Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically){
-                    Text(name,Modifier.weight(1f),style=MaterialTheme.typography.titleMedium)
-                    if(w.page in setOf(WorkspacePage.PLAYERS,WorkspacePage.TEAMS,WorkspacePage.VENUES)){
-                        val type=when(w.page){WorkspacePage.PLAYERS->"PLAYER";WorkspacePage.TEAMS->"TEAM";else->"VENUE"}
-                        val id=r.getString("id")
-                        Options("Options for "+name,!s.busy,buildList<Pair<String,()->Unit>>{
-                            if(type!="VENUE")add("Statistics" to {vm.openInsights(type,id,name)})
-                            add("Photo" to {vm.openPhoto(type,id,name)})
-                            if(type=="PLAYER" && !r.optBoolean("claimed"))add("Claim profile" to {target=r;dialog="Claim player"})
-                        })
+        item{Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically){
+            if(field!=null && w.rows.map{it.optString(field)}.distinct().size>1 || filter.isNotBlank()){
+                Box(Modifier.weight(1f)){DirectoryFilter(w.rows,field.orEmpty(),filter){filter=it}}
+            }else Text(w.rows.size.toString()+(if(w.more)"+" else "")+" "+w.page.title.lowercase(),Modifier.weight(1f),style=MaterialTheme.typography.labelLarge)
+            if(action!=null)FilledTonalButton(onClick={target=null;dialog=action},enabled=!s.busy && w.loaded){
+                Icon(androidx.compose.material.icons.Icons.Default.Add,null,Modifier.size(18.dp));Text(action)
+            }
+        }}
+        if(w.rows.isEmpty() && w.loaded)item{EmptyNotice("No "+w.page.title.lowercase()+" yet.",R.drawable.gc_club)}
+        items(w.rows.filter{filter.isEmpty() || it.optString(field.orEmpty())==filter}){r->
+            val type=when(w.page){WorkspacePage.PLAYERS->"PLAYER";WorkspacePage.TEAMS->"TEAM";WorkspacePage.VENUES->"VENUE";else->""}
+            val id=r.optString("id")
+            val name=if(w.page==WorkspacePage.CLAIMS)r.optString("player_name","Player "+r.optString("player_id").take(8))
+                else r.optString("display_name",r.optString("name","Member"))
+            Card(Modifier.fillMaxWidth(),colors=CardDefaults.cardColors(containerColor=MaterialTheme.colorScheme.surfaceContainerLow)){
+                Row(Modifier.fillMaxWidth().padding(horizontal=10.dp,vertical=8.dp),horizontalArrangement=Arrangement.spacedBy(10.dp),verticalAlignment=Alignment.CenterVertically){
+                    if(type.isNotEmpty())DirectoryPhoto(vm,s.account?.id.orEmpty(),w.org.id,type,r,name)
+                    Column(Modifier.weight(1f),verticalArrangement=Arrangement.spacedBy(2.dp)){
+                        Text(name,style=MaterialTheme.typography.titleMedium)
+                        val info=when(w.page){
+                            WorkspacePage.PLAYERS->listOf(human(r.optString("playing_role")),if(r.optBoolean("mine"))"Your profile" else if(r.optBoolean("claimed"))"Claimed" else "Unclaimed").joinToString(" · ")
+                            WorkspacePage.TEAMS->if(r.has("roster_count"))r.optInt("roster_count").toString()+" active players" else "Team"
+                            WorkspacePage.VENUES->human(r.optString("surface"))+" surface"
+                            WorkspacePage.MEMBERS->listOfNotNull(r.optString("username").takeIf{it.isNotBlank()}?.let{"@"+it},"Joined "+activityTime(r.optString("joined_at"))).joinToString(" · ")
+                            WorkspacePage.CLAIMS->"Requested by "+r.optString("claimant_name","Member")+" · "+activityTime(r.optString("requested_at"))
+                            WorkspacePage.ROSTER->(if(r.isNull("left_at"))"Active" else "Former member")+(if(r.isNull("jersey_number"))"" else " · #"+r.optString("jersey_number"))
+                            WorkspacePage.SQUADS->r.optString("season")
+                            else->"Selected"
+                        }
+                        Text(info,style=MaterialTheme.typography.labelMedium,color=MaterialTheme.colorScheme.primary)
+                        val detail=when(type){
+                            "PLAYER"->listOf("batting_style","bowling_style").map{r.optString(it)}.filter{it.isNotBlank() && it!="UNSPECIFIED"}.joinToString(" · "){human(it)}
+                            "TEAM"->r.optString("description")
+                            "VENUE"->r.optString("address")
+                            else->if(!r.isNull("reviewed_at"))"Reviewed "+activityTime(r.optString("reviewed_at")) else ""
+                        }
+                        if(detail.isNotBlank())androidx.compose.foundation.text.selection.SelectionContainer{
+                            Text(detail,style=MaterialTheme.typography.bodySmall,color=MaterialTheme.colorScheme.onSurfaceVariant)
+                        }
                     }
+                    if(type.isNotEmpty())Options("Options for "+name,!s.busy,buildList<Pair<String,()->Unit>>{
+                        if(admin)add("Edit "+type.lowercase() to {target=r;dialog="Edit "+type.lowercase()})
+                        if(type!="VENUE")add("Statistics" to {vm.openInsights(type,id,name)})
+                        add("Photo" to {vm.openPhoto(type,id,name)})
+                        if(type=="PLAYER" && !r.optBoolean("claimed"))add("Claim profile" to {target=r;dialog="Claim player"})
+                    })
+                    if(w.page==WorkspacePage.MEMBERS){
+                        StatusTag(r.optString("role"))
+                        if(w.org.role=="OWNER" && r.optString("role")!="OWNER")
+                            Options("Member options",!s.busy,listOf("Change role" to {target=r;dialog="Change role"}))
+                    }
+                    if(w.page==WorkspacePage.CLAIMS)StatusTag(r.optString("status"))
+                    if(w.page==WorkspacePage.ROSTER && r.isNull("left_at") && admin)
+                        Options("Roster options",!s.busy,listOf("End membership" to {target=r;dialog="Remove player"}))
+                    if(w.page==WorkspacePage.SQUADS)TextButton(onClick={vm.workspaceSquad(id,name)},enabled=!s.busy){Text("Players")}
                 }
-                when(w.page){
-                    WorkspacePage.PLAYERS,WorkspacePage.TEAMS,WorkspacePage.VENUES->{
-                        val type=when(w.page){WorkspacePage.PLAYERS->"PLAYER";WorkspacePage.TEAMS->"TEAM";else->"VENUE"}
-                        val id=r.getString("id")
-                        when(type){
-                            "PLAYER"->{
-                                Text(human(r.optString("playing_role"))+" · "+(if(r.optBoolean("claimed"))"Claimed" else "Unclaimed"),style=MaterialTheme.typography.labelMedium,color=MaterialTheme.colorScheme.primary)
-                                Text("Batting · "+human(r.optString("batting_style")),style=MaterialTheme.typography.bodySmall)
-                                Text("Bowling · "+human(r.optString("bowling_style")),style=MaterialTheme.typography.bodySmall)
-                            }
-                            "TEAM"->if(r.optString("description").isNotBlank())Text(r.optString("description"),style=MaterialTheme.typography.bodySmall)
-                            else->{
-                                Text("Surface · "+human(r.optString("surface")),style=MaterialTheme.typography.labelMedium)
-                                if(r.optString("address").isNotBlank())androidx.compose.foundation.text.selection.SelectionContainer{Text(r.optString("address"),style=MaterialTheme.typography.bodySmall)}
-                            }
-                        }
-                        if(type=="TEAM")Actions{
-                            TextButton(onClick={vm.workspaceTeam(id,name,WorkspacePage.ROSTER)},enabled=!s.busy){Text("Roster")}
-                            TextButton(onClick={vm.workspaceTeam(id,name,WorkspacePage.SQUADS)},enabled=!s.busy){Text("Squads")}
-                        }
-                    }
-                    WorkspacePage.MEMBERS->Text(human(r.optString("role")))
-                    WorkspacePage.CLAIMS->{
-                        Text(human(r.optString("status")));Text("Player: "+r.optString("player_id"),style=MaterialTheme.typography.bodySmall)
-                        if(admin && r.optString("status")=="PENDING")Actions{
-                            TextButton(onClick={target=r;dialog="Approve claim"},enabled=!s.busy){Text("Approve")}
-                            TextButton(onClick={target=r;dialog="Reject claim"},enabled=!s.busy){Text("Reject")}
-                        }
-                    }
-                    WorkspacePage.ROSTER->{
-                        val active=r.isNull("left_at")
-                        Text("Jersey "+if(r.isNull("jersey_number"))"—" else r.optString("jersey_number"))
-                        StatusTag(if(active)"Active" else "Former member")
-                        if(active && admin)TextButton(onClick={target=r;dialog="Remove player"},enabled=!s.busy){Text("End membership")}
-                    }
-                    WorkspacePage.SQUADS->{Text(r.optString("season"));TextButton(onClick={vm.workspaceSquad(r.getString("id"),name)},enabled=!s.busy){Text("View players")}}
-                    WorkspacePage.SQUAD_PLAYERS,WorkspacePage.MATCHES,WorkspacePage.TOURNAMENTS->Unit
+                if(type=="TEAM")Actions{
+                    TextButton(onClick={vm.workspaceTeam(id,name,WorkspacePage.ROSTER)},enabled=!s.busy){Text("Roster")}
+                    TextButton(onClick={vm.workspaceTeam(id,name,WorkspacePage.SQUADS)},enabled=!s.busy){Text("Squads")}
                 }
-            }}
+                if(w.page==WorkspacePage.CLAIMS && admin && r.optString("status")=="PENDING" && r.optString("claimant_id")!=s.account?.id)Actions{
+                    TextButton(onClick={target=r;dialog="Reject claim"},enabled=!s.busy){Text("Reject")}
+                    FilledTonalButton(onClick={target=r;dialog="Approve claim"},enabled=!s.busy){Text("Approve")}
+                }
+            }
         }
         if(!w.loaded && s.refreshing)item{ListPlaceholder()}
         if(w.more)item{OutlinedButton(onClick={vm.refreshWorkspace(true)},enabled=!s.busy){Text("Load more")}}
     }
     dialog?.let{action->WorkspaceDialog(action,w,target,{dialog=null;target=null},vm)}
 }
-@Composable private fun WorkspaceDialog(action:String,w:Workspace,target:JSONObject?,dismiss:()->Unit,vm:CricketViewModel){
-    var name by remember(action){mutableStateOf("")}
-    var desc by remember(action){mutableStateOf("")}
-    var bat by remember(action){mutableStateOf("UNSPECIFIED")}
-    var bowl by remember(action){mutableStateOf("UNSPECIFIED")}
-    var role by remember(action){mutableStateOf(if(action=="Invite member")"MEMBER" else "UNSPECIFIED")}
-    var surface by remember(action){mutableStateOf("UNSPECIFIED")}
+@Composable private fun WorkspaceDialog(title:String,w:Workspace,target:JSONObject?,dismiss:()->Unit,vm:CricketViewModel){
+    val editing=title in listOf("Edit player","Edit team","Edit venue")
+    val action=if(editing)title.replaceFirst("Edit","New") else title
+    val source=target.takeIf{editing || title=="Change role"}
+    var name by remember(action){mutableStateOf(source?.let{it.optString("display_name",it.optString("name"))}.orEmpty())}
+    var desc by remember(action){mutableStateOf(source?.optString(if(action=="New venue")"address" else "description").orEmpty())}
+    var bat by remember(action){mutableStateOf(source?.optString("batting_style")?:"UNSPECIFIED")}
+    var bowl by remember(action){mutableStateOf(source?.optString("bowling_style")?:"UNSPECIFIED")}
+    var role by remember(action){mutableStateOf(if(action=="Invite member")"MEMBER" else source?.optString(if(action=="Change role")"role" else "playing_role")?:"UNSPECIFIED")}
+    var surface by remember(action){mutableStateOf(source?.optString("surface")?:"UNSPECIFIED")}
     var player by remember(action){mutableStateOf("")}
     var jersey by remember(action){mutableStateOf("")}
     var selected by remember(action){mutableStateOf(w.rows.map{it.optString("id")}.toSet())}
@@ -157,8 +171,8 @@ internal fun human(value:String)=value.replace('_',' ').lowercase().replaceFirst
         "Edit selection"->selected.size<=40 && selected.all{id->selectable.any{it.first==id}}
         else->target!=null
     }
-    AlertDialog(onDismissRequest=dismiss,title={Text(action)},text={
-        Column(Modifier.heightIn(max=420.dp),verticalArrangement=Arrangement.spacedBy(6.dp)){
+    AlertDialog(onDismissRequest=dismiss,title={Text(title)},text={
+        Column(Modifier.heightIn(max=420.dp).verticalScroll(rememberScrollState()),verticalArrangement=Arrangement.spacedBy(6.dp)){
             when(action){
                 "New player"->{
                     CompactField(name,{name=it},"Player name")
@@ -171,6 +185,7 @@ internal fun human(value:String)=value.replace('_',' ').lowercase().replaceFirst
                     CompactField(desc,{desc=it},when(action){"New venue"->"Address";"New squad"->"Season";else->"Description"})
                     if(action=="New venue")EnumChoice("Surface",surface,listOf("TURF","MATTING","CONCRETE","ARTIFICIAL","OTHER","UNSPECIFIED")){surface=it}
                 }
+                "Change role"->{Text(name);EnumChoice("Role",role,listOf("MEMBER","ADMIN")){role=it}}
                 "Invite member"->{CompactField(name,{name=it},"Account UUID");EnumChoice("Role",role,if(w.org.role=="OWNER")listOf("MEMBER","ADMIN") else listOf("MEMBER")){role=it}}
                 "Add player"->{Choice("Player",player,selectable){player=it};CompactField(jersey,{jersey=it},"Jersey number (optional)")}
                 "Edit selection"->{
@@ -188,11 +203,13 @@ internal fun human(value:String)=value.replace('_',' ').lowercase().replaceFirst
         }
     },confirmButton={Button(enabled=valid,onClick={
         val body=JSONObject()
+        fun saveRecord(data:JSONObject)=vm.workspaceWrite(if(editing)"edit" else "create",data,source?.optString("id"))
         when(action){
-            "New player"->vm.workspaceWrite("create",body.put("displayName",name.trim()).put("battingStyle",bat).put("bowlingStyle",bowl).put("playingRole",role))
-            "New team"->vm.workspaceWrite("create",body.put("name",name.trim()).put("description",desc))
-            "New venue"->vm.workspaceWrite("create",body.put("name",name.trim()).put("address",desc).put("surface",surface))
+            "New player"->saveRecord(body.put("displayName",name.trim()).put("battingStyle",bat).put("bowlingStyle",bowl).put("playingRole",role))
+            "New team"->saveRecord(body.put("name",name.trim()).put("description",desc))
+            "New venue"->saveRecord(body.put("name",name.trim()).put("address",desc).put("surface",surface))
             "New squad"->vm.workspaceWrite("create",body.put("name",name.trim()).put("season",desc))
+            "Change role"->vm.workspaceWrite("role",body.put("role",role),requireNotNull(target).getString("user_id"))
             "Invite member"->vm.workspaceWrite("invite",body.put("userId",safeId(name.trim())).put("role",role))
             "Add player"->vm.workspaceWrite("create",body.put("playerId",player).put("jerseyNumber",jersey.toIntOrNull()?:JSONObject.NULL))
             "Edit selection"->vm.workspaceWrite("selection",body.put("playerIds",JSONArray(selected.toList())))
@@ -201,4 +218,14 @@ internal fun human(value:String)=value.replace('_',' ').lowercase().replaceFirst
             "Remove player"->vm.workspaceWrite("remove",body,requireNotNull(target).getString("id"))
         };dismiss()
     }){Text("Confirm")}},dismissButton={TextButton(onClick=dismiss){Text("Cancel")}})
+}
+
+@Composable internal fun ClubTabs(vm:CricketViewModel,w:Workspace,busy:Boolean){
+    val scroll=rememberScrollState()
+    LaunchedEffect(w.page,scroll.maxValue){
+        if(scroll.maxValue!=Int.MAX_VALUE)scroll.scrollTo(scroll.maxValue*rootPages.indexOf(w.page).coerceAtLeast(0)/rootPages.lastIndex)
+    }
+    Row(Modifier.horizontalScroll(scroll),horizontalArrangement=Arrangement.spacedBy(6.dp)){
+        rootPages.forEach{p->FilterChip(selected=w.page==p,onClick={vm.workspacePage(p)},enabled=!busy,label={Text(p.title)})}
+    }
 }

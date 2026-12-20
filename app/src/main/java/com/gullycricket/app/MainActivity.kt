@@ -368,12 +368,13 @@ private enum class Tab(val label:String) { MATCHES("Matches"),TOURNAMENTS("Event
             items(s.organizations,key={it.id}){o->
                 Card(onClick={vm.openOrganization(o)},enabled=!s.busy,modifier=Modifier.fillMaxWidth(),
                     colors=CardDefaults.cardColors(containerColor=MaterialTheme.colorScheme.surfaceContainerLow)){
-                    Row(Modifier.fillMaxWidth().padding(14.dp),verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(10.dp)){
+                    Row(Modifier.fillMaxWidth().padding(10.dp),verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(10.dp)){
                         Surface(shape=MaterialTheme.shapes.medium,color=MaterialTheme.colorScheme.primaryContainer){
                             Box(Modifier.size(42.dp),contentAlignment=Alignment.Center){Mark(R.drawable.gc_club)}
                         }
                         Column(Modifier.weight(1f)){
                             Text(o.name,style=MaterialTheme.typography.titleMedium)
+                            if(o.description.isNotBlank())Text(o.description,maxLines=2,overflow=androidx.compose.ui.text.style.TextOverflow.Ellipsis,style=MaterialTheme.typography.bodySmall)
                             Text(human(o.kind),style=MaterialTheme.typography.bodySmall,color=MaterialTheme.colorScheme.onSurfaceVariant)
                         }
                         StatusTag(o.role)

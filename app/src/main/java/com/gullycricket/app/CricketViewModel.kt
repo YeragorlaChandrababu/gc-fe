@@ -21,7 +21,7 @@ import kotlinx.coroutines.flow.collect
 import org.json.JSONObject
 import org.json.JSONArray
 
-data class Organization(val id:String,val name:String,val role:String,val kind:String)
+data class Organization(val id:String,val name:String,val role:String,val kind:String,val description:String="")
 data class Account(val name:String,val email:String,val username:String,val theme:String,val id:String,val bio:String)
 data class CricketState(val busy:Boolean=false,val refreshing:Boolean=false,val manual:Boolean=false,val offline:Boolean=false,val loadedLists:Set<String> = emptySet(),val saving:String?=null,val pendingTeams:Set<Boolean> = emptySet(),val syncingMatch:String?=null,val account:Account?=null,val restoring:Boolean=true,
     val message:String?=null,val error:String?=null,val matches:List<PublicMatch> = emptyList(),
@@ -38,6 +38,7 @@ class CricketViewModel(app:Application):AndroidViewModel(app) {
     private val mutable=MutableStateFlow(CricketState(theme=prefs.getString("theme","SYSTEM")?:"SYSTEM"))
     private val squadJobs=mutableMapOf<Boolean,kotlinx.coroutines.Job>()
     val state=mutable.asStateFlow()
+    private val previews=android.util.LruCache<String,android.graphics.Bitmap>(48)
     init {
         scoring.periodic()
         viewModelScope.launch {
@@ -107,6 +108,7 @@ class CricketViewModel(app:Application):AndroidViewModel(app) {
     private val clubCache=linkedMapOf<String,ClubPage>()
     private data class ClubPage(val workspace:Workspace,val matches:MatchWorkspace?,val events:TournamentWorkspace?,val time:Long)
     private fun clearPrivate(){
+        previews.evictAll()
         cancelSquads()
         clubCache.clear()
         loadedAt.clear()
@@ -194,7 +196,7 @@ class CricketViewModel(app:Application):AndroidViewModel(app) {
     private suspend fun loadOrganizations() {
         val list=JSONArray(api.authorized("organizations"))
         loadedAt["clubs"]=System.currentTimeMillis()
-        mutable.update{it.copy(organizations=(0 until list.length()).map{i->val o=list.getJSONObject(i);Organization(o.getString("id"),o.getString("name"),o.getString("role"),o.getString("kind"))})}
+        mutable.update{it.copy(organizations=(0 until list.length()).map{i->val o=list.getJSONObject(i);Organization(o.getString("id"),o.getString("name"),o.getString("role"),o.getString("kind"),o.optString("description"))})}
     }
     fun login(identifier:String,password:String)=save("login"){
         api.login(identifier.trim(),password);loadAccount();loadOrganizations()
@@ -381,10 +383,11 @@ class CricketViewModel(app:Application):AndroidViewModel(app) {
             "claim"->base+"/players/"+safeId(requireNotNull(id))+"/claims"
             "review"->base+"/player-claims/"+safeId(requireNotNull(id))+"/review"
             "invite"->base+"/invitations"
-            "remove"->workspacePath(w)+"/"+safeId(requireNotNull(id))
+            "role"->base+"/members/"+safeId(requireNotNull(id))+"/role"
+            "edit","remove"->workspacePath(w)+"/"+safeId(requireNotNull(id))
             else->workspacePath(w)
         }
-        val method=when(action){"remove"->"DELETE";"selection"->"PUT";else->"POST"}
+        val method=when(action){"remove"->"DELETE";"edit","role","selection"->"PUT";else->"POST"}
         api.authorized(path,method,if(method=="DELETE")null else body)
         clubCache.clear()
         loadWorkspace(w)
@@ -988,19 +991,46 @@ class CricketViewModel(app:Application):AndroidViewModel(app) {
             require(type in setOf("PLAYER","TEAM","VENUE"))
             "organizations/"+safeId(requireNotNull(s.workspace).org.id)+"/photos/"+type+"/"+safeId(requireNotNull(id))
         }
-        if(type=="VENUE"){
-            val panel=PhotoPanel(a.id,path,title,null,s.workspace?.org?.role in setOf("OWNER","ADMIN"),loading=true)
-            mutable.update{it.copy(photo=panel)}
-            readVenuePhoto(panel)
-            return@run
-        }
-        val bytes=if(type=="SELF"){
-            if(!s.extras.portraitChecked && s.extras.portrait==null)loadPortrait(false)
-            mutable.value.extras.portrait
-        }else api.photo(a.id,path)
-        mutable.update{it.copy(photo=PhotoPanel(a.id,path,title,bytes,type=="SELF" || s.workspace?.org?.role in setOf("OWNER","ADMIN") || type=="PLAYER"))}
+        val own=type=="PLAYER" && s.workspace?.rows?.any{it.optString("id")==id && it.optBoolean("mine")}==true
+        val edit=type=="SELF" || own || s.workspace?.org?.role in setOf("OWNER","ADMIN")
+        val cached=type=="SELF" && s.extras.portraitChecked
+        val panel=PhotoPanel(a.id,path,title,if(cached)s.extras.portrait else null,edit,loading=!cached)
+        mutable.update{it.copy(photo=panel)}
+        if(!cached)readPhoto(panel)
     }
-    private suspend fun readVenuePhoto(panel:PhotoPanel){
+    suspend fun thumbnail(account:String,path:String,version:String):android.graphics.Bitmap? {
+        val key="$account/$path/$version"
+        previews.get(key)?.let{return it}
+        kotlinx.coroutines.delay(130)
+        return try{
+            val data=api.preview(account,path)?:return null
+            val bitmap=kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Default){
+                val bounds=android.graphics.BitmapFactory.Options().apply{inJustDecodeBounds=true}
+                android.graphics.BitmapFactory.decodeByteArray(data,0,data.size,bounds)
+                if(bounds.outWidth !in 1..1024 || bounds.outHeight !in 1..1024)return@withContext null
+                bounds.inJustDecodeBounds=false
+                while(maxOf(bounds.outHeight,bounds.outWidth)/bounds.inSampleSize.coerceAtLeast(1)>256)
+                    bounds.inSampleSize=bounds.inSampleSize.coerceAtLeast(1)*2
+                android.graphics.BitmapFactory.decodeByteArray(data,0,data.size,bounds)
+            }?:return null
+            if(mutable.value.account?.id!=account)return null
+            previews.put(key,bitmap)
+            bitmap
+        }catch(e:CancellationException){throw e}
+        catch(e:Exception){Diagnostics.failure(Area.MEDIA,e);null}
+    }
+    private fun photoChanged(path:String,available:Boolean){
+        if(path=="users/me/photo")return
+        clubCache.clear()
+        val id=path.substringAfterLast("/")
+        mutable.update{state->
+            val w=state.workspace?:return@update state
+            state.copy(workspace=w.copy(rows=w.rows.map{row->
+                if(row.optString("id")!=id)row else JSONObject(row.toString()).put("photo_version",if(available)System.nanoTime().toString() else JSONObject.NULL)
+            }))
+        }
+    }
+    private suspend fun readPhoto(panel:PhotoPanel){
         try{
             val data=api.photo(panel.account,panel.path)
             mutable.update{if(it.photo===panel)it.copy(photo=panel.copy(bytes=data,loading=false)) else it}
@@ -1014,12 +1044,12 @@ class CricketViewModel(app:Application):AndroidViewModel(app) {
             mutable.update{if(it.photo===panel)it.copy(photo=panel.copy(loading=false,failed=true)) else it}
         }
     }
-    fun retryVenuePhoto()=refresh {
+    fun retryPhoto()=refresh {
         val previous=mutable.value.photo?:return@refresh
         if(!previous.failed || previous.account!=mutable.value.account?.id)return@refresh
         val panel=previous.copy(loading=true,failed=false)
         mutable.update{it.copy(photo=panel)}
-        readVenuePhoto(panel)
+        readPhoto(panel)
     }
     fun uploadPhoto(uri:android.net.Uri)=run{
         val p=mutable.value.photo?:return@run
@@ -1029,12 +1059,14 @@ class CricketViewModel(app:Application):AndroidViewModel(app) {
             prepareUpload(resolver,uri)
         }
         val updated=api.photo(p.account,p.path,"PUT",input.first,input.second) ?: api.photo(p.account,p.path)
+        photoChanged(p.path,updated!=null)
         mutable.update{it.copy(photo=p.copy(bytes=updated,failed=false,loading=false),extras=if(p.path=="users/me/photo")it.extras.copy(portrait=updated,portraitChecked=true) else it.extras,message="Photo saved.")}
     }
     fun removePhoto()=run{
         val p=mutable.value.photo?:return@run
         require(mutable.value.account?.id==p.account && p.canEdit)
         api.photo(p.account,p.path,"DELETE")
+        photoChanged(p.path,false)
         mutable.update{it.copy(photo=p.copy(bytes=null),extras=if(p.path=="users/me/photo")it.extras.copy(portrait=null,portraitChecked=true) else it.extras,message="Photo removed.")}
     }
     fun closePhoto(){cancelRefresh();mutable.update{it.copy(photo=null)}}

@@ -232,6 +232,28 @@ class ApiClient(private val origin:String,private val sessions:SessionStorage) {
             awaitClose{socket.cancel()}
         })
     }
+    // List images never hold the session mutex or trigger concurrent token rotations.
+    private val previewIo=Dispatchers.IO.limitedParallelism(2)
+    suspend fun preview(account:String,path:String):ByteArray?=withContext(previewIo){
+        require(path.matches(Regex("organizations/[0-9a-f-]{36}/photos/(PLAYER|TEAM|VENUE)/[0-9a-f-]{36}")))
+        val session=sessions.read()?:return@withContext null
+        val profile=JSONObject(session.profile?:return@withContext null)
+        if(profile.optString("id")!=account)return@withContext null
+        val endpoint=if(profile.optBoolean("venuePhotoApi") && "/photos/VENUE/" in path)
+            path.replace("/photos/VENUE/","/venues/")+"/photo" else path
+        val base=origin.toHttpUrl()
+        require(base.isHttps && base.username.isEmpty() && base.password.isEmpty())
+        val req=Request.Builder().url(requireNotNull(base.resolve("/api/v1/"+endpoint+"?preview=true")))
+            .header("Authorization","Bearer "+session.access).build()
+        http.newCall(req).execute().use{r->
+            if(r.code!=200)return@use null
+            val body=requireNotNull(r.body)
+            if(body.contentType()?.toString()?.startsWith("image/jpeg")!=true)return@use null
+            val source=body.source()
+            if(source.request(2097153L))return@use null
+            source.readByteArray()
+        }
+    }
     suspend fun photo(account:String,path:String,method:String="GET",bytes:ByteArray?=null,mime:String?=null):ByteArray?=withContext(Dispatchers.IO){lock.withLock{
         require(path=="users/me/photo" || path.matches(Regex("organizations/[0-9a-f-]{36}/photos/(PLAYER|TEAM|VENUE)/[0-9a-f-]{36}")))
         require(method in setOf("GET","PUT","DELETE"))

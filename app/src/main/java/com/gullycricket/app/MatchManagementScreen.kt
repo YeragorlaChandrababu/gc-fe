@@ -28,6 +28,7 @@ private fun teamName(m:MatchWorkspace,id:String)=m.teams.firstOrNull{it.optStrin
     val admin=w.org.role in setOf("OWNER","ADMIN")
     val d=m.detail
     var create by scheduling
+    var filter by remember(w.org.id){mutableStateOf("")}
     BackHandler(enabled=!s.busy){if(create)create=false else vm.matchBack()}
     if(create){
         ScheduleMatchForm(vm,s){create=false};return
@@ -39,10 +40,13 @@ private fun teamName(m:MatchWorkspace,id:String)=m.teams.firstOrNull{it.optStrin
     }
     if(d!=null){MatchDetailScreen(vm,s,admin);return}
     RefreshList(s.refreshing,{vm.refreshWorkspace()},Modifier.fillMaxSize(),state=matchListState,contentPadding=PaddingValues(12.dp),verticalArrangement=Arrangement.spacedBy(8.dp)){
-        item{Text(w.org.name,style=MaterialTheme.typography.titleMedium)}
-        if(admin)item{Actions{Button(onClick={create=true},enabled=!s.busy && w.loaded){Text("Schedule match")}}}
+        item{Heading(w.org.name,human(w.org.role)){
+            if(admin)FilledTonalButton(onClick={create=true},enabled=!s.busy && w.loaded){Text("Schedule match")}
+        }}
+        item{ClubTabs(vm,w,s.busy)}
+        item{DirectoryFilter(m.matches,"status",filter){filter=it}}
         if(m.matches.isEmpty())item{if(!w.loaded && s.refreshing)ListPlaceholder() else if(w.loaded)Text("No scheduled matches.")}
-        items(m.matches,key={it.getString("id")}){row->
+        items(m.matches.filter{filter.isEmpty() || it.optString("status")==filter},key={it.getString("id")}){row->
             OutlinedCard(onClick={vm.openMatch(row.getString("id"))},enabled=!s.busy,modifier=Modifier.fillMaxWidth()){
                 Column(Modifier.padding(12.dp),verticalArrangement=Arrangement.spacedBy(4.dp)){
                     Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically){
@@ -50,6 +54,11 @@ private fun teamName(m:MatchWorkspace,id:String)=m.teams.firstOrNull{it.optStrin
                         StatusTag(row.optString("status"))
                     }
                     Text(activityTime(row.optString("scheduled_start")),style=MaterialTheme.typography.bodySmall)
+                    val ground=m.venues.firstOrNull{it.optString("id")==row.optString("venue_id")}
+                    Row(verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(8.dp)){
+                        if(ground!=null && !ground.isNull("photo_version"))DirectoryPhoto(vm,s.account?.id.orEmpty(),w.org.id,"VENUE",ground,ground.optString("name"))
+                        Text(listOfNotNull(ground?.optString("name"),human(row.optString("kind")),human(row.optString("visibility"))).filter{it.isNotBlank()}.joinToString(" · "),style=MaterialTheme.typography.labelMedium,color=MaterialTheme.colorScheme.primary)
+                    }
                     Text(teamName(m,row.getString("home_team_id"))+" vs "+teamName(m,row.getString("away_team_id")),style=MaterialTheme.typography.titleMedium)
                 }
             }
@@ -87,8 +96,8 @@ private fun teamName(m:MatchWorkspace,id:String)=m.teams.firstOrNull{it.optStrin
         if(format=="CUSTOM")CompactField(overs,{overs=it},"Overs") else Text("Overs: "+overs)
         Choice("Players per team",size,(2..11).map{it.toString() to it.toString()}){size=it}
         Text("Local time zone: "+ZoneId.systemDefault().id,style=MaterialTheme.typography.labelMedium)
-        CompactField(start,{start=it},"Start (YYYY-MM-DD HH:mm)")
-        CompactField(end,{end=it},"End (YYYY-MM-DD HH:mm)")
+        SchedulePicker("Start",start){start=it}
+        SchedulePicker("End",end,start){end=it};if(end.isNotEmpty() && from!=null && to!=null && (!to.isAfter(from) || java.time.Duration.between(from,to)>java.time.Duration.ofDays(1)))Text("Choose an end within 24 hours after the start.",color=MaterialTheme.colorScheme.error)
         if(listOf(m.teams,m.venues).any{it.size>=500})Text("Selection limited to first 500 records.")
         Button(enabled=valid && !s.busy && s.pendingTeams.isEmpty(),onClick={
             val b=JSONObject().put("homeTeamId",m.homeChoice).put("awayTeamId",m.awayChoice).put("venueId",venue)
@@ -130,7 +139,7 @@ private fun teamName(m:MatchWorkspace,id:String)=m.teams.firstOrNull{it.optStrin
             }
         }
         item{Text(listOfNotNull(m.venues.firstOrNull{it.optString("id")==d.optString("venue_id")}?.optString("name"),
-            activityTime(d.optString("scheduled_start"))).joinToString(" · "),style=MaterialTheme.typography.bodySmall)}
+            activityTime(d.optString("scheduled_start")),activityTime(d.optString("scheduled_end")),human(d.optString("visibility"))).joinToString(" · "),style=MaterialTheme.typography.bodySmall)}
         if(!d.isNull("toss_winner_id"))item{Text(teamName(m,d.getString("toss_winner_id"))+" won the toss and chose to "+d.optString("toss_decision").lowercase())}
         teams.forEach{(id,name)->
             item{HorizontalDivider();Row(verticalAlignment=Alignment.CenterVertically){Text(name,Modifier.weight(1f),style=MaterialTheme.typography.titleMedium)

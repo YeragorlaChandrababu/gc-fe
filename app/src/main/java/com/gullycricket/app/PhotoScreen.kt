@@ -30,8 +30,8 @@ data class PhotoPanel(val account:String,val path:String,val title:String,val by
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(12.dp),verticalArrangement=Arrangement.spacedBy(10.dp)){
         if(photo.loading)LinearProgressIndicator(Modifier.fillMaxWidth())
         else if(photo.failed){
-            Text("Couldn’t load the venue photo.")
-            OutlinedButton(onClick=vm::retryVenuePhoto,enabled=!s.busy){Text("Retry")}
+            Text("Couldn’t load this photo.")
+            OutlinedButton(onClick=vm::retryPhoto,enabled=!s.busy){Text("Retry")}
             if(photo.canEdit)Text("Uploading a new photo will replace any existing one.",style=MaterialTheme.typography.bodySmall)
         }
         else if(image!=null)Image(image,"Private cricket photo",modifier=Modifier.fillMaxWidth().heightIn(max=320.dp),contentScale=ContentScale.Fit)

@@ -15,6 +15,7 @@ private fun choices(rows:List<JSONObject>)=rows.map{it.getString("id") to it.opt
 @Composable internal fun TournamentWorkspaceScreen(vm:CricketViewModel,s:CricketState){
     val w=s.workspace?:return;val t=s.tournamentWorkspace;val d=t.detail
     val admin=w.org.role in setOf("OWNER","ADMIN")
+    var filter by remember(w.org.id){mutableStateOf("")}
     var action by remember(w.org.id,d?.optString("id")){mutableStateOf<String?>(null)}
     var target by remember{mutableStateOf<JSONObject?>(null)}
     var page by androidx.compose.runtime.saveable.rememberSaveable(d?.optString("id")){mutableStateOf("Overview")}
@@ -23,6 +24,7 @@ private fun choices(rows:List<JSONObject>)=rows.map{it.getString("id") to it.opt
         item{Heading(d?.getString("name")?:w.org.name,
             if(d==null)null else human(d.optString("competition_type"))+" · "+human(d.optString("status")),
             enabled=!s.busy){
+                if(d==null && admin)FilledTonalButton(onClick={action="Create"},enabled=!s.busy){Text("New tournament")}
                 if(d!=null && t.attempts==null)Options("Tournament options",!s.busy,buildList<Pair<String,()->Unit>>{
                     add("Leaders" to {vm.openInsights("LEADERS",title="Tournament leaders",tournament=d.getString("id"))})
                     add("Awards" to {vm.openAwards("tournaments",d.getString("id"))})
@@ -31,12 +33,15 @@ private fun choices(rows:List<JSONObject>)=rows.map{it.getString("id") to it.opt
             }
         }
         if(d==null){
-            if(admin)item{Actions{Button(onClick={action="Create"},enabled=!s.busy){Text("New tournament")}}}
+            item{ClubTabs(vm,w,s.busy)}
+            item{DirectoryFilter(t.tournaments,"status",filter){filter=it}}
+            if(w.loaded && t.tournaments.isEmpty())item{EmptyNotice("No tournaments yet.",R.drawable.gc_trophy)}
             if(t.tournaments.isEmpty() && !w.loaded && s.refreshing)item{ListPlaceholder()}
-            items(t.tournaments,key={it.getString("id")}){r->OutlinedCard(onClick={vm.tournamentOpen(r.getString("id"))},enabled=!s.busy,modifier=Modifier.fillMaxWidth()){Column(Modifier.padding(12.dp)){
-                Heading(r.getString("name"),r.optString("season")+" · "+r.optString("format")+" · "+human(r.optString("competition_type"))){
+            items(t.tournaments.filter{filter.isEmpty() || it.optString("status")==filter},key={it.getString("id")}){r->OutlinedCard(onClick={vm.tournamentOpen(r.getString("id"))},enabled=!s.busy,modifier=Modifier.fillMaxWidth()){Column(Modifier.padding(12.dp)){
+                Heading(r.getString("name"),listOf(r.optString("season"),r.optString("format"),human(r.optString("competition_type"))).filter{it.isNotBlank()}.joinToString(" · ")){
                     StatusTag(r.optString("status"))
                 }
+                Text(r.optInt("overs").toString()+" overs · "+r.optInt("team_size")+" a side · "+human(r.optString("visibility")),style=MaterialTheme.typography.labelMedium,color=MaterialTheme.colorScheme.primary)
             }}}
             if(t.more)item{TextButton(onClick={vm.tournamentRefresh(true)},enabled=!s.busy){Text("Load more")}}
         }else if(t.attempts!=null){
@@ -48,7 +53,7 @@ private fun choices(rows:List<JSONObject>)=rows.map{it.getString("id") to it.opt
             item{Text(d.optString("format")+" · "+d.optInt("overs")+" overs",style=MaterialTheme.typography.labelLarge)}
             val pages=listOf("Overview","Entries","Fixtures")+(if(type!="KNOCKOUT")listOf("Standings")else emptyList())+
                 (if(type in setOf("KNOCKOUT","GROUP_KNOCKOUT"))listOf("Bracket")else emptyList())
-            item{Choice("Tournament section",page,pages.map{it to it}){page=it}}
+            item{Actions{pages.forEach{section->FilterChip(selected=page==section,onClick={page=section},label={Text(section)})}}}
             if(status=="REGISTRATION")item{Actions{
                 Button(onClick={action="Register"},enabled=!s.busy){Text("Register team")}
                 if(admin)OutlinedButton(onClick={action="Generate"},enabled=!s.busy){Text("Generate fixtures")}
@@ -108,7 +113,7 @@ private fun choices(rows:List<JSONObject>)=rows.map{it.getString("id") to it.opt
             size.toIntOrNull()?.let{it in (if(format in setOf("T20","ODI"))5 else 2)..11}==true &&
             win.toIntOrNull()?.let{it in 1..10}==true && tie.toIntOrNull()?.let{it in 0..(win.toIntOrNull()?:0)}==true
         "Register"->t.selectedTeam.isNotBlank() && t.squads.any{it.optString("id")==squad}
-        "Schedule"->target!=null && venue.isNotEmpty() && from!=null && to!=null && to.isAfter(from)
+        "Schedule"->target!=null && venue.isNotEmpty() && from!=null && to!=null && to.isAfter(from) && java.time.Duration.between(from,to)<=java.time.Duration.ofDays(1)
         "Approve","Reject"->target!=null
         else->true
     }
@@ -134,8 +139,8 @@ private fun choices(rows:List<JSONObject>)=rows.map{it.getString("id") to it.opt
                 "Schedule"->{
                     item{Choice("Venue",venue,choices(t.venues)){venue=it}}
                     item{Text("Time zone: "+ZoneId.systemDefault().id)}
-                    item{CompactField(start,{start=it},"Start (YYYY-MM-DD HH:mm)")}
-                    item{CompactField(end,{end=it},"End (YYYY-MM-DD HH:mm)")}
+                    item{SchedulePicker("Start",start){start=it}}
+                    item{SchedulePicker("End",end,start){end=it};if(end.isNotEmpty() && from!=null && to!=null && (!to.isAfter(from) || java.time.Duration.between(from,to)>java.time.Duration.ofDays(1)))Text("Choose an end within 24 hours after the start.",color=MaterialTheme.colorScheme.error)}
                 }
                 "Generate"->item{Text("Approved squads will be frozen and registration closed. All pending entries must be reviewed first.")}
                 "Advance"->item{Text("All required results must be approved. Ambiguous qualification ties will prevent advancement.")}
