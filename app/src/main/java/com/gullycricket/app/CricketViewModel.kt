@@ -38,6 +38,7 @@ class CricketViewModel(app:Application):AndroidViewModel(app) {
     private val mutable=MutableStateFlow(CricketState(theme=prefs.getString("theme","SYSTEM")?:"SYSTEM"))
     private val squadJobs=mutableMapOf<Boolean,kotlinx.coroutines.Job>()
     val state=mutable.asStateFlow()
+    private val recentStats=android.util.LruCache<String,Pair<Long,Insights>>(16)
     private val previews=android.util.LruCache<String,android.graphics.Bitmap>(48)
     init {
         scoring.periodic()
@@ -109,6 +110,7 @@ class CricketViewModel(app:Application):AndroidViewModel(app) {
     private data class ClubPage(val workspace:Workspace,val matches:MatchWorkspace?,val events:TournamentWorkspace?,val time:Long)
     private fun clearPrivate(){
         previews.evictAll()
+        recentStats.evictAll()
         cancelSquads()
         clubCache.clear()
         loadedAt.clear()
@@ -180,7 +182,7 @@ class CricketViewModel(app:Application):AndroidViewModel(app) {
         val account=mutable.value.account?:return
         val rows=scoring.snapshots(account.id).mapNotNull{snapshot->
             val local=scoring.local(account.id,snapshot.matchId)
-            if(local==null || (local.status=="COMPLETED" && local.pending.isEmpty()))null else recovery.load(account.id,local.snapshot,local.pending.size)
+            if(local==null || (local.status=="COMPLETED" && local.pending.isEmpty()))null else recovery.load(account.id,local.snapshot,local.pending.size)?.let{it.copy(context=it.context.copy(localScore=local))}
         }
         mutable.update{if(it.account?.id==account.id)it.copy(recoverable=rows) else it}
     }
@@ -190,7 +192,7 @@ class CricketViewModel(app:Application):AndroidViewModel(app) {
         val item=s.recoverable.firstOrNull{it.snapshot.matchId==id}?:return@run
         val marker=api.sessionMarker()?:return@run
         val local=scoring.local(account.id,id)?:return@run
-        mutable.update{it.copy(workspace=Workspace(item.org,WorkspacePage.MATCHES),
+        mutable.update{it.copy(detail=null,insights=null,photo=null,awards=null,publicTournamentDetail=null,workspace=Workspace(item.org,WorkspacePage.MATCHES),
             matchWorkspace=item.context.copy(localScore=local,recovered=true,lease=if(recovery.matchesSession(account.id,id,marker))null else JSONObject().put("currentDevice",false)))}
     }
     private suspend fun loadOrganizations() {
@@ -388,14 +390,28 @@ class CricketViewModel(app:Application):AndroidViewModel(app) {
                 require(it in setOf("MANAGER","COACH","CAPTAIN","VICE_CAPTAIN"))
             }
             "role"->base+"/members/"+safeId(requireNotNull(id))+"/role"
-            "edit","remove"->workspacePath(w)+"/"+safeId(requireNotNull(id))
+            "withdraw"->base+"/player-claims/"+safeId(requireNotNull(id))
+            "jersey","edit","remove"->workspacePath(w)+"/"+safeId(requireNotNull(id))
             else->workspacePath(w)
         }
-        val method=when(action){"remove","revokeStaff"->"DELETE";"edit","role","selection"->"PUT";else->"POST"}
-        api.authorized(path,method,if(method=="DELETE")null else body)
+        val method=when(action){"remove","withdraw","revokeStaff"->"DELETE";"edit","jersey","role","selection"->"PUT";else->"POST"}
+        try{api.authorized(path,method,if(method=="DELETE")null else body)}
+        catch(error:ApiError){
+            if(action=="claim" && error.status in setOf(401,409) && api.hasSession()){
+                val claims=jsonRows(api.authorized(base+"/player-claims?limit=50"))
+                if(claims.none{it.optString("player_id")==id && it.optString("claimant_id")==mutable.value.account?.id && it.optString("status")=="PENDING"}){
+                    mutable.update{it.copy(error="Claim could not be submitted. Check Claims for its status.")};return@run
+                }
+            }else if(action in setOf("jersey","edit","withdraw") && error.status in setOf(404,405)){
+                val stillListed=jsonRows(api.authorized(workspacePath(w)+"?limit=50&offset="+w.offset)).any{it.optString("id")==id}
+                if(!stillListed)throw error
+                mutable.update{it.copy(error="This server doesn’t support that update. Check the backend version.")};return@run
+            }else throw error
+        }
+        recentStats.evictAll()
         clubCache.clear()
         loadWorkspace(w)
-        mutable.update{it.copy(message="Saved successfully.")}
+        mutable.update{it.copy(message=when(action){"claim"->"Claim pending review.";"withdraw"->"Claim withdrawn.";else->"Saved successfully."})}
     }
     private suspend fun loadPortrait(force:Boolean){
         val state=mutable.value
@@ -655,7 +671,8 @@ class CricketViewModel(app:Application):AndroidViewModel(app) {
         val d=m.detail?:return@run
         val squad=if(team==d.getString("home_team_id"))"home_squad_id" else "away_squad_id"
         val base=orgBase(w)+"/teams/"+safeId(team)
-        val active=allRows(base+"/roster").filter{it.isNull("left_at")}
+        val opposition=m.lineups.filter{it.optString("team_id")!=team}.map{it.optString("player_id")}.toSet()
+        val active=allRows(base+"/roster").filter{it.isNull("left_at") && it.optString("player_id") !in opposition}
         val eligible=if(d.isNull(squad))active else {
             val ids=jsonRows(api.authorized(base+"/squads/"+safeId(d.getString(squad))+"/players")).map{it.getString("id")}.toSet()
             active.filter{it.getString("player_id") in ids}
@@ -718,7 +735,7 @@ class CricketViewModel(app:Application):AndroidViewModel(app) {
             mutable.update{it.copy(matchWorkspace=it.matchWorkspace.copy(lease=lease))}
             if(lease.optBoolean("currentDevice")){recovery.save(account.id,w.org,mutable.value.matchWorkspace,requireNotNull(api.sessionMarker()));refreshRecovery()}
             if(!lease.optBoolean("currentDevice"))mutable.update{it.copy(message="Another session holds the scoring lease.")}
-        }finally{refreshLocal(account.id,id)}
+        }finally{refreshLocal(account.id,id);refreshRecovery()}
     }
     fun recordBall(delivery:Delivery)=run{
         val s=mutable.value;val account=s.account?:return@run
@@ -774,7 +791,7 @@ class CricketViewModel(app:Application):AndroidViewModel(app) {
         if(scoring.local(account.id,id)?.pending?.isNotEmpty()==true)throw JournalConflict("Synchronize pending deliveries first.")
         api.forAccount(account.id,orgBase(w)+"/matches/"+safeId(id)+"/result/approve","POST",
             JSONObject().put("eventId",java.util.UUID.randomUUID().toString()).put("expectedRevision",card.getLong("revision")))
-        loadMatchDetail(w,id);mutable.update{it.copy(message="Result approved.")}
+        loadMatchDetail(w,id);recentStats.evictAll();mutable.update{it.copy(recoverable=it.recoverable.filterNot{entry->entry.snapshot.matchId==id},message="Result approved.")}
     }
     suspend fun watchPrivateScore(account:String,org:String,id:String){
         var retry=1000L
@@ -909,8 +926,10 @@ class CricketViewModel(app:Application):AndroidViewModel(app) {
         val next=when(i.kind){
             "PLAYER","TEAM"->{
                 val path=base+"/"+(if(i.kind=="PLAYER")"players" else "teams")+"/"+safeId(requireNotNull(i.id))
-                val stats=JSONObject(api.authorized(path+"/statistics?"+filters.removePrefix("&")))
-                val history=if(i.kind=="PLAYER")jsonRows(api.authorized(path+"/match-history?limit=50&offset=$offset"))else emptyList()
+                val response=if(append)null else JSONObject(api.authorized(path+"/statistics?"+if(i.kind=="PLAYER")"includeHistory=true"+filters else filters.removePrefix("&")))
+                val stats=response?.optJSONObject("stats")?:response?:i.stats
+                val history=if(i.kind=="PLAYER")response?.optJSONArray("history")?.let{jsonRows(it.toString())}
+                    ?:jsonRows(api.authorized(path+"/match-history?limit=50&offset=$offset")) else emptyList()
                 val comparison=if(i.kind=="PLAYER" && i.comparisonId!=null)
                     JSONObject(api.authorized(base+"/players/"+safeId(i.comparisonId)+"/statistics?"+filters.removePrefix("&")))
                     else null
@@ -937,11 +956,20 @@ class CricketViewModel(app:Application):AndroidViewModel(app) {
             }
             else->error("Unknown insight")
         }
+        if(!append && i.kind in setOf("PLAYER","TEAM") && i.format.isEmpty() && i.comparisonId==null && i.tournament==null)
+            recentStats.put(i.org+"/"+i.kind+"/"+i.id,android.os.SystemClock.elapsedRealtime() to next)
         mutable.update{it.copy(insights=next)}
     }
     fun openInsights(kind:String,id:String?=null,title:String="Statistics",tournament:String?=null)=refresh run@{
         val org=mutable.value.workspace?.org?.id?:return@run
-        fetchInsights(Insights(org,title,kind,id,tournament=tournament))
+        val request=Insights(org,title,kind,id,tournament=tournament)
+        if(kind in setOf("PLAYER","TEAM")){
+            val cached=recentStats.get("$org/$kind/$id")
+            val fresh=cached?.takeIf{android.os.SystemClock.elapsedRealtime()-it.first<30000L}?.second
+            mutable.update{it.copy(insights=fresh?.copy(title=title)?:request)}
+            if(fresh!=null)return@run
+        }
+        fetchInsights(request)
     }
     fun filterInsights(format:String?=null,metric:String?=null,query:String?=null,more:Boolean=false)=refresh run@{
         val i=mutable.value.insights?:return@run
@@ -997,8 +1025,10 @@ class CricketViewModel(app:Application):AndroidViewModel(app) {
         }
         val own=type=="PLAYER" && s.workspace?.rows?.any{it.optString("id")==id && it.optBoolean("mine")}==true
         val edit=type=="SELF" || own || s.workspace?.org?.role in setOf("OWNER","ADMIN")
-        val cached=type=="SELF" && s.extras.portraitChecked
-        val panel=PhotoPanel(a.id,path,title,if(cached)s.extras.portrait else null,edit,loading=!cached)
+        val row=s.workspace?.rows?.firstOrNull{it.optString("id")==id || it.optString("player_id")==id}
+        val empty=type!="SELF" && row!=null && row.has("photo_version") && row.isNull("photo_version")
+        val cached=empty || (type=="SELF" && s.extras.portraitChecked)
+        val panel=PhotoPanel(a.id,path,title,if(cached && type=="SELF")s.extras.portrait else null,edit,loading=!cached)
         mutable.update{it.copy(photo=panel)}
         if(!cached)readPhoto(panel)
     }
@@ -1030,7 +1060,7 @@ class CricketViewModel(app:Application):AndroidViewModel(app) {
         mutable.update{state->
             val w=state.workspace?:return@update state
             state.copy(workspace=w.copy(rows=w.rows.map{row->
-                if(row.optString("id")!=id)row else JSONObject(row.toString()).put("photo_version",if(available)System.nanoTime().toString() else JSONObject.NULL)
+                if(row.optString("id")!=id && row.optString("player_id")!=id)row else JSONObject(row.toString()).put("photo_version",if(available)System.nanoTime().toString() else JSONObject.NULL)
             }))
         }
     }

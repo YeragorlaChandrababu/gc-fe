@@ -30,6 +30,10 @@ private fun JSONObject.value(key:String)=if(isNull(key))"—" else optString(key
     RefreshList(s.refreshing,{vm.filterInsights()},Modifier.fillMaxSize(),contentPadding=PaddingValues(12.dp),verticalArrangement=Arrangement.spacedBy(8.dp)){
         item{Text(if(i.kind=="AUDIT")s.workspace?.org?.name.orEmpty() else "Approved match results",style=MaterialTheme.typography.labelLarge)}
         if(i.kind !in setOf("SEARCH","AUDIT"))item{Choice("Format",i.format,listOf("" to "All formats")+listOf("T5","T10","T20","ODI","CUSTOM").map{it to it}){if(!s.busy)vm.filterInsights(format=it)}}
+        if(i.kind in setOf("PLAYER","TEAM") && i.stats==null){
+            item{if(s.refreshing)ListPlaceholder() else OutlinedButton(onClick={vm.filterInsights()}){Text("Retry statistics")}}
+            return@RefreshList
+        }
         when(i.kind){
             "AUDIT"->{
                 val kinds=listOf("MATCH","TOURNAMENT","PLAYER","TEAM","VENUE","SQUAD","INVITATION","PLAYER_CLAIM","TEAM_MEMBERSHIP","AWARD","ORGANIZATION")

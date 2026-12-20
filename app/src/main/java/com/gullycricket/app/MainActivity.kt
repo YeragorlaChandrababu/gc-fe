@@ -32,6 +32,7 @@ import androidx.lifecycle.repeatOnLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.gullycricket.app.data.PublicMatch
 import org.json.JSONObject
+import com.gullycricket.app.offline.RecoverableMatch
 
 class MainActivity:ComponentActivity() {
     override fun onCreate(savedInstanceState:Bundle?) {
@@ -202,7 +203,15 @@ private enum class Tab(val label:String) { MATCHES("Matches"),TOURNAMENTS("Event
                     Text("Offline · Showing saved data",Modifier.padding(horizontal=16.dp,vertical=7.dp),style=MaterialTheme.typography.labelMedium)
                 }
             }
-        if(WindowInsets.ime.getBottom(androidx.compose.ui.platform.LocalDensity.current)==0)NavigationBar(containerColor=MaterialTheme.colorScheme.surface) {
+        val keyboard=WindowInsets.ime.getBottom(androidx.compose.ui.platform.LocalDensity.current)>0
+        if(!keyboard && !overlay && !s.restoring && s.account!=null && !(tab==Tab.CLUBS && (m.scoringOpen || m.lineupTeam!=null || scheduling.value))){
+            val live=s.recoverable.firstOrNull{!it.snapshot.blocked && it.context.localScore?.status in setOf("IN_PROGRESS","INNINGS_BREAK")}
+            if(live!=null)ResumeTile(live,true,!s.busy){
+                tab=Tab.CLUBS
+                vm.resumeCachedMatch(live.snapshot.matchId)
+            }
+        }
+        if(!keyboard)NavigationBar(containerColor=MaterialTheme.colorScheme.surface) {
             Tab.entries.forEach{t->
                 NavigationBarItem(selected=tab==t,onClick={
                     if(tab!=t){vm.closeDetail();tab=t}
@@ -253,14 +262,17 @@ private enum class Tab(val label:String) { MATCHES("Matches"),TOURNAMENTS("Event
 }
 @Composable private fun MatchCard(m:PublicMatch,enabled:Boolean,onClick:()->Unit) {
     OutlinedCard(onClick=onClick,enabled=enabled,modifier=Modifier.fillMaxWidth()) {
-        Column(Modifier.padding(14.dp),verticalArrangement=Arrangement.spacedBy(7.dp)){
+        Column(Modifier.padding(10.dp),verticalArrangement=Arrangement.spacedBy(4.dp)){
             Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically){
                 Text(m.format,Modifier.weight(1f),style=MaterialTheme.typography.labelLarge,color=MaterialTheme.colorScheme.primary)
                 StatusTag(m.status)
             }
-            TeamLabel(m.home)
-            TeamLabel(m.away,true)
-            HorizontalDivider()
+            listOf(m.home to m.homeScore,m.away to m.awayScore).forEachIndexed{index,(name,score)->
+                Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically){
+                    Box(Modifier.weight(1f)){TeamLabel(name,index==1)}
+                    if(score!=null)Text(score,style=MaterialTheme.typography.titleMedium)
+                }
+            }
             Text(listOf(m.venue,activityTime(m.scheduledStart)).filter{it.isNotBlank()}.joinToString(" · "),
                 style=MaterialTheme.typography.bodySmall,color=MaterialTheme.colorScheme.onSurfaceVariant)
         }
@@ -273,19 +285,8 @@ private enum class Tab(val label:String) { MATCHES("Matches"),TOURNAMENTS("Event
     LaunchedEffect(lifecycle,publicId){if(!publicId.isNullOrBlank())lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED){vm.watchPublicScore(publicId)}}
     if(detail!=null){ScoreDetail(detail,{vm.closeDetail()},if(s.account!=null && !s.busy){{vm.followMatch(detail.getJSONObject("match").getString("id"),true)}} else null);return}
     RefreshList(s.refreshing,vm::refreshMatches){
-        if(s.account!=null && s.recoverable.isNotEmpty())item{
-            OutlinedCard(Modifier.fillMaxWidth()){Column(Modifier.padding(12.dp),verticalArrangement=Arrangement.spacedBy(4.dp)){
-                Text("Resume saved scoring",style=MaterialTheme.typography.titleMedium)
-                s.recoverable.forEach{entry->
-                    val d=entry.context.detail!!
-                    val teams=entry.context.teams.associate{it.optString("id") to it.optString("name")}
-                    val home=teams[d.optString("home_team_id")]?: "Home"
-                    val away=teams[d.optString("away_team_id")]?: "Away"
-                    TextButton(onClick={vm.resumeCachedMatch(entry.snapshot.matchId)},enabled=!s.busy){
-                        Text("$home vs $away · "+if(entry.snapshot.blocked)"Conflict" else "${entry.pending} pending")
-                    }
-                }
-            }}
+        if(s.account!=null)items(s.recoverable,key={"resume-"+it.snapshot.matchId}){entry->
+            ResumeTile(entry,false,!s.busy && !s.restoring){vm.resumeCachedMatch(entry.snapshot.matchId)}
         }
         item{Row(Modifier.horizontalScroll(rememberScrollState()),horizontalArrangement=Arrangement.spacedBy(6.dp)){
             listOf("LIVE" to "Live","UPCOMING" to "Upcoming","RESULTS" to "Results").forEach{(key,label)->
@@ -305,8 +306,12 @@ private enum class Tab(val label:String) { MATCHES("Matches"),TOURNAMENTS("Event
             match?.optString("status")?.let{human(it)}){
             if(follow!=null)IconButton(onClick=follow){Icon(Icons.Default.Star,"Follow this match")}
         }}
+        if(match!=null)item{
+            Text(listOf(match.optString("format"),match.optString("venue"),activityTime(match.optString("scheduledStart"))).filter{it.isNotBlank()}.joinToString(" · "),style=MaterialTheme.typography.bodySmall)
+        }
+        if(innings==null || innings.length()==0)item{Text("Waiting for the first innings.")}
         items(innings?.length()?:0){i->
-            val a=innings!!.getJSONObject(i)
+            val a=innings!!.getJSONObject(innings.length()-1-i)
             InningsScorecard(a,a.optString("battingTeam"),match?.optInt("overs")?:0)
         }
         val result=o.optJSONObject("result")
@@ -436,6 +441,29 @@ private enum class AuthMode(val label:String){LOGIN("Sign in"),REGISTER("Registe
         repeat(3){
             Surface(Modifier.fillMaxWidth().height(58.dp),shape=MaterialTheme.shapes.medium,
                 color=MaterialTheme.colorScheme.surfaceContainerHigh){}
+        }
+    }
+}
+
+@Composable private fun ResumeTile(entry:RecoverableMatch,compact:Boolean,enabled:Boolean,resume:()->Unit){
+    val detail=entry.context.detail?:return
+    val local=entry.context.localScore
+    val inn=local?.innings
+    fun team(key:String)=entry.context.teams.firstOrNull{it.optString("id")==key}?.optString("name")?:"Team"
+    val match=team(detail.optString("home_team_id"))+" vs "+team(detail.optString("away_team_id"))
+    val score=if(inn==null)human(local?.status?:detail.optString("status")) else team(inn.battingTeam.toString())+"  "+inn.runs+"/"+inn.wickets+"  ("+oversText(inn.legalBalls)+")"
+    val sync=when{entry.snapshot.blocked->"Sync conflict";entry.pending>0->entry.pending.toString()+" pending";else->"Saved"}
+    Surface(onClick=resume,enabled=enabled,modifier=Modifier.fillMaxWidth(),
+        shape=if(compact)androidx.compose.ui.graphics.RectangleShape else MaterialTheme.shapes.large,
+        color=if(compact)MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.primaryContainer){
+        Row(Modifier.padding(horizontal=12.dp,vertical=if(compact)6.dp else 12.dp),verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(8.dp)){
+            Column(Modifier.weight(1f)){
+                Text(match,maxLines=1,overflow=androidx.compose.ui.text.style.TextOverflow.Ellipsis,style=if(compact)MaterialTheme.typography.labelLarge else MaterialTheme.typography.titleMedium)
+                Text(score,style=if(compact)MaterialTheme.typography.bodySmall else MaterialTheme.typography.titleSmall,maxLines=1,overflow=androidx.compose.ui.text.style.TextOverflow.Ellipsis)
+                if(!compact)Text(entry.org.name+" · "+sync,style=MaterialTheme.typography.bodySmall)
+            }
+            Text(if(entry.snapshot.blocked)"Review" else "Resume",style=MaterialTheme.typography.labelLarge)
+            Icon(Icons.Default.KeyboardArrowRight,"Resume scoring")
         }
     }
 }

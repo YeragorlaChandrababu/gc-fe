@@ -145,11 +145,26 @@ private fun teamName(m:MatchWorkspace,id:String)=m.teams.firstOrNull{it.optStrin
         item{Text(listOfNotNull(m.venues.firstOrNull{it.optString("id")==d.optString("venue_id")}?.optString("name"),
             activityTime(d.optString("scheduled_start")),activityTime(d.optString("scheduled_end")),human(d.optString("visibility"))).joinToString(" · "),style=MaterialTheme.typography.bodySmall)}
         if(!d.isNull("toss_winner_id"))item{Text(teamName(m,d.getString("toss_winner_id"))+" won the toss and chose to "+d.optString("toss_decision").lowercase())}
+        val readySides=teams.count{(id,_)->m.lineups.count{it.optString("team_id")==id && it.optString("selection")=="PLAYING"}==d.getInt("team_size")}
+        val hasScorer=m.officials.any{it.optString("role")=="SCORER"}
+        if(status=="SCHEDULED")item{
+            Text("$readySides of 2 lineups ready · "+if(hasScorer)"Scorer assigned" else "Assign a scorer",style=MaterialTheme.typography.labelLarge,color=MaterialTheme.colorScheme.primary)
+        }
+        if(scorer && status in setOf("TOSS_COMPLETED","IN_PROGRESS","INNINGS_BREAK","AWAITING_RESULT_APPROVAL"))item{Button(onClick=vm::enterScoring,enabled=!s.busy){Text("Open scoring")}}
+        if(approver && m.scorecard?.optString("status")=="AWAITING_RESULT_APPROVAL")item{Button(onClick={action="Approve result"},enabled=!s.busy){Text("Approve result")}}
+        if(admin && status=="SCHEDULED")item{Button(onClick={action="Mark ready"},enabled=!s.busy && readySides==2 && hasScorer){Text("Mark ready")}}
+        if((admin || isUmpire) && status=="READY")item{Button(onClick={action="Record toss"},enabled=!s.busy){Text("Record toss")}}
+
         teams.forEach{(id,name)->
-            item{HorizontalDivider();Row(verticalAlignment=Alignment.CenterVertically){Text(name,Modifier.weight(1f),style=MaterialTheme.typography.titleMedium)
+            val side=m.lineups.filter{it.optString("team_id")==id}
+            val starters=side.count{it.optString("selection")=="PLAYING"}
+            item{HorizontalDivider();Row(verticalAlignment=Alignment.CenterVertically){Column(Modifier.weight(1f)){Text(name,style=MaterialTheme.typography.titleMedium);Text("$starters playing · ${side.size-starters} substitutes",style=MaterialTheme.typography.labelMedium)}
                 if(status=="SCHEDULED")TextButton(onClick={vm.editLineup(id)},enabled=!s.busy){Text("Edit lineup")}}}
-            items(m.lineups.filter{it.optString("team_id")==id}){p->
+            if(side.isNotEmpty())item{var show by remember(id){mutableStateOf(false)}
+                TextButton(onClick={show=!show}){Text(if(show)"Hide lineup" else "View lineup")}
+                if(show)side.forEach{p->
                 Text(p.optString("display_name")+" · "+human(p.optString("selection"))+if(p.optBoolean("captain"))" (C)" else if(p.optBoolean("vice_captain"))" (VC)" else "")
+                }
             }
         }
         item{HorizontalDivider();Heading("Match officials"){
@@ -162,10 +177,6 @@ private fun teamName(m:MatchWorkspace,id:String)=m.teams.firstOrNull{it.optStrin
                 if(admin && status=="SCHEDULED")TextButton(onClick={remove=user to role;action="Remove official"},enabled=!s.busy){Text("Remove")}
             }
         }
-        if(scorer && status in setOf("TOSS_COMPLETED","IN_PROGRESS","INNINGS_BREAK","AWAITING_RESULT_APPROVAL"))item{Button(onClick=vm::enterScoring,enabled=!s.busy){Text("Open scoring")}}
-        if(approver && m.scorecard?.optString("status")=="AWAITING_RESULT_APPROVAL")item{Button(onClick={action="Approve result"},enabled=!s.busy){Text("Approve result")}}
-        if(admin && status=="SCHEDULED")item{Button(onClick={action="Mark ready"},enabled=!s.busy){Text("Mark ready")}}
-        if((admin || isUmpire) && status=="READY")item{Button(onClick={action="Record toss"},enabled=!s.busy){Text("Record toss")}}
         val innings=m.scorecard?.optJSONArray("innings")
         if(innings!=null && innings.length()>0)item{
             HorizontalDivider();Heading("Scorecard",m.liveStatus){
@@ -223,16 +234,27 @@ private fun teamName(m:MatchWorkspace,id:String)=m.teams.firstOrNull{it.optStrin
     val players=options(m.roster,"player_id","display_name").distinctBy{it.first}
     val allowed=players.map{it.first}.toSet()
     val size=d.getInt("team_size")
+    var search by remember(team){mutableStateOf("")}
     LazyColumn(Modifier.fillMaxSize(),contentPadding=PaddingValues(12.dp),verticalArrangement=Arrangement.spacedBy(8.dp)){
         item{Heading(teamName(m,team),"Playing "+playing.size+"/"+size+" · Substitutes "+subs.size)}
         if((playing+subs).any{it !in allowed})item{TextButton(onClick={playing=playing.intersect(allowed);subs=subs.intersect(allowed);if(captain !in playing)captain="";if(vice !in playing)vice=""}){Text("Remove unavailable selections")}}
-        items(players,key={it.first}){(id,name)->
-            Row(verticalAlignment=Alignment.CenterVertically){
-                Text(name,Modifier.weight(1f));FilterChip(selected=id in playing,onClick={playing=if(id in playing)playing-id else playing+id;subs=subs-id;if(captain !in playing)captain="";if(vice !in playing)vice=""},label={Text("Play")})
-                Spacer(Modifier.width(4.dp));FilterChip(selected=id in subs,onClick={subs=if(id in subs)subs-id else subs+id;playing=playing-id;if(captain !in playing)captain="";if(vice !in playing)vice=""},label={Text("Sub")})
+        item{
+            LinearProgressIndicator(progress={ (playing.size.toFloat()/size).coerceIn(0f,1f) },modifier=Modifier.fillMaxWidth())
+            if(players.size<size)Text("Only "+players.size+" eligible players. Check the active roster and squad.",color=MaterialTheme.colorScheme.error)
+            if(players.size>5)CompactField(search,{search=it},"Find player")
+            Actions{
+                if(players.size==size)TextButton(onClick={playing=allowed;subs=emptySet()}){Text("Select all")}
+                TextButton(onClick={playing=emptySet();subs=emptySet();captain="";vice=""}){Text("Clear")}
             }
         }
-        item{Choice("Captain",captain,players.filter{it.first in playing}){captain=it}}
+        items(players.filter{it.second.contains(search.trim(),true)},key={it.first}){(id,name)->
+            Row(verticalAlignment=Alignment.CenterVertically){
+                val row=m.roster.firstOrNull{it.optString("player_id")==id}
+                Text((if(row!=null && !row.isNull("jersey_number"))"#"+row.optString("jersey_number")+"  " else "")+name+when(id){captain->" (C)";vice->" (VC)";else->""},Modifier.weight(1f));FilterChip(enabled=id in playing || playing.size<size,selected=id in playing,onClick={playing=if(id in playing)playing-id else playing+id;subs=subs-id;if(captain !in playing)captain="";if(vice !in playing)vice=""},label={Text("Play")})
+                Spacer(Modifier.width(4.dp));FilterChip(enabled=id in subs || subs.size<20,selected=id in subs,onClick={subs=if(id in subs)subs-id else subs+id;playing=playing-id;if(captain !in playing)captain="";if(vice !in playing)vice=""},label={Text("Sub")})
+            }
+        }
+        item{Choice("Captain",captain,players.filter{it.first in playing}){captain=it;if(vice==it)vice=""}}
         item{Choice("Vice-captain",vice,listOf("" to "None")+players.filter{it.first in playing && it.first!=captain}){vice=it}}
         item{Button(enabled=!s.busy && lineupValid(playing,subs,captain,vice,size) && (playing+subs).all{it in allowed},onClick={
             vm.matchWrite("lineup",JSONObject().put("playing",JSONArray(playing.toList())).put("substitutes",JSONArray(subs.toList()))

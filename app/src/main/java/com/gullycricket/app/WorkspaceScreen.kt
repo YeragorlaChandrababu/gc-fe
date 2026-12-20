@@ -1,6 +1,7 @@
 package com.gullycricket.app
 
 import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.rememberScrollState
@@ -53,6 +54,8 @@ internal fun human(value:String)=value.replace('_',' ').lowercase().replaceFirst
         WorkspacePage.VENUES->"surface"
         else->null
     }
+    var expanded by remember(w.org.id,w.page){mutableStateOf("")}
+    var search by remember(w.org.id,w.page){mutableStateOf("")}
     var dialog by remember(w.org.id,w.page,w.teamId,w.squadId){mutableStateOf<String?>(null)}
     var target by remember{mutableStateOf<JSONObject?>(null)}
     BackHandler(enabled=!s.busy){vm.workspaceBack()}
@@ -88,7 +91,8 @@ internal fun human(value:String)=value.replace('_',' ').lowercase().replaceFirst
             }
         }}
         if(w.rows.isEmpty() && w.loaded)item{EmptyNotice("No "+w.page.title.lowercase()+" yet.",R.drawable.gc_club)}
-        items(w.rows.filter{filter.isEmpty() || it.optString(field.orEmpty())==filter}){r->
+        if(w.rows.size>5 || search.isNotBlank())item{CompactField(search,{search=it},"Search loaded "+w.page.title.lowercase())}
+        items(w.rows.filter{row->(filter.isEmpty() || row.optString(field.orEmpty())==filter) && listOf("display_name","name","address","player_name","claimant_name","username","jersey_number").any{row.optString(it).contains(search.trim(),true)}}){r->
             val type=when(w.page){WorkspacePage.PLAYERS->"PLAYER";WorkspacePage.TEAMS->"TEAM";WorkspacePage.VENUES->"VENUE";else->""}
             val id=r.optString("id")
             val name=if(w.page==WorkspacePage.STAFF)w.choices.firstOrNull{it.optString("user_id")==r.optString("user_id")}?.optString("display_name")?:"Member"
@@ -97,17 +101,19 @@ internal fun human(value:String)=value.replace('_',' ').lowercase().replaceFirst
             Card(Modifier.fillMaxWidth(),colors=CardDefaults.cardColors(containerColor=MaterialTheme.colorScheme.surfaceContainerLow)){
                 Row(Modifier.fillMaxWidth().padding(horizontal=10.dp,vertical=8.dp),horizontalArrangement=Arrangement.spacedBy(10.dp),verticalAlignment=Alignment.CenterVertically){
                     if(type.isNotEmpty())DirectoryPhoto(vm,s.account?.id.orEmpty(),w.org.id,type,r,name)
-                    Column(Modifier.weight(1f),verticalArrangement=Arrangement.spacedBy(2.dp)){
+                    if(w.page in setOf(WorkspacePage.ROSTER,WorkspacePage.SQUAD_PLAYERS))DirectoryPhoto(vm,s.account?.id.orEmpty(),w.org.id,"PLAYER",r,name)
+                    Column(Modifier.weight(1f).clickable(enabled=type.isNotEmpty()){expanded=if(expanded==id)"" else id},verticalArrangement=Arrangement.spacedBy(2.dp)){
                         Text(name,style=MaterialTheme.typography.titleMedium)
                         val info=when(w.page){
-                            WorkspacePage.PLAYERS->listOf(human(r.optString("playing_role")),if(r.optBoolean("mine"))"Your profile" else if(r.optBoolean("claimed"))"Claimed" else "Unclaimed").joinToString(" · ")
-                            WorkspacePage.TEAMS->if(r.has("roster_count"))r.optInt("roster_count").toString()+" active players" else "Team"
+                            WorkspacePage.PLAYERS->listOf(human(r.optString("playing_role")),if(r.optBoolean("mine"))"Your profile" else if(r.optBoolean("claimed"))"Claimed" else if(!r.isNull("pending_claim"))"Claim pending" else "Unclaimed").joinToString(" · ")
+                            WorkspacePage.TEAMS->if(r.has("roster_count"))r.optInt("roster_count").toString()+" active players"+(if(r.has("squads"))" · "+r.optInt("squads")+" squads" else "") else "Team"
                             WorkspacePage.VENUES->human(r.optString("surface"))+" surface"
                             WorkspacePage.MEMBERS->listOfNotNull(r.optString("username").takeIf{it.isNotBlank()}?.let{"@"+it},"Joined "+activityTime(r.optString("joined_at"))).joinToString(" · ")
                             WorkspacePage.CLAIMS->"Requested by "+r.optString("claimant_name","Member")+" · "+activityTime(r.optString("requested_at"))
                             WorkspacePage.STAFF->human(r.optString("role"))
                             WorkspacePage.ROSTER->(if(r.isNull("left_at"))"Active" else "Former member")+(if(r.isNull("jersey_number"))"" else " · #"+r.optString("jersey_number"))
-                            WorkspacePage.SQUADS->r.optString("season")
+                            WorkspacePage.SQUADS->listOfNotNull(r.optString("season").takeIf{it.isNotBlank()},if(r.has("player_count"))r.optInt("player_count").toString()+" players" else null).joinToString(" · ")
+                            WorkspacePage.SQUAD_PLAYERS->human(r.optString("playing_role","Selected"))
                             else->"Selected"
                         }
                         Text(info,style=MaterialTheme.typography.labelMedium,color=MaterialTheme.colorScheme.primary)
@@ -122,10 +128,11 @@ internal fun human(value:String)=value.replace('_',' ').lowercase().replaceFirst
                         }
                     }
                     if(type.isNotEmpty())Options("Options for "+name,!s.busy,buildList<Pair<String,()->Unit>>{
+                        add("Details" to {expanded=if(expanded==id)"" else id})
                         if(admin)add("Edit "+type.lowercase() to {target=r;dialog="Edit "+type.lowercase()})
                         if(type!="VENUE")add("Statistics" to {vm.openInsights(type,id,name)})
                         add("Photo" to {vm.openPhoto(type,id,name)})
-                        if(type=="PLAYER" && !r.optBoolean("claimed"))add("Claim profile" to {target=r;dialog="Claim player"})
+                        if(type=="PLAYER" && !r.optBoolean("claimed") && r.isNull("pending_claim"))add("Claim profile" to {target=r;dialog="Claim player"})
                     })
                     if(w.page==WorkspacePage.MEMBERS){
                         StatusTag(r.optString("role"))
@@ -135,13 +142,28 @@ internal fun human(value:String)=value.replace('_',' ').lowercase().replaceFirst
                     if(w.page==WorkspacePage.CLAIMS)StatusTag(r.optString("status"))
                     if(w.page==WorkspacePage.STAFF && admin)TextButton(onClick={target=r;dialog="Revoke team role"},enabled=!s.busy){Text("Revoke")}
                     if(w.page==WorkspacePage.ROSTER && r.isNull("left_at") && admin)
-                        Options("Roster options",!s.busy,listOf("End membership" to {target=r;dialog="Remove player"}))
+                        Options("Roster options",!s.busy,listOf("Change jersey" to {target=r;dialog="Change jersey"},"End membership" to {target=r;dialog="Remove player"}))
+                    if(w.page==WorkspacePage.SQUADS)Options("Squad actions",!s.busy,listOf("Edit squad" to {target=r;dialog="Edit squad"}))
                     if(w.page==WorkspacePage.SQUADS)TextButton(onClick={vm.workspaceSquad(id,name)},enabled=!s.busy){Text("Players")}
+                }
+                if(type.isNotEmpty() && expanded==id)Column(Modifier.fillMaxWidth().padding(horizontal=12.dp,vertical=6.dp),verticalArrangement=Arrangement.spacedBy(5.dp)){
+                    fun fieldValue(key:String)=if(r.isNull(key) || r.optString(key).isBlank())"—" else r.optString(key)
+                    val details=when(type){
+                        "PLAYER"->listOf("Playing role" to human(fieldValue("playing_role")),"Batting" to human(fieldValue("batting_style")),"Bowling" to human(fieldValue("bowling_style")),"Active teams" to fieldValue("active_teams"))
+                        "TEAM"->listOf("Active roster" to fieldValue("roster_count"),"Squads" to fieldValue("squads"),"Organization" to w.org.name)
+                        else->listOf("Surface" to human(fieldValue("surface")),"Matches" to fieldValue("match_count"),"Next match" to if(r.isNull("next_match"))"—" else activityTime(r.optString("next_match")))
+                    }
+                    for((label,value) in details+("Created" to if(r.isNull("created_at"))"—" else activityTime(r.optString("created_at")))){
+                        Row(Modifier.fillMaxWidth()){Text(label,Modifier.weight(1f),style=MaterialTheme.typography.bodySmall);Text(value,Modifier.weight(1.3f),style=MaterialTheme.typography.labelLarge)}
+                    }
                 }
                 if(type=="TEAM")Actions{
                     TextButton(onClick={vm.workspaceTeam(id,name,WorkspacePage.STAFF)},enabled=!s.busy){Text("Roles")}
                     TextButton(onClick={vm.workspaceTeam(id,name,WorkspacePage.ROSTER)},enabled=!s.busy){Text("Roster")}
                     TextButton(onClick={vm.workspaceTeam(id,name,WorkspacePage.SQUADS)},enabled=!s.busy){Text("Squads")}
+                }
+                if(w.page==WorkspacePage.CLAIMS && r.optString("status")=="PENDING" && r.optString("claimant_id")==s.account?.id)Actions{
+                    TextButton(onClick={target=r;dialog="Withdraw claim"},enabled=!s.busy){Text("Withdraw claim")}
                 }
                 if(w.page==WorkspacePage.CLAIMS && admin && r.optString("status")=="PENDING" && r.optString("claimant_id")!=s.account?.id)Actions{
                     TextButton(onClick={target=r;dialog="Reject claim"},enabled=!s.busy){Text("Reject")}
@@ -155,24 +177,25 @@ internal fun human(value:String)=value.replace('_',' ').lowercase().replaceFirst
     dialog?.let{action->WorkspaceDialog(action,w,target,{dialog=null;target=null},vm)}
 }
 @Composable private fun WorkspaceDialog(title:String,w:Workspace,target:JSONObject?,dismiss:()->Unit,vm:CricketViewModel){
-    val editing=title in listOf("Edit player","Edit team","Edit venue")
+    val editing=title in listOf("Edit player","Edit team","Edit venue","Edit squad")
     val action=if(editing)title.replaceFirst("Edit","New") else title
     val source=target.takeIf{editing || title=="Change role"}
     var name by remember(action){mutableStateOf(source?.let{it.optString("display_name",it.optString("name"))}.orEmpty())}
-    var desc by remember(action){mutableStateOf(source?.optString(if(action=="New venue")"address" else "description").orEmpty())}
+    var desc by remember(action){mutableStateOf(source?.optString(when(action){"New venue"->"address";"New squad"->"season";else->"description"}).orEmpty())}
     var bat by remember(action){mutableStateOf(source?.optString("batting_style")?:"UNSPECIFIED")}
     var bowl by remember(action){mutableStateOf(source?.optString("bowling_style")?:"UNSPECIFIED")}
     var role by remember(action){mutableStateOf(if(action=="Assign team role")"MANAGER" else if(action=="Invite member")"MEMBER" else source?.optString(if(action=="Change role")"role" else "playing_role")?:"UNSPECIFIED")}
     var surface by remember(action){mutableStateOf(source?.optString("surface")?:"UNSPECIFIED")}
     var player by remember(action){mutableStateOf("")}
-    var jersey by remember(action){mutableStateOf("")}
+    var jersey by remember(action){mutableStateOf(if(target!=null && !target.isNull("jersey_number"))target.optString("jersey_number") else "")}
+    var query by remember(action){mutableStateOf("")}
     var selected by remember(action){mutableStateOf(w.rows.map{it.optString("id")}.toSet())}
-    val selectable=if(w.page==WorkspacePage.STAFF)w.choices.map{it.getString("user_id") to it.optString("display_name")} else if(w.page==WorkspacePage.SQUAD_PLAYERS)w.choices.filter{it.isNull("left_at")}.map{it.getString("player_id") to it.optString("display_name")} else w.choices.map{it.getString("id") to it.optString("display_name")}
+    val selectable=if(w.page==WorkspacePage.STAFF)w.choices.map{it.getString("user_id") to it.optString("display_name")} else if(w.page==WorkspacePage.SQUAD_PLAYERS)w.choices.filter{it.isNull("left_at")}.map{it.getString("player_id") to it.optString("display_name")} else w.choices.filterNot{candidate->w.rows.any{it.isNull("left_at") && it.optString("player_id")==candidate.optString("id")}}.map{it.getString("id") to it.optString("display_name")}
     val valid=when(action){
         "New player","New team","New venue","New squad"->name.isNotBlank() && name.length<=120 && desc.length<=(if(action=="New squad")80 else if(action=="New venue")500 else 1000)
         "Invite member"->runCatching{safeId(name.trim())}.isSuccess
         "Assign team role"->player.isNotBlank()
-        "Add player"->player.isNotBlank() && (jersey.isBlank() || jersey.toIntOrNull()?.let{it in 0..999}==true)
+        "Add player","Change jersey"->(player.isNotBlank() || action=="Change jersey") && (jersey.isBlank() || jersey.toIntOrNull()?.let{it in 0..999}==true)
         "Approve claim","Reject claim"->desc.isNotBlank() && desc.length<=500
         "Edit selection"->selected.size<=40 && selected.all{id->selectable.any{it.first==id}}
         else->target!=null
@@ -199,12 +222,15 @@ internal fun human(value:String)=value.replace('_',' ').lowercase().replaceFirst
                 "Revoke team role"->Text("Remove the "+human(target?.optString("role").orEmpty())+" role from "+(selectable.firstOrNull{it.first==target?.optString("user_id")}?.second?:"this member")+"?")
                 "Change role"->{Text(name);EnumChoice("Role",role,listOf("MEMBER","ADMIN")){role=it}}
                 "Invite member"->{CompactField(name,{name=it},"Account UUID");EnumChoice("Role",role,if(w.org.role=="OWNER")listOf("MEMBER","ADMIN") else listOf("MEMBER")){role=it}}
+                "Change jersey"->{Text(target?.optString("display_name").orEmpty());CompactField(jersey,{jersey=it},"Jersey number (0–999 or blank)")}
+                "Withdraw claim"->Text("Withdraw your request for "+target?.optString("player_name","this player")+"?")
                 "Add player"->{Choice("Player",player,selectable){player=it};CompactField(jersey,{jersey=it},"Jersey number (optional)")}
                 "Edit selection"->{
                     Text("Choose up to 40 active roster players. "+selected.size+" selected.")
                     if(selected.any{id->selectable.none{it.first==id}})TextButton(onClick={selected=selected.intersect(selectable.map{it.first}.toSet())}){Text("Remove unavailable selections")}
-                    LazyColumn(Modifier.heightIn(max=260.dp)){items(selectable){(id,n)->Row(verticalAlignment=Alignment.CenterVertically){
-                        Checkbox(id in selected,{checked->selected=if(checked)selected+id else selected-id});Text(n)
+                    CompactField(query,{query=it},"Find roster player")
+                    LazyColumn(Modifier.heightIn(max=260.dp)){items(selectable.filter{it.second.contains(query.trim(),true)}){(id,n)->Row(verticalAlignment=Alignment.CenterVertically){
+                        Checkbox(id in selected,{checked->selected=if(checked)selected+id else selected-id},enabled=id in selected || selected.size<40);Text(n)
                     }}}
                 }
                 "Approve claim","Reject claim"->CompactField(desc,{desc=it},"Review reason")
@@ -220,7 +246,7 @@ internal fun human(value:String)=value.replace('_',' ').lowercase().replaceFirst
             "New player"->saveRecord(body.put("displayName",name.trim()).put("battingStyle",bat).put("bowlingStyle",bowl).put("playingRole",role))
             "New team"->saveRecord(body.put("name",name.trim()).put("description",desc))
             "New venue"->saveRecord(body.put("name",name.trim()).put("address",desc).put("surface",surface))
-            "New squad"->vm.workspaceWrite("create",body.put("name",name.trim()).put("season",desc))
+            "New squad"->saveRecord(body.put("name",name.trim()).put("season",desc))
             "Assign team role"->vm.workspaceWrite("create",body.put("userId",player).put("role",role))
             "Revoke team role"->vm.workspaceWrite("revokeStaff",body.put("role",requireNotNull(target).getString("role")),requireNotNull(target).getString("user_id"))
             "Change role"->vm.workspaceWrite("role",body.put("role",role),requireNotNull(target).getString("user_id"))
@@ -229,6 +255,8 @@ internal fun human(value:String)=value.replace('_',' ').lowercase().replaceFirst
             "Edit selection"->vm.workspaceWrite("selection",body.put("playerIds",JSONArray(selected.toList())))
             "Approve claim","Reject claim"->vm.workspaceWrite("review",body.put("approve",action=="Approve claim").put("note",desc),requireNotNull(target).getString("id"))
             "Claim player"->vm.workspaceWrite("claim",body,requireNotNull(target).getString("id"))
+            "Withdraw claim"->vm.workspaceWrite("withdraw",body,requireNotNull(target).getString("id"))
+            "Change jersey"->vm.workspaceWrite("jersey",body.put("jerseyNumber",jersey.toIntOrNull()?:JSONObject.NULL).put("playerId",requireNotNull(target).getString("player_id")),requireNotNull(target).getString("id"))
             "Remove player"->vm.workspaceWrite("remove",body,requireNotNull(target).getString("id"))
         };dismiss()
     }){Text("Confirm")}},dismissButton={TextButton(onClick=dismiss){Text("Cancel")}})

@@ -16,9 +16,9 @@ import java.util.Locale
 import org.json.JSONObject
 
 @Composable internal fun DirectoryPhoto(vm:CricketViewModel,account:String,org:String,type:String,row:JSONObject,name:String){
-    val id=row.getString("id")
+    val id=if(type=="PLAYER" && row.has("player_id"))row.getString("player_id") else row.getString("id")
     val path="organizations/$org/photos/$type/$id"
-    val version=if(row.isNull("photo_version"))"" else row.optString("photo_version")
+    val version=if(!row.has("photo_version"))"legacy" else if(row.isNull("photo_version"))"" else row.optString("photo_version")
     key(account,path,version){
         val image by produceState<android.graphics.Bitmap?>(null,row){
             if(version.isNotEmpty())value=vm.thumbnail(account,path,version)

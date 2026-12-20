@@ -26,6 +26,7 @@ private fun overs(balls:Int)="${balls/6}.${balls%6}"
     var handover by remember(match){mutableStateOf("")}
     var undoReason by remember(match){mutableStateOf("")}
     var undoDialog by remember(match){mutableStateOf(false)}
+    var showDevice by remember(match){mutableStateOf(false)}
     var advanced by remember(match){mutableStateOf(false)}
     var bowler by remember(match,innings?.number,innings?.legalBalls?.div(6),innings?.currentBowler){mutableStateOf(innings?.currentBowler?.toString()?:"")}
     val eligible=innings?.bowlingPlayers?.filter{p->(innings.currentBowler==null && p!=innings.previousBowler || p==innings.currentBowler) &&
@@ -34,8 +35,11 @@ private fun overs(balls:Int)="${balls/6}.${balls%6}"
     val usable=local!=null && !local.snapshot.blocked && m.lease?.optBoolean("currentDevice")!=false
     val canBall=usable && local?.status=="IN_PROGRESS" && innings?.complete==false && selected!=null && !s.busy
     LazyColumn(Modifier.fillMaxSize(),contentPadding=PaddingValues(12.dp),verticalArrangement=Arrangement.spacedBy(8.dp)){
-        item{Text(team(d.getString("home_team_id"))+" vs "+team(d.getString("away_team_id")),style=MaterialTheme.typography.titleMedium)}
-        item{OutlinedCard(Modifier.fillMaxWidth()){Column(Modifier.padding(12.dp),verticalArrangement=Arrangement.spacedBy(4.dp)){
+        item{Row(verticalAlignment=Alignment.CenterVertically){
+            Text(team(d.getString("home_team_id"))+" vs "+team(d.getString("away_team_id")),Modifier.weight(1f),style=MaterialTheme.typography.titleMedium)
+            if(usable)TextButton(onClick={showDevice=!showDevice}){Text(if(showDevice)"Hide" else if(local?.pending?.isNotEmpty()==true)"Sync · "+local.pending.size else "Device")}
+        }}
+        if(!usable || showDevice || local?.pending?.isNotEmpty()==true)item{OutlinedCard(Modifier.fillMaxWidth()){Column(Modifier.padding(10.dp),verticalArrangement=Arrangement.spacedBy(4.dp)){
             Text(when{local?.snapshot?.blocked==true->"Sync conflict — scoring blocked";m.lease?.optBoolean("currentDevice")==false->"Another device is authorized";local==null->"Authorization required";local.pending.isNotEmpty()->"Provisional score · ${local.pending.size} pending";else->"Last confirmed score"},style=MaterialTheme.typography.titleMedium,color=if(local?.snapshot?.blocked==true)MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.primary)
             if(BuildConfig.DEBUG && local!=null)Text("Revision ${local.snapshot.revision} · Device ${local.snapshot.generation}",style=MaterialTheme.typography.labelSmall)
             if(local?.snapshot?.blocked==true){
@@ -58,7 +62,11 @@ private fun overs(balls:Int)="${balls/6}.${balls%6}"
                     Box(Modifier.weight(1f)){ScoreNumber("${innings.runs}/${innings.wickets}",true)}
                     Text("${overs(innings.legalBalls)} / ${innings.rules.overs} overs",style=MaterialTheme.typography.titleSmall)
                 }
-                    innings.target?.let{target->Text("Target $target · Need "+(target-innings.runs).coerceAtLeast(0)+" from "+(innings.rules.overs*6-innings.legalBalls).coerceAtLeast(0)+" balls")}
+                    Text("Run rate "+rateText(innings.runs,innings.legalBalls)+" · "+(innings.rules.overs*6-innings.legalBalls).coerceAtLeast(0)+" balls left",style=MaterialTheme.typography.labelLarge)
+                    innings.target?.let{Text("Target $it")}
+                    chaseProgress(innings.target,innings.runs,innings.legalBalls,innings.rules.overs,innings.complete)?.let{chase->
+                        Text("${chase.runsNeeded} from ${chase.ballsRemaining} balls · Required rate ${chase.requiredRate}")
+                    }
                     if(innings.freeHit && !innings.complete)StatusTag("Free hit")
                     Text("Extras ${innings.wides+innings.noBalls+innings.byes+innings.legByes}  ·  Wd ${innings.wides}  Nb ${innings.noBalls}  B ${innings.byes}  Lb ${innings.legByes}")
                 }
@@ -66,14 +74,14 @@ private fun overs(balls:Int)="${balls/6}.${balls%6}"
         }
         if(innings!=null && !innings.complete){
             item{OutlinedCard(Modifier.fillMaxWidth()){Column(Modifier.padding(12.dp)){
-                Text("Batters",style=MaterialTheme.typography.titleMedium)
+                Row{Text("Batters",Modifier.weight(1f),style=MaterialTheme.typography.titleSmall);Text("R (B)    4s / 6s    SR",style=MaterialTheme.typography.labelMedium)}
                 listOf(innings.striker,innings.nonStriker).forEachIndexed{i,id->
                     val b=innings.batting.getValue(id)
-                    Row{Text(name(id)+if(i==0)" *" else "",Modifier.weight(1f));Text("${b.runs} (${b.balls})")}
+                    Row{Text(name(id)+if(i==0)" *" else "",Modifier.weight(1f));Text("${b.runs} (${b.balls})    ${b.fours} / ${b.sixes}    "+rateText(b.runs,b.balls,100))}
                 }
             }}}
             item{Choice("Bowler",selected?.toString()?:"",eligible.map{it.toString() to name(it)}){bowler=it}}
-            if(selected!=null)item{val b=innings.bowling[selected]?:Bowling();Text("Bowling: ${overs(b.balls)} overs · ${b.runs} runs · ${b.wickets} wickets")}
+            if(selected!=null)item{val b=innings.bowling[selected]?:Bowling();Text("Bowling: ${overs(b.balls)} overs · ${b.runs} runs · ${b.wickets} wickets · Econ "+rateText(b.runs,b.balls)+"")}
             item{Text("Runs off the bat",style=MaterialTheme.typography.titleMedium)}
             item{Column(verticalArrangement=Arrangement.spacedBy(8.dp)){
                 listOf(0,1,2,3,4,6).chunked(3).forEach{runs->

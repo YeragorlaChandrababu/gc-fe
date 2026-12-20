@@ -24,7 +24,7 @@ private val extraKeys=listOf("wides","noBalls","byes","legByes")
     val target=if(row.isNull("target"))null else row.optInt("target")
     val overs=row.optJSONObject("rules")?.optInt("overs")?.takeIf{it>0}?:scheduledOvers
     val chase=chaseProgress(target,runs,balls,overs,complete)
-    var expanded by rememberSaveable(row.optInt("number")){mutableStateOf(false)}
+    var expanded by rememberSaveable(row.optInt("number"),team){mutableStateOf(!complete)}
     Card(Modifier.fillMaxWidth()){
         Column(Modifier.padding(12.dp),verticalArrangement=Arrangement.spacedBy(8.dp)){
             Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically){
@@ -74,7 +74,14 @@ private val extraKeys=listOf("wides","noBalls","byes","legByes")
     val bowling=row.optJSONObject("bowling")?:JSONObject()
     val complete=row.optBoolean("complete")
     fun name(id:String)=names[id]?.takeIf{it.isNotBlank()}?:"Player"
-    fun ids(o:JSONObject)=o.keys().asSequence().sortedWith(compareBy<String>{name(it).lowercase()}.thenBy{it}).toList()
+    fun ids(o:JSONObject)=o.keys().asSequence().sortedWith(compareBy<String>{
+        when{
+            !complete && it==row.optString("striker")->0
+            !complete && it==row.optString("nonStriker")->1
+            !complete && it==row.optString("currentBowler")->0
+            else->2
+        }
+    }.thenBy{name(it).lowercase()}).toList()
     Text("Batting",style=MaterialTheme.typography.titleSmall)
     Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically){
         Text("Batter",Modifier.weight(3.1f),style=MaterialTheme.typography.labelSmall)
@@ -126,5 +133,5 @@ private val extraKeys=listOf("wides","noBalls","byes","legByes")
             }
         }
     }
-    Text("Players listed alphabetically · SR: batting strike rate · Econ: bowling economy",style=MaterialTheme.typography.labelSmall,color=MaterialTheme.colorScheme.onSurfaceVariant)
+    Text("SR = strike rate · Econ = runs per over",style=MaterialTheme.typography.labelSmall,color=MaterialTheme.colorScheme.onSurfaceVariant)
 }
