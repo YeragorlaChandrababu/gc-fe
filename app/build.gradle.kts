@@ -26,6 +26,16 @@ android {
             resValue("string","test_app_name","Gully Cricket Test")
             manifestPlaceholders["appLabel"] = "@string/test_app_name"
         }
+        // Isolate public testing from private accounts, queued scoring and Room data.
+        create("publicTest") {
+            initWith(getByName("debug"))
+            matchingFallbacks += listOf("debug")
+            applicationIdSuffix = ".publictest"
+            versionNameSuffix = "-public-test"
+            resValue("string", "public_test_name", "Gully Cricket Public Test")
+            manifestPlaceholders["appLabel"] = "@string/public_test_name"
+            buildConfigField("String", "API_URL", "\"https://home-server.tailba779a.ts.net:8443\"")
+        }
     }
     buildFeatures { compose = true; buildConfig = true }
     compileOptions {
