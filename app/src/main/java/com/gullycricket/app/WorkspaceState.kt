@@ -10,7 +10,7 @@ enum class WorkspacePage(val title:String,val path:String) {
 data class Workspace(val org:Organization,val page:WorkspacePage=WorkspacePage.PLAYERS,
     val rows:List<JSONObject> = emptyList(),val teamId:String?=null,val teamName:String?=null,
     val squadId:String?=null,val squadName:String?=null,val choices:List<JSONObject> = emptyList(),
-    val offset:Int=0,val more:Boolean=false)
+    val offset:Int=0,val more:Boolean=false,val loaded:Boolean=false)
 fun jsonRows(raw:String):List<JSONObject> {
     val a=JSONArray(raw)
     return (0 until a.length()).map{a.getJSONObject(it)}

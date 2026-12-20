@@ -23,7 +23,7 @@ import org.json.JSONArray
 
 data class Organization(val id:String,val name:String,val role:String,val kind:String)
 data class Account(val name:String,val email:String,val username:String,val theme:String,val id:String,val bio:String)
-data class CricketState(val busy:Boolean=false,val refreshing:Boolean=false,val manual:Boolean=false,val offline:Boolean=false,val loadedLists:Set<String> = emptySet(),val saving:String?=null,val syncingMatch:String?=null,val account:Account?=null,val restoring:Boolean=true,
+data class CricketState(val busy:Boolean=false,val refreshing:Boolean=false,val manual:Boolean=false,val offline:Boolean=false,val loadedLists:Set<String> = emptySet(),val saving:String?=null,val pendingTeams:Set<Boolean> = emptySet(),val syncingMatch:String?=null,val account:Account?=null,val restoring:Boolean=true,
     val message:String?=null,val error:String?=null,val matches:List<PublicMatch> = emptyList(),
     val filter:String="LIVE",val organizations:List<Organization> = emptyList(),val theme:String="SYSTEM",
     val detail:JSONObject?=null,val publicTournaments:List<JSONObject> = emptyList(),val workspace:Workspace?=null,val extras:AccountExtras=AccountExtras(),val matchWorkspace:MatchWorkspace=MatchWorkspace(),val recoverable:List<RecoverableMatch> = emptyList(),val offlineIdentity:Boolean=false,val tournamentWorkspace:TournamentWorkspace=TournamentWorkspace(),val publicTournamentDetail:JSONObject?=null,val insights:Insights?=null,val awards:AwardPanel?=null,val photo:PhotoPanel?=null)
@@ -36,6 +36,7 @@ class CricketViewModel(app:Application):AndroidViewModel(app) {
     private val connectivity=app.getSystemService(ConnectivityManager::class.java)
     private fun connected()=connectivity?.getNetworkCapabilities(connectivity.activeNetwork)?.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED)==true
     private val mutable=MutableStateFlow(CricketState(theme=prefs.getString("theme","SYSTEM")?:"SYSTEM"))
+    private val squadJobs=mutableMapOf<Boolean,kotlinx.coroutines.Job>()
     val state=mutable.asStateFlow()
     init {
         scoring.periodic()
@@ -90,6 +91,7 @@ class CricketViewModel(app:Application):AndroidViewModel(app) {
     private val clubCache=linkedMapOf<String,ClubPage>()
     private data class ClubPage(val workspace:Workspace,val matches:MatchWorkspace?,val events:TournamentWorkspace?,val time:Long)
     private fun clearPrivate(){
+        cancelSquads()
         clubCache.clear()
         loadedAt.clear()
     }
@@ -303,7 +305,7 @@ class CricketViewModel(app:Application):AndroidViewModel(app) {
             WorkspacePage.SQUAD_PLAYERS->allRows(base+"/teams/"+safeId(requireNotNull(w.teamId))+"/roster")
             else->emptyList()
         }
-        mutable.update{it.copy(workspace=w.copy(rows=if(append)w.rows+rows else rows,choices=choices,offset=offset,more=paged && rows.size==50))}
+        mutable.update{it.copy(workspace=w.copy(rows=if(append)w.rows+rows else rows,choices=choices,offset=offset,more=paged && rows.size==50,loaded=true))}
     }
     private suspend fun allRows(path:String):List<JSONObject> {
         val result=mutableListOf<JSONObject>()
@@ -315,13 +317,14 @@ class CricketViewModel(app:Application):AndroidViewModel(app) {
         return result
     }
     private fun navigateClub(w:Workspace){
+        cancelSquads()
         val s=mutable.value
         if(s.busy || s.restoring || s.account==null)return
         val key=workspacePath(w)
         if(s.workspace?.let{workspacePath(it)}==key && s.refreshing && activeKey==key)return
         cancelRefresh()
         val hit=clubCache[key]?.takeIf{it.workspace.org==w.org}
-        mutable.update{it.copy(workspace=hit?.workspace?:w.copy(rows=emptyList(),choices=emptyList(),offset=0,more=false),
+        mutable.update{it.copy(workspace=hit?.workspace?:w.copy(rows=emptyList(),choices=emptyList(),offset=0,more=false,loaded=false),
             matchWorkspace=hit?.matches?:MatchWorkspace(),tournamentWorkspace=hit?.events?:TournamentWorkspace())}
         if(!BrowsePolicy.fresh(w.page.name,hit?.time,System.currentTimeMillis()))
             browse(key,quiet=hit!=null){loadWorkspace(w)}
@@ -341,6 +344,7 @@ class CricketViewModel(app:Application):AndroidViewModel(app) {
         navigateClub(w.copy(page=WorkspacePage.SQUAD_PLAYERS,squadId=safeId(id),squadName=name))
     }
     fun workspaceBack(){
+        cancelSquads()
         if(mutable.value.busy)return
         val w=mutable.value.workspace?:return
         cancelRefresh()
@@ -472,17 +476,56 @@ class CricketViewModel(app:Application):AndroidViewModel(app) {
         val teams=allRows(base+"/teams")
         val venues=allRows(base+"/venues")
         val members=allRows(base+"/members")
-        mutable.update{it.copy(workspace=w,matchWorkspace=MatchWorkspace(teams,venues,members,
+        mutable.update{it.copy(workspace=w.copy(loaded=true),matchWorkspace=MatchWorkspace(teams,venues,members,
             if(append)old.matches+rows else rows,offset=offset,more=rows.size==50))}
     }
-    fun matchTeams(home:Boolean,id:String)=refresh run@{
-        val w=mutable.value.workspace?:return@run
-        val squads=if(id.isEmpty())emptyList() else jsonRows(api.authorized(orgBase(w)+"/teams/"+safeId(id)+"/squads"))
-        mutable.update{it.copy(matchWorkspace=if(home)it.matchWorkspace.copy(homeChoice=id,homeSquads=squads) else it.matchWorkspace.copy(awayChoice=id,awaySquads=squads))}
+    private fun cancelSquads(){
+        squadJobs.values.forEach{it.cancel()}
+        squadJobs.clear()
+        mutable.update{it.copy(pendingTeams=emptySet())}
     }
-    fun scheduleMatch(body:JSONObject)=run{
+    fun matchTeams(home:Boolean,id:String){
+        val w=mutable.value.workspace?:return
+        if(w.page!=WorkspacePage.MATCHES || mutable.value.busy)return
+        squadJobs.remove(home)?.cancel()
+        mutable.update{state->
+            val m=state.matchWorkspace
+            state.copy(pendingTeams=state.pendingTeams+home,matchWorkspace=if(home)m.copy(homeChoice=id,homeSquads=emptyList())
+                else m.copy(awayChoice=id,awaySquads=emptyList()))
+        }
+        val job=viewModelScope.launch(start=kotlinx.coroutines.CoroutineStart.LAZY){
+            try{
+                val squads=if(id.isEmpty())emptyList() else jsonRows(api.authorized(orgBase(w)+"/teams/"+safeId(id)+"/squads"))
+                currentCoroutineContext().ensureActive()
+                mutable.update{state->
+                    val m=state.matchWorkspace
+                    if(state.workspace?.org?.id!=w.org.id || state.workspace?.page!=WorkspacePage.MATCHES)state
+                    else if(home && m.homeChoice==id)state.copy(matchWorkspace=m.copy(homeSquads=squads))
+                    else if(!home && m.awayChoice==id)state.copy(matchWorkspace=m.copy(awaySquads=squads))
+                    else state
+                }
+            }catch(e:CancellationException){throw e}
+            catch(e:Exception){
+                currentCoroutineContext().ensureActive()
+                Diagnostics.failure(Area.REFRESH,e)
+                mutable.update{state->
+                    val m=state.matchWorkspace
+                    state.copy(error=describe(e),matchWorkspace=if(home)m.copy(homeChoice="") else m.copy(awayChoice=""))
+                }
+            }finally{
+                if(squadJobs[home]===currentCoroutineContext()[kotlinx.coroutines.Job]){
+                    squadJobs.remove(home)
+                    mutable.update{it.copy(pendingTeams=it.pendingTeams-home)}
+                }
+            }
+        }
+        squadJobs[home]=job
+        job.start()
+    }
+    fun scheduleMatch(body:JSONObject)=save("schedule"){
+        if(mutable.value.pendingTeams.isNotEmpty())return@save
         clubCache.clear()
-        val w=mutable.value.workspace?:return@run
+        val w=mutable.value.workspace?:return@save
         val id=JSONObject(api.authorized(orgBase(w)+"/matches","POST",body)).getString("id")
         loadMatchWorkspace(w);loadMatchDetail(w,id);mutable.update{it.copy(message="Match scheduled.")}
     }
@@ -510,6 +553,7 @@ class CricketViewModel(app:Application):AndroidViewModel(app) {
     }
     fun openMatch(id:String)=refresh run@{mutable.value.workspace?.let{loadMatchDetail(it,id)}}
     fun matchBack()=refresh run@{
+        cancelSquads()
         val w=mutable.value.workspace?:return@run
         val m=mutable.value.matchWorkspace
         when{
@@ -723,7 +767,7 @@ class CricketViewModel(app:Application):AndroidViewModel(app) {
         val offset=if(append)previous.offset+50 else 0
         val rows=jsonRows(api.authorized(orgBase(w)+"/tournaments?limit=50&offset=$offset"))
         val teams=allRows(orgBase(w)+"/teams");val venues=allRows(orgBase(w)+"/venues")
-        mutable.update{it.copy(workspace=w,tournamentWorkspace=TournamentWorkspace(
+        mutable.update{it.copy(workspace=w.copy(loaded=true),tournamentWorkspace=TournamentWorkspace(
             if(append)previous.tournaments+rows else rows,offset,rows.size==50,teams=teams,venues=venues))}
     }
     private suspend fun loadTournament(w:Workspace,id:String,append:Boolean=false){

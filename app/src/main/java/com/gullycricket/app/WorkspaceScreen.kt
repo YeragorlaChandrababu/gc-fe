@@ -63,9 +63,9 @@ internal fun human(value:String)=value.replace('_',' ').lowercase().replaceFirst
                 WorkspacePage.SQUAD_PLAYERS->"Edit selection"
                 else->null
             }
-            if(action!=null)Button(onClick={dialog=action},enabled=!s.busy){Text(action)}
+            if(action!=null)Button(onClick={dialog=action},enabled=!s.busy && w.loaded){Text(action)}
         }}
-        if(w.rows.isEmpty())item{Text("No records loaded.",color=MaterialTheme.colorScheme.onSurfaceVariant)}
+        if(w.rows.isEmpty() && w.loaded)item{Text("No records loaded.",color=MaterialTheme.colorScheme.onSurfaceVariant)}
         items(w.rows){r->
             val name=if(w.page==WorkspacePage.CLAIMS)"Claim "+r.optString("id").take(8) else r.optString("display_name",r.optString("name",r.optString("id")))
             OutlinedCard(Modifier.fillMaxWidth()){Column(Modifier.padding(10.dp),verticalArrangement=Arrangement.spacedBy(3.dp)){
@@ -115,7 +115,7 @@ internal fun human(value:String)=value.replace('_',' ').lowercase().replaceFirst
                 }
             }}
         }
-        if(w.rows.isEmpty() && s.refreshing)item{ListPlaceholder()}
+        if(!w.loaded && s.refreshing)item{ListPlaceholder()}
         if(w.more)item{OutlinedButton(onClick={vm.refreshWorkspace(true)},enabled=!s.busy){Text("Load more")}}
     }
     dialog?.let{action->WorkspaceDialog(action,w,target,{dialog=null;target=null},vm)}

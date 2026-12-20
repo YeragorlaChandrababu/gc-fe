@@ -24,9 +24,10 @@ private fun teamName(m:MatchWorkspace,id:String)=m.teams.firstOrNull{it.optStrin
 @Composable internal fun MatchManagementScreen(vm:CricketViewModel,s:CricketState){
     val w=s.workspace?:return
     val m=s.matchWorkspace
+    val matchListState=androidx.compose.foundation.lazy.rememberLazyListState()
     val admin=w.org.role in setOf("OWNER","ADMIN")
     val d=m.detail
-    var create by remember(w.org.id){mutableStateOf(false)}
+    var create by androidx.compose.runtime.saveable.rememberSaveable(w.org.id){mutableStateOf(false)}
     BackHandler(enabled=!s.busy){if(create)create=false else vm.matchBack()}
     if(create){
         ScheduleMatchForm(vm,s){create=false};return
@@ -37,14 +38,14 @@ private fun teamName(m:MatchWorkspace,id:String)=m.teams.firstOrNull{it.optStrin
         LineupForm(vm,s);return
     }
     if(d!=null){MatchDetailScreen(vm,s,admin);return}
-    LazyColumn(Modifier.fillMaxSize(),contentPadding=PaddingValues(12.dp),verticalArrangement=Arrangement.spacedBy(8.dp)){
+    LazyColumn(Modifier.fillMaxSize(),state=matchListState,contentPadding=PaddingValues(12.dp),verticalArrangement=Arrangement.spacedBy(8.dp)){
         item{TextButton(onClick=vm::matchBack,enabled=!s.busy){Text("Back to organization")}}
         item{Text("Matches",style=MaterialTheme.typography.headlineSmall);Text(w.org.name,style=MaterialTheme.typography.bodySmall)}
         item{Row{
             TextButton(onClick={vm.refreshWorkspace()},enabled=!s.busy){Text("Refresh")}
-            if(admin)Button(onClick={create=true},enabled=!s.busy){Text("Schedule match")}
+            if(admin)Button(onClick={create=true},enabled=!s.busy && w.loaded){Text("Schedule match")}
         }}
-        if(m.matches.isEmpty())item{Text("No scheduled matches.")}
+        if(m.matches.isEmpty())item{if(!w.loaded && s.refreshing)ListPlaceholder() else if(w.loaded)Text("No scheduled matches.")}
         items(m.matches,key={it.getString("id")}){row->
             OutlinedCard(onClick={vm.openMatch(row.getString("id"))},enabled=!s.busy,modifier=Modifier.fillMaxWidth()){
                 Column(Modifier.padding(12.dp),verticalArrangement=Arrangement.spacedBy(4.dp)){
@@ -82,6 +83,7 @@ private fun teamName(m:MatchWorkspace,id:String)=m.teams.firstOrNull{it.optStrin
         Choice("Away team",m.awayChoice,options(m.teams).filter{it.first!=m.homeChoice}){if(!s.busy)vm.matchTeams(false,it)}
         if(m.homeChoice.isNotEmpty())Choice("Home squad (optional)",homeSquad,listOf("" to "Any active roster player")+options(m.homeSquads)){homeSquad=it}
         if(m.awayChoice.isNotEmpty())Choice("Away squad (optional)",awaySquad,listOf("" to "Any active roster player")+options(m.awaySquads)){awaySquad=it}
+        if(s.pendingTeams.isNotEmpty())SmallProgress()
         Choice("Venue",venue,options(m.venues)){venue=it}
         Choice("Match type",kind,listOf("FRIENDLY" to "Friendly","PRACTICE" to "Practice")){kind=it}
         Choice("Format",format,listOf("T5","T10","T20","ODI","CUSTOM").map{it to it}){format=it;formatOvers(it)?.let{n->overs=n.toString()}}
@@ -91,13 +93,13 @@ private fun teamName(m:MatchWorkspace,id:String)=m.teams.firstOrNull{it.optStrin
         CompactField(start,{start=it},"Start (YYYY-MM-DD HH:mm)")
         CompactField(end,{end=it},"End (YYYY-MM-DD HH:mm)")
         if(listOf(m.teams,m.venues).any{it.size>=500})Text("Selection limited to first 500 records.")
-        Button(enabled=valid && !s.busy,onClick={
+        Button(enabled=valid && !s.busy && s.pendingTeams.isEmpty(),onClick={
             val b=JSONObject().put("homeTeamId",m.homeChoice).put("awayTeamId",m.awayChoice).put("venueId",venue)
                 .put("homeSquadId",homeSquad.takeIf{it.isNotBlank()}?:JSONObject.NULL).put("awaySquadId",awaySquad.takeIf{it.isNotBlank()}?:JSONObject.NULL)
                 .put("kind",kind).put("format",format).put("overs",overs.toInt()).put("teamSize",size.toInt())
                 .put("scheduledStart",requireNotNull(from).toString()).put("scheduledEnd",requireNotNull(to).toString())
             vm.scheduleMatch(b)
-        },modifier=Modifier.fillMaxWidth()){Text("Schedule match")}
+        },modifier=Modifier.fillMaxWidth()){if(s.saving=="schedule")SmallProgress();Text("Schedule match")}
     }
 }
 @Composable private fun MatchDetailScreen(vm:CricketViewModel,s:CricketState,admin:Boolean){

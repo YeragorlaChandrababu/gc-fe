@@ -60,7 +60,7 @@ private enum class Tab(val label:String) { MATCHES("Matches"),TOURNAMENTS("Event
     var tab by rememberSaveable{mutableStateOf(Tab.MATCHES)}
     LaunchedEffect(s.matchWorkspace.recovered){if(s.matchWorkspace.recovered)tab=Tab.CLUBS}
     val lifecycle=LocalLifecycleOwner.current.lifecycle
-    LaunchedEffect(lifecycle,tab,s.restoring,s.account?.id){
+    LaunchedEffect(lifecycle,tab,s.restoring,s.account?.id,s.busy){
         lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED){
             while(true){
                 vm.visible(tab.name)

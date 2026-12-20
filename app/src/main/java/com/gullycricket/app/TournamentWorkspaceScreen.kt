@@ -24,6 +24,7 @@ private fun choices(rows:List<JSONObject>)=rows.map{it.getString("id") to it.opt
         if(d==null){
             item{Text("Tournaments",style=MaterialTheme.typography.headlineSmall);Text(w.org.name)}
             if(admin)item{Button(onClick={action="Create"},enabled=!s.busy){Text("New tournament")}}
+            if(t.tournaments.isEmpty() && !w.loaded && s.refreshing)item{ListPlaceholder()}
             items(t.tournaments,key={it.getString("id")}){r->OutlinedCard(onClick={vm.tournamentOpen(r.getString("id"))},enabled=!s.busy,modifier=Modifier.fillMaxWidth()){Column(Modifier.padding(12.dp)){
                 Text(r.getString("name"),style=MaterialTheme.typography.titleMedium);Text(human(r.optString("competition_type"))+" · "+human(r.optString("status")));Text(r.optString("season")+" · "+r.optString("format"))
             }}}
