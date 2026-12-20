@@ -17,7 +17,7 @@ private fun choices(rows:List<JSONObject>)=rows.map{it.getString("id") to it.opt
     val admin=w.org.role in setOf("OWNER","ADMIN")
     var action by remember(w.org.id,d?.optString("id")){mutableStateOf<String?>(null)}
     var target by remember{mutableStateOf<JSONObject?>(null)}
-    var page by remember(d?.optString("id")){mutableStateOf("Overview")}
+    var page by androidx.compose.runtime.saveable.rememberSaveable(d?.optString("id")){mutableStateOf("Overview")}
     BackHandler(enabled=!s.busy){vm.tournamentBack()}
     LazyColumn(Modifier.fillMaxSize(),contentPadding=PaddingValues(12.dp),verticalArrangement=Arrangement.spacedBy(8.dp)){
         item{Row{TextButton(onClick=vm::tournamentBack,enabled=!s.busy){Text("Back")};TextButton(onClick={vm.tournamentRefresh()},enabled=!s.busy){Text("Refresh")}}}
@@ -88,12 +88,12 @@ private fun choices(rows:List<JSONObject>)=rows.map{it.getString("id") to it.opt
     action?.let{TournamentDialog(it,t,target,s.busy,vm){action=null;target=null}}
 }
 @Composable private fun TournamentDialog(action:String,t:TournamentWorkspace,target:JSONObject?,busy:Boolean,vm:CricketViewModel,dismiss:()->Unit){
-    var name by remember(action){mutableStateOf("")};var season by remember(action){mutableStateOf("")}
-    var type by remember(action){mutableStateOf("ROUND_ROBIN")};var format by remember(action){mutableStateOf("T20")}
-    var overs by remember(action){mutableStateOf("20")};var size by remember(action){mutableStateOf("11")}
-    var groups by remember(action){mutableStateOf("1")};var win by remember(action){mutableStateOf("2")};var tie by remember(action){mutableStateOf("1")}
-    var squad by remember(t.selectedTeam){mutableStateOf("")};var seed by remember(action){mutableStateOf("1")};var group by remember(action){mutableStateOf("1")}
-    var venue by remember(action){mutableStateOf("")};var start by remember(action){mutableStateOf("")};var end by remember(action){mutableStateOf("")}
+    var name by androidx.compose.runtime.saveable.rememberSaveable(action){mutableStateOf("")};var season by androidx.compose.runtime.saveable.rememberSaveable(action){mutableStateOf("")}
+    var type by androidx.compose.runtime.saveable.rememberSaveable(action){mutableStateOf("ROUND_ROBIN")};var format by androidx.compose.runtime.saveable.rememberSaveable(action){mutableStateOf("T20")}
+    var overs by androidx.compose.runtime.saveable.rememberSaveable(action){mutableStateOf("20")};var size by androidx.compose.runtime.saveable.rememberSaveable(action){mutableStateOf("11")}
+    var groups by androidx.compose.runtime.saveable.rememberSaveable(action){mutableStateOf("1")};var win by androidx.compose.runtime.saveable.rememberSaveable(action){mutableStateOf("2")};var tie by androidx.compose.runtime.saveable.rememberSaveable(action){mutableStateOf("1")}
+    var squad by androidx.compose.runtime.saveable.rememberSaveable(t.selectedTeam){mutableStateOf("")};var seed by androidx.compose.runtime.saveable.rememberSaveable(action){mutableStateOf("1")};var group by androidx.compose.runtime.saveable.rememberSaveable(action){mutableStateOf("1")}
+    var venue by androidx.compose.runtime.saveable.rememberSaveable(action){mutableStateOf("")};var start by androidx.compose.runtime.saveable.rememberSaveable(action){mutableStateOf("")};var end by androidx.compose.runtime.saveable.rememberSaveable(action){mutableStateOf("")}
     val from=runCatching{matchInstant(start)}.getOrNull();val to=runCatching{matchInstant(end)}.getOrNull()
     val valid=when(action){
         "Create"->name.isNotBlank() && name.length<=120 && season.length<=80 && overs.toIntOrNull()?.let{it in 1..50}==true &&

@@ -59,32 +59,50 @@ private enum class Tab(val label:String) { MATCHES("Matches"),TOURNAMENTS("Event
 @Composable private fun CricketApp(vm:CricketViewModel,s:CricketState) {
     var tab by rememberSaveable{mutableStateOf(Tab.MATCHES)}
     LaunchedEffect(s.matchWorkspace.recovered){if(s.matchWorkspace.recovered)tab=Tab.CLUBS}
+    val lifecycle=LocalLifecycleOwner.current.lifecycle
+    LaunchedEffect(lifecycle,tab,s.restoring,s.account?.id){
+        lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED){
+            while(true){
+                vm.visible(tab.name)
+                kotlinx.coroutines.delay(30000)
+            }
+        }
+    }
     val snack=remember{SnackbarHostState()}
     LaunchedEffect(s.message,s.error){val text=s.error?:s.message;if(text!=null){snack.showSnackbar(text,withDismissAction=true,duration=if(s.error!=null)SnackbarDuration.Long else SnackbarDuration.Short);vm.dismiss()}}
     val accountPages=key(s.account?.id){androidx.compose.runtime.saveable.rememberSaveableStateHolder()}
     Scaffold(modifier=Modifier.imePadding(),topBar={
-        TopAppBar(actions={if(BuildConfig.DEBUG)DiagnosticsButton()},title={Column{Text(if(tab==Tab.ACCOUNT)"Account" else "Gully Cricket",style=MaterialTheme.typography.titleLarge)
+        TopAppBar(actions={if(s.manual)SmallProgress();if(BuildConfig.DEBUG)DiagnosticsButton()},title={Column{Text(if(tab==Tab.ACCOUNT)"Account" else "Gully Cricket",style=MaterialTheme.typography.titleLarge)
             if(tab!=Tab.ACCOUNT)Text(if(s.account==null)"Public cricket" else "Welcome, "+s.account.name,style=MaterialTheme.typography.labelMedium,color=MaterialTheme.colorScheme.onSurfaceVariant)}})
     },snackbarHost={SnackbarHost(snack)},bottomBar={
         if(WindowInsets.ime.getBottom(androidx.compose.ui.platform.LocalDensity.current)==0)NavigationBar {
             Tab.entries.forEach{t->
                 NavigationBarItem(selected=tab==t,onClick={
-                    if(tab!=t){tab=t;vm.closeDetail();when(t){Tab.MATCHES->vm.refreshMatches();Tab.TOURNAMENTS->vm.tournaments();Tab.CLUBS->vm.refreshAccount();Tab.ACCOUNT->Unit}}
+                    if(tab!=t){vm.closeDetail();tab=t}
                 },icon={Icon(when(t){Tab.MATCHES->Icons.Default.Home;Tab.TOURNAMENTS->Icons.Default.List;Tab.CLUBS->Icons.Default.Person;Tab.ACCOUNT->Icons.Default.Settings},null)},label={Text(t.label)})
             }
         }
     }){insets->
         Column(Modifier.fillMaxSize().padding(insets)){
-            if(s.busy || s.restoring || s.refreshing)LinearProgressIndicator(Modifier.fillMaxWidth())
+            if(s.offline || s.offlineIdentity)Text("Offline · Showing saved data",Modifier.padding(horizontal=16.dp,vertical=4.dp),
+                style=MaterialTheme.typography.labelMedium,color=MaterialTheme.colorScheme.onSurfaceVariant)
             if(s.photo!=null && s.account!=null){PhotoScreen(vm,s);return@Column}
             if(s.insights!=null && s.account!=null){InsightsScreen(vm,s);return@Column}
             if(s.awards!=null && s.account!=null){AwardsScreen(vm,s);return@Column}
+            val screenKey=when(tab){
+                Tab.MATCHES->"matches-"+s.filter
+                Tab.TOURNAMENTS->"events-"+(s.publicTournamentDetail?.optJSONObject("tournament")?.optString("id")?:"list")
+                Tab.CLUBS->"clubs-"+(s.workspace?.let{workspacePath(it)}?:"home")
+                Tab.ACCOUNT->"account"
+            }+if(s.detail!=null)"-score" else ""
+            accountPages.SaveableStateProvider(screenKey){
             when(tab){
                 Tab.MATCHES->Matches(vm,s)
                 Tab.TOURNAMENTS->Tournaments(vm,s)
                 Tab.CLUBS->Clubs(vm,s){tab=Tab.ACCOUNT}
-                Tab.ACCOUNT->if(s.account==null)AuthScreen(vm,s.busy || s.restoring) else accountPages.SaveableStateProvider(s.account.id){
+                Tab.ACCOUNT->if(s.account==null)AuthScreen(vm,s.busy || s.restoring,s.saving!=null) else {
                     AccountManagementScreen(vm,s){tab=Tab.CLUBS}
+                }
                 }
             }
         }
@@ -131,11 +149,12 @@ private enum class Tab(val label:String) { MATCHES("Matches"),TOURNAMENTS("Event
         }
         item{Row(horizontalArrangement=Arrangement.spacedBy(6.dp)){
             listOf("LIVE" to "Live","UPCOMING" to "Upcoming","RESULTS" to "Results").forEach{(key,label)->
-                FilterChip(selected=s.filter==key,onClick={vm.refreshMatches(key)},enabled=!s.busy && !s.restoring,label={Text(label)})
+                FilterChip(selected=s.filter==key,onClick={vm.selectFilter(key)},enabled=!s.busy && !s.restoring,label={Text(label)})
             }
         }}
         item{TextButton(onClick={vm.refreshMatches()},enabled=!s.busy && !s.restoring){Text("Refresh matches")}}
-        if(s.matches.isEmpty() && !s.busy && !s.refreshing)item{Text("No matches loaded for this category.")}
+        if(s.filter !in s.loadedLists && (s.restoring || s.refreshing))item{ListPlaceholder()}
+        else if(s.matches.isEmpty())item{Text("No matches loaded for this category.")}
         items(s.matches,key={it.id}){m->MatchCard(m,!s.busy){vm.match(m.id)}}
     }
 }
@@ -172,7 +191,8 @@ private enum class Tab(val label:String) { MATCHES("Matches"),TOURNAMENTS("Event
     LazyColumn(Modifier.fillMaxSize(),contentPadding=PaddingValues(12.dp),verticalArrangement=Arrangement.spacedBy(8.dp)){
         item{Section("Tournaments","Explore published competitions.")}
         item{TextButton(onClick=vm::tournaments,enabled=!s.busy && !s.restoring){Text("Refresh tournaments")}}
-        if(s.publicTournaments.isEmpty() && !s.busy && !s.refreshing)item{Text("No tournaments loaded.")}
+        if("TOURNAMENTS" !in s.loadedLists && s.refreshing)item{ListPlaceholder()}
+        else if(s.publicTournaments.isEmpty())item{Text("No tournaments loaded.")}
         items(s.publicTournaments){t->OutlinedCard(onClick={vm.publicTournament(t.getString("id"))},enabled=!s.busy,modifier=Modifier.fillMaxWidth()){Column(Modifier.padding(12.dp)){
             Text(t.optString("name"),style=MaterialTheme.typography.titleMedium)
             Text(t.optString("season")+" · "+t.optString("format"))
@@ -183,8 +203,8 @@ private enum class Tab(val label:String) { MATCHES("Matches"),TOURNAMENTS("Event
 }
 @Composable private fun Clubs(vm:CricketViewModel,s:CricketState,signIn:()->Unit){
     if(s.account!=null && s.workspace!=null){WorkspaceScreen(vm,s);return}
-    var name by remember{mutableStateOf("")}
-    var kind by remember{mutableStateOf("CLUB")}
+    var name by rememberSaveable{mutableStateOf("")}
+    var kind by rememberSaveable{mutableStateOf("CLUB")}
     var expanded by remember{mutableStateOf(false)}
     LazyColumn(Modifier.fillMaxSize(),contentPadding=PaddingValues(12.dp),verticalArrangement=Arrangement.spacedBy(8.dp)){
         item{Section("My organizations","Manage your cricket community.")}
@@ -202,12 +222,12 @@ private enum class Tab(val label:String) { MATCHES("Matches"),TOURNAMENTS("Event
             item{Box{OutlinedButton(onClick={expanded=true}){Text(kind.replace('_',' '))}
                 DropdownMenu(expanded,{expanded=false}){listOf("CLUB","ACADEMY","ASSOCIATION","CORPORATE","LOCAL_GROUP","ORGANIZER","INDEPENDENT_TEAM").forEach{value->DropdownMenuItem(text={Text(value.replace('_',' '))},onClick={kind=value;expanded=false})}}
             }}
-            item{Button(onClick={vm.createOrganization(name,kind)},enabled=!s.busy && name.isNotBlank() && name.length<=120){Text("Create organization")}}
+            item{Button(onClick={vm.createOrganization(name,kind)},enabled=!s.busy && name.isNotBlank() && name.length<=120){if(s.saving=="createOrganization")SmallProgress();Text("Create organization")}}
         }
     }
 }
 private enum class AuthMode(val label:String){LOGIN("Sign in"),REGISTER("Register"),VERIFY("Verify email"),RESEND("Resend verification"),FORGOT("Forgot password"),RESET("Reset password")}
-@Composable private fun AuthScreen(vm:CricketViewModel,busy:Boolean){
+@Composable private fun AuthScreen(vm:CricketViewModel,busy:Boolean,saving:Boolean){
     var mode by rememberSaveable{mutableStateOf(AuthMode.LOGIN)}
     var identifier by remember{mutableStateOf("")};var name by remember{mutableStateOf("")}
     var email by remember{mutableStateOf("")};var password by remember{mutableStateOf("")}
@@ -240,8 +260,23 @@ private enum class AuthMode(val label:String){LOGIN("Sign in"),REGISTER("Registe
             Button(onClick={
                 when(mode){AuthMode.LOGIN->vm.login(identifier,password);AuthMode.REGISTER->vm.register(identifier,email.trim(),name.trim(),password);AuthMode.VERIFY->vm.verify(token);AuthMode.RESEND->vm.emailAction("resend-verification",email.trim());AuthMode.FORGOT->vm.emailAction("forgot-password",email.trim());AuthMode.RESET->vm.reset(token,password)}
                 password="";token=""
-            },enabled=!busy && valid,modifier=Modifier.fillMaxWidth()){Text(mode.label)}
+            },enabled=!busy && valid,modifier=Modifier.fillMaxWidth()){if(saving)SmallProgress();Text(mode.label)}
         }
         items(AuthMode.entries.filter{it!=mode}){m->TextButton(onClick={switch(m)},enabled=!busy){Text(m.label)}}
+    }
+}
+
+@Composable internal fun SmallProgress(){
+    CircularProgressIndicator(modifier=Modifier.padding(end=8.dp).size(16.dp),strokeWidth=2.dp,color=LocalContentColor.current)
+}
+
+@Composable internal fun ListPlaceholder(){
+    var show by remember{mutableStateOf(false)}
+    LaunchedEffect(Unit){kotlinx.coroutines.delay(180);show=true}
+    if(show)Column(verticalArrangement=Arrangement.spacedBy(8.dp)){
+        repeat(3){
+            Surface(Modifier.fillMaxWidth().height(58.dp),shape=MaterialTheme.shapes.medium,
+                color=MaterialTheme.colorScheme.surfaceContainerHigh){}
+        }
     }
 }

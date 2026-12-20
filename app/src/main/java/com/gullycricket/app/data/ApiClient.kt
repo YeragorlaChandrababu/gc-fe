@@ -113,6 +113,21 @@ class ApiClient(private val origin:String,private val sessions:SessionStorage) {
     private val http=OkHttpClient.Builder().connectTimeout(10,TimeUnit.SECONDS).readTimeout(20,TimeUnit.SECONDS)
         .addInterceptor(Diagnostics).callTimeout(30,TimeUnit.SECONDS).retryOnConnectionFailure(false).followRedirects(false).followSslRedirects(false).build()
     private val jsonType="application/json".toMediaType()
+    suspend fun publicPage(path:String,prior:PublicPage?):PublicPage=withContext(Dispatchers.IO){
+        require(prior==null || (prior.origin==origin && prior.path==path))
+        val base=origin.toHttpUrl()
+        require(base.isHttps && base.username.isEmpty() && base.password.isEmpty() && base.encodedPath=="/" && base.query==null && base.fragment==null)
+        val url=requireNotNull(base.resolve("/api/v1/public/"+path))
+        require(url.host==base.host && url.port==base.port && url.isHttps && url.encodedPath.startsWith("/api/v1/public/"))
+        val builder=Request.Builder().url(url).header("Accept","application/json")
+        prior?.etag?.let{builder.header("If-None-Match",it)}
+        http.newCall(builder.build()).execute().use { response ->
+            if(response.code==304 && prior?.etag!=null)return@withContext prior.copy(savedAt=System.currentTimeMillis())
+            if(!response.isSuccessful)throw response.apiFailure()
+            PublicPage(origin,path,response.body?.string().orEmpty(),response.header("ETag"),System.currentTimeMillis())
+        }
+    }
+
     private fun request(path:String,method:String="GET",body:JSONObject?=null,access:String?=null):String {
         if(origin.isBlank())throw ServerNotConfigured()
         val base=origin.toHttpUrl()

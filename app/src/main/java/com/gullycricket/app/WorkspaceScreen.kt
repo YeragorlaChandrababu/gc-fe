@@ -115,6 +115,7 @@ internal fun human(value:String)=value.replace('_',' ').lowercase().replaceFirst
                 }
             }}
         }
+        if(w.rows.isEmpty() && s.refreshing)item{ListPlaceholder()}
         if(w.more)item{OutlinedButton(onClick={vm.refreshWorkspace(true)},enabled=!s.busy){Text("Load more")}}
     }
     dialog?.let{action->WorkspaceDialog(action,w,target,{dialog=null;target=null},vm)}

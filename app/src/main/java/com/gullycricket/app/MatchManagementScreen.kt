@@ -59,15 +59,15 @@ private fun teamName(m:MatchWorkspace,id:String)=m.teams.firstOrNull{it.optStrin
 }
 @Composable private fun ScheduleMatchForm(vm:CricketViewModel,s:CricketState,back:()->Unit){
     val m=s.matchWorkspace
-    var homeSquad by remember(m.homeChoice){mutableStateOf("")}
-    var awaySquad by remember(m.awayChoice){mutableStateOf("")}
-    var venue by remember{mutableStateOf("")}
-    var format by remember{mutableStateOf("T20")}
-    var kind by remember{mutableStateOf("FRIENDLY")}
-    var overs by remember{mutableStateOf("20")}
-    var size by remember{mutableStateOf("11")}
-    var start by remember{mutableStateOf("")}
-    var end by remember{mutableStateOf("")}
+    var homeSquad by androidx.compose.runtime.saveable.rememberSaveable(m.homeChoice){mutableStateOf("")}
+    var awaySquad by androidx.compose.runtime.saveable.rememberSaveable(m.awayChoice){mutableStateOf("")}
+    var venue by androidx.compose.runtime.saveable.rememberSaveable{mutableStateOf("")}
+    var format by androidx.compose.runtime.saveable.rememberSaveable{mutableStateOf("T20")}
+    var kind by androidx.compose.runtime.saveable.rememberSaveable{mutableStateOf("FRIENDLY")}
+    var overs by androidx.compose.runtime.saveable.rememberSaveable{mutableStateOf("20")}
+    var size by androidx.compose.runtime.saveable.rememberSaveable{mutableStateOf("11")}
+    var start by androidx.compose.runtime.saveable.rememberSaveable{mutableStateOf("")}
+    var end by androidx.compose.runtime.saveable.rememberSaveable{mutableStateOf("")}
     val from=runCatching{matchInstant(start)}.getOrNull()
     val to=runCatching{matchInstant(end)}.getOrNull()
     val valid=m.homeChoice.isNotBlank() && m.awayChoice.isNotBlank() && m.homeChoice!=m.awayChoice && venue.isNotBlank() &&
@@ -113,11 +113,11 @@ private fun teamName(m:MatchWorkspace,id:String)=m.teams.firstOrNull{it.optStrin
     val approver=admin || m.officials.any{it.optString("user_id")==s.account?.id && it.optString("role") in setOf("REFEREE","UMPIRE")}
     val isUmpire=m.officials.any{it.optString("user_id")==s.account?.id && it.optString("role")=="UMPIRE"}
     var action by remember(d.getString("id")){mutableStateOf<String?>(null)}
-    var official by remember{mutableStateOf("")}
-    var officialRole by remember{mutableStateOf("SCORER")}
+    var official by androidx.compose.runtime.saveable.rememberSaveable{mutableStateOf("")}
+    var officialRole by androidx.compose.runtime.saveable.rememberSaveable{mutableStateOf("SCORER")}
     var tossTeam by remember{mutableStateOf(home)}
-    var decision by remember{mutableStateOf("BAT")}
-    var reason by remember{mutableStateOf("")}
+    var decision by androidx.compose.runtime.saveable.rememberSaveable{mutableStateOf("BAT")}
+    var reason by androidx.compose.runtime.saveable.rememberSaveable{mutableStateOf("")}
     var remove by remember{mutableStateOf<Pair<String,String>?>(null)}
     LazyColumn(Modifier.fillMaxSize(),contentPadding=PaddingValues(12.dp),verticalArrangement=Arrangement.spacedBy(8.dp)){
         item{Row{TextButton(onClick=vm::matchBack,enabled=!s.busy){Text("Back")};TextButton(onClick={vm.openMatch(d.getString("id"))},enabled=!s.busy){Text("Refresh")}}}

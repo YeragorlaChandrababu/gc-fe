@@ -32,8 +32,15 @@ import androidx.compose.ui.unit.dp
     var page by rememberSaveable(a.id){mutableStateOf("Home")}
     var signOut by remember{mutableStateOf(false)}
     var revoke by remember{mutableStateOf<Pair<String,Boolean>?>(null)}
-    var initialLoad by remember(a.id){mutableStateOf(true)}
-    LaunchedEffect(a.id,s.busy,s.restoring){if(initialLoad && !s.busy && !s.restoring){initialLoad=false;vm.refreshExtras()}}
+    val owner=LocalLifecycleOwner.current.lifecycle
+    LaunchedEffect(owner,a.id,page,s.restoring,s.busy,s.detail!=null){
+        if(!s.restoring && !s.busy && s.detail==null)owner.repeatOnLifecycle(Lifecycle.State.STARTED){
+            while(true){
+                vm.accountSection(page)
+                kotlinx.coroutines.delay(60000)
+            }
+        }
+    }
     val match=s.detail
     if(match!=null){
         val id=match.getJSONObject("match").getString("id")
@@ -52,15 +59,15 @@ import androidx.compose.ui.unit.dp
             Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically){
                 IconButton(onClick={page="Home"}){Icon(Icons.Default.ArrowBack,"Back to account")}
                 Text(page,Modifier.weight(1f),style=MaterialTheme.typography.titleLarge)
-                if(page!="Profile" && page!="Change password")IconButton(onClick=vm::refreshExtras,enabled=!s.busy){
+                if(page!="Profile" && page!="Change password")IconButton(onClick={vm.accountSection(page,true)},enabled=!s.busy){
                     Icon(Icons.Default.Refresh,"Refresh account activity")
                 }
             }
         }
-        if(!s.extras.loaded && page !in setOf("Home","Profile","Change password")){
+        if(page !in s.extras.loadedPages && page !in setOf("Home","Profile","Change password")){
             item{
-                if(s.refreshing || s.busy)Text("Loading…")
-                else TextButton(onClick=vm::refreshExtras){Text("Try loading again")}
+                if(s.refreshing || s.busy)ListPlaceholder()
+                else TextButton(onClick={vm.accountSection(page,true)}){Text("Try loading again")}
             }
             return@LazyColumn
         }
@@ -87,7 +94,7 @@ import androidx.compose.ui.unit.dp
                 item{
                     Row(verticalAlignment=Alignment.CenterVertically){
                         Text("My cricket",Modifier.weight(1f),style=MaterialTheme.typography.titleMedium)
-                        IconButton(onClick=vm::refreshExtras,enabled=!s.busy){Icon(Icons.Default.Refresh,"Refresh account activity")}
+                        IconButton(onClick={vm.accountSection(page,true)},enabled=!s.busy){Icon(Icons.Default.Refresh,"Refresh account activity")}
                     }
                     AccountGroup {
                         AccountLink("Inbox",Icons.Default.Email,s.extras.unread){page="Inbox"}
@@ -117,7 +124,7 @@ import androidx.compose.ui.unit.dp
                 item{OutlinedTextField(bio,{bio=it},label={Text("Biography")},modifier=Modifier.fillMaxWidth(),minLines=2,maxLines=4,
                     isError=bio.length>500,supportingText={Text("${bio.length} / 500")})}
                 item{Choice("Theme",s.theme,listOf("SYSTEM" to "System default","LIGHT" to "Light","DARK" to "Dark"),vm::theme)}
-                item{Button(onClick={vm.saveProfile(name,bio)},modifier=Modifier.fillMaxWidth(),enabled=!s.busy && name.isNotBlank() && name.length<=120 && bio.length<=500){Text("Save changes")}}
+                item{Button(onClick={vm.saveProfile(name,bio)},modifier=Modifier.fillMaxWidth(),enabled=!s.busy && name.isNotBlank() && name.length<=120 && bio.length<=500){if(s.saving=="saveProfile")SmallProgress();Text("Save changes")}}
                 item{
                     Text("Account ID",style=MaterialTheme.typography.labelMedium)
                     androidx.compose.foundation.text.selection.SelectionContainer{Text(a.id,style=MaterialTheme.typography.bodySmall)}
@@ -131,9 +138,9 @@ import androidx.compose.ui.unit.dp
                         Switch(preferences[i],{value->preferences=preferences.mapIndexed{j,old->if(i==j)value else old}},enabled=!s.busy)
                     }
                 }
-                item{Button(onClick={vm.saveNotifications(preferences)},modifier=Modifier.fillMaxWidth(),enabled=!s.busy && preferences!=s.extras.preferences){Text("Save preferences")}}
+                item{Button(onClick={vm.saveNotifications(preferences)},modifier=Modifier.fillMaxWidth(),enabled=!s.busy && preferences!=s.extras.preferences){if(s.saving=="saveNotifications")SmallProgress();Text("Save preferences")}}
             }
-            "Change password"->item{PasswordForm(vm,s.busy)}
+            "Change password"->item{PasswordForm(vm,s.busy,s.saving=="changePassword")}
             "Inbox"->{
                 item{
                     Row(verticalAlignment=Alignment.CenterVertically){
@@ -245,7 +252,7 @@ import androidx.compose.ui.unit.dp
     }
 }
 
-@Composable private fun PasswordForm(vm:CricketViewModel,busy:Boolean){
+@Composable private fun PasswordForm(vm:CricketViewModel,busy:Boolean,saving:Boolean){
     var current by remember{mutableStateOf("")}
     var replacement by remember{mutableStateOf("")}
     var confirmation by remember{mutableStateOf("")}
@@ -259,6 +266,7 @@ import androidx.compose.ui.unit.dp
         if(mismatch)Text("Passwords don’t match.",color=MaterialTheme.colorScheme.error)
         Button(onClick={vm.changePassword(current,replacement)},modifier=Modifier.fillMaxWidth(),
             enabled=!busy && current.isNotEmpty() && replacement.length in 12..128 && replacement==confirmation){
+            if(saving)SmallProgress()
             Text("Change password")
         }
     }
