@@ -40,6 +40,10 @@ private fun choices(rows:List<JSONObject>)=rows.map{it.getString("id") to it.opt
             items(t.tournaments.filter{filter.isEmpty() || it.optString("status")==filter},key={it.getString("id")}){r->OutlinedCard(onClick={vm.tournamentOpen(r.getString("id"))},enabled=!s.busy,modifier=Modifier.fillMaxWidth()){Column(Modifier.padding(12.dp)){
                 Heading(r.getString("name"),listOf(r.optString("season"),r.optString("format"),human(r.optString("competition_type"))).filter{it.isNotBlank()}.joinToString(" · ")){
                     StatusTag(r.optString("status"))
+                    Options("Tournament actions",!s.busy,listOf(
+                        "Leaders" to {vm.openInsights("LEADERS",title="Tournament leaders",tournament=r.getString("id"))},
+                        "Awards" to {vm.openAwards("tournaments",r.getString("id"))}
+                    ))
                 }
                 Text(r.optInt("overs").toString()+" overs · "+r.optInt("team_size")+" a side · "+human(r.optString("visibility")),style=MaterialTheme.typography.labelMedium,color=MaterialTheme.colorScheme.primary)
             }}}
@@ -53,7 +57,9 @@ private fun choices(rows:List<JSONObject>)=rows.map{it.getString("id") to it.opt
             item{Text(d.optString("format")+" · "+d.optInt("overs")+" overs",style=MaterialTheme.typography.labelLarge)}
             val pages=listOf("Overview","Entries","Fixtures")+(if(type!="KNOCKOUT")listOf("Standings")else emptyList())+
                 (if(type in setOf("KNOCKOUT","GROUP_KNOCKOUT"))listOf("Bracket")else emptyList())
-            item{Actions{pages.forEach{section->FilterChip(selected=page==section,onClick={page=section},label={Text(section)})}}}
+            item{androidx.compose.foundation.lazy.LazyRow(horizontalArrangement=Arrangement.spacedBy(6.dp)){
+                items(pages){section->FilterChip(selected=page==section,onClick={page=section},label={Text(section)})}
+            }}
             if(status=="REGISTRATION")item{Actions{
                 Button(onClick={action="Register"},enabled=!s.busy){Text("Register team")}
                 if(admin)OutlinedButton(onClick={action="Generate"},enabled=!s.busy){Text("Generate fixtures")}

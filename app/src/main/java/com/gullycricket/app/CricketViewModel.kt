@@ -314,11 +314,12 @@ class CricketViewModel(app:Application):AndroidViewModel(app) {
     private suspend fun fetchWorkspace(w:Workspace,append:Boolean=false) {
         if(w.page==WorkspacePage.MATCHES){loadMatchWorkspace(w,append);return}
         if(w.page==WorkspacePage.TOURNAMENTS){loadTournamentList(w,append);return}
-        val paged=w.page !in setOf(WorkspacePage.SQUADS,WorkspacePage.SQUAD_PLAYERS)
+        val paged=w.page !in setOf(WorkspacePage.STAFF,WorkspacePage.SQUADS,WorkspacePage.SQUAD_PLAYERS)
         val offset=if(append)w.offset+50 else 0
         val rows=jsonRows(api.authorized(workspacePath(w)+(if(paged)"?limit=50&offset=$offset" else "")))
         val base="organizations/"+safeId(w.org.id)
         val choices=when(w.page){
+            WorkspacePage.STAFF->allRows(base+"/members")
             WorkspacePage.ROSTER->allRows(base+"/players")
             WorkspacePage.SQUAD_PLAYERS->allRows(base+"/teams/"+safeId(requireNotNull(w.teamId))+"/roster")
             else->emptyList()
@@ -354,7 +355,7 @@ class CricketViewModel(app:Application):AndroidViewModel(app) {
     }
     fun workspaceTeam(id:String,name:String,page:WorkspacePage){
         val w=mutable.value.workspace?:return
-        if(page in setOf(WorkspacePage.ROSTER,WorkspacePage.SQUADS))
+        if(page in setOf(WorkspacePage.STAFF,WorkspacePage.ROSTER,WorkspacePage.SQUADS))
             navigateClub(Workspace(w.org,page,teamId=safeId(id),teamName=name))
     }
     fun workspaceSquad(id:String,name:String){
@@ -368,7 +369,7 @@ class CricketViewModel(app:Application):AndroidViewModel(app) {
         cancelRefresh()
         when(w.page){
             WorkspacePage.SQUAD_PLAYERS->navigateClub(w.copy(page=WorkspacePage.SQUADS,squadId=null,squadName=null))
-            WorkspacePage.ROSTER,WorkspacePage.SQUADS->navigateClub(Workspace(w.org,WorkspacePage.TEAMS))
+            WorkspacePage.STAFF,WorkspacePage.ROSTER,WorkspacePage.SQUADS->navigateClub(Workspace(w.org,WorkspacePage.TEAMS))
             else->mutable.update{it.copy(workspace=null,matchWorkspace=MatchWorkspace(),tournamentWorkspace=TournamentWorkspace())}
         }
     }
@@ -383,11 +384,14 @@ class CricketViewModel(app:Application):AndroidViewModel(app) {
             "claim"->base+"/players/"+safeId(requireNotNull(id))+"/claims"
             "review"->base+"/player-claims/"+safeId(requireNotNull(id))+"/review"
             "invite"->base+"/invitations"
+            "revokeStaff"->workspacePath(w)+"/"+safeId(requireNotNull(id))+"/"+body.getString("role").also{
+                require(it in setOf("MANAGER","COACH","CAPTAIN","VICE_CAPTAIN"))
+            }
             "role"->base+"/members/"+safeId(requireNotNull(id))+"/role"
             "edit","remove"->workspacePath(w)+"/"+safeId(requireNotNull(id))
             else->workspacePath(w)
         }
-        val method=when(action){"remove"->"DELETE";"edit","role","selection"->"PUT";else->"POST"}
+        val method=when(action){"remove","revokeStaff"->"DELETE";"edit","role","selection"->"PUT";else->"POST"}
         api.authorized(path,method,if(method=="DELETE")null else body)
         clubCache.clear()
         loadWorkspace(w)

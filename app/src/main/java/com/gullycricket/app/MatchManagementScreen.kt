@@ -52,6 +52,10 @@ private fun teamName(m:MatchWorkspace,id:String)=m.teams.firstOrNull{it.optStrin
                     Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically){
                         Text(row.optString("format")+" · "+row.optInt("overs")+" overs",Modifier.weight(1f),style=MaterialTheme.typography.labelLarge)
                         StatusTag(row.optString("status"))
+                        Options("Match actions",!s.busy,listOf(
+                            "Manage match" to {vm.openMatch(row.getString("id"))},
+                            "Match awards" to {vm.openAwards("matches",row.getString("id"))}
+                        ))
                     }
                     Text(activityTime(row.optString("scheduled_start")),style=MaterialTheme.typography.bodySmall)
                     val ground=m.venues.firstOrNull{it.optString("id")==row.optString("venue_id")}
