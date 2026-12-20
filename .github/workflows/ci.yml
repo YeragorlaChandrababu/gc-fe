@@ -37,3 +37,20 @@ jobs:
             GullyCricket-Test.apk.sha256
           retention-days: 14
           if-no-files-found: error
+      - name: Build and verify isolated public test APK
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+        run: |
+          set -euo pipefail
+          gradle --no-daemon :app:assemblePublicTest
+          cp app/build/outputs/apk/publicTest/app-publicTest.apk GullyCricket-Public-Test.apk
+          "$ANDROID_HOME/build-tools/35.0.0/apksigner" verify --verbose GullyCricket-Public-Test.apk
+          sha256sum GullyCricket-Public-Test.apk | tee GullyCricket-Public-Test.apk.sha256 >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@v4
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+        with:
+          name: GullyCricket-Public-Test
+          path: |
+            GullyCricket-Public-Test.apk
+            GullyCricket-Public-Test.apk.sha256
+          retention-days: 14
+          if-no-files-found: error
