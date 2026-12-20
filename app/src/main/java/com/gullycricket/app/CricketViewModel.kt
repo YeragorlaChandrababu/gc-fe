@@ -379,7 +379,13 @@ class CricketViewModel(app:Application):AndroidViewModel(app) {
         val state=mutable.value
         val id=state.account?.id?:return
         if(state.offlineIdentity || (state.extras.portraitChecked && !force))return
-        val bytes=api.photo(id,"users/me/photo")
+        val bytes=try{api.photo(id,"users/me/photo")}
+        catch(e:CancellationException){throw e}
+        catch(e:Exception){
+            if(force || e is AccountChanged || (e is ApiError && e.status==401))throw e
+            Diagnostics.failure(Area.MEDIA,e)
+            return
+        }
         mutable.update{if(it.account?.id==id)it.copy(extras=it.extras.copy(portrait=bytes,portraitChecked=true)) else it}
     }
 
@@ -985,8 +991,7 @@ class CricketViewModel(app:Application):AndroidViewModel(app) {
             }
             bytes to requireNotNull(mime)
         }
-        api.photo(p.account,p.path,"PUT",input.first,input.second)
-        val updated=api.photo(p.account,p.path)
+        val updated=api.photo(p.account,p.path,"PUT",input.first,input.second) ?: api.photo(p.account,p.path)
         mutable.update{it.copy(photo=p.copy(bytes=updated),extras=if(p.path=="users/me/photo")it.extras.copy(portrait=updated,portraitChecked=true) else it.extras,message="Photo saved.")}
     }
     fun removePhoto()=run{

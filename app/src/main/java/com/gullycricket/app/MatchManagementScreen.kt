@@ -21,13 +21,13 @@ import java.time.Duration
 
 private fun options(rows:List<JSONObject>,key:String="id",name:String="name")=rows.map{it.getString(key) to it.optString(name)}
 private fun teamName(m:MatchWorkspace,id:String)=m.teams.firstOrNull{it.optString("id")==id}?.optString("name")?:id.take(8)
-@Composable internal fun MatchManagementScreen(vm:CricketViewModel,s:CricketState){
+@Composable internal fun MatchManagementScreen(vm:CricketViewModel,s:CricketState,scheduling:MutableState<Boolean>){
     val w=s.workspace?:return
     val m=s.matchWorkspace
     val matchListState=androidx.compose.foundation.lazy.rememberLazyListState()
     val admin=w.org.role in setOf("OWNER","ADMIN")
     val d=m.detail
-    var create by androidx.compose.runtime.saveable.rememberSaveable(w.org.id){mutableStateOf(false)}
+    var create by scheduling
     BackHandler(enabled=!s.busy){if(create)create=false else vm.matchBack()}
     if(create){
         ScheduleMatchForm(vm,s){create=false};return
@@ -39,7 +39,7 @@ private fun teamName(m:MatchWorkspace,id:String)=m.teams.firstOrNull{it.optStrin
     }
     if(d!=null){MatchDetailScreen(vm,s,admin);return}
     RefreshList(s.refreshing,{vm.refreshWorkspace()},Modifier.fillMaxSize(),state=matchListState,contentPadding=PaddingValues(12.dp),verticalArrangement=Arrangement.spacedBy(8.dp)){
-        item{Heading("Matches",w.org.name,vm::matchBack,!s.busy)}
+        item{Text(w.org.name,style=MaterialTheme.typography.titleMedium)}
         if(admin)item{Actions{Button(onClick={create=true},enabled=!s.busy && w.loaded){Text("Schedule match")}}}
         if(m.matches.isEmpty())item{if(!w.loaded && s.refreshing)ListPlaceholder() else if(w.loaded)Text("No scheduled matches.")}
         items(m.matches,key={it.getString("id")}){row->
@@ -76,7 +76,6 @@ private fun teamName(m:MatchWorkspace,id:String)=m.teams.firstOrNull{it.optStrin
     // Leave form after successful scheduling, not on a rejected request.
     LaunchedEffect(m.detail?.optString("id")){if(m.detail!=null)back()}
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(12.dp),verticalArrangement=Arrangement.spacedBy(8.dp)){
-        Heading("Schedule match",back=back,enabled=!s.busy)
         Choice("Home team",m.homeChoice,options(m.teams)){if(!s.busy)vm.matchTeams(true,it)}
         Choice("Away team",m.awayChoice,options(m.teams).filter{it.first!=m.homeChoice}){if(!s.busy)vm.matchTeams(false,it)}
         if(m.homeChoice.isNotEmpty())Choice("Home squad (optional)",homeSquad,listOf("" to "Any active roster player")+options(m.homeSquads)){homeSquad=it}
@@ -122,7 +121,7 @@ private fun teamName(m:MatchWorkspace,id:String)=m.teams.firstOrNull{it.optStrin
     RefreshList(s.refreshing,{vm.openMatch(d.getString("id"))},Modifier.fillMaxSize(),contentPadding=PaddingValues(12.dp),verticalArrangement=Arrangement.spacedBy(8.dp)){
         item{Heading(teamName(m,home)+" vs "+teamName(m,away),
             human(status)+" · "+d.optString("format")+" · "+d.optInt("team_size")+" players",
-            vm::matchBack,!s.busy){
+            enabled=!s.busy){
                 Options("Match options",!s.busy,buildList<Pair<String,()->Unit>>{
                     add("Match awards" to {vm.openAwards("matches",d.getString("id"))})
                     if(admin)add((if(d.optString("visibility")=="PUBLIC")"Make private" else "Publish match") to {action="Visibility"})
@@ -212,7 +211,7 @@ private fun teamName(m:MatchWorkspace,id:String)=m.teams.firstOrNull{it.optStrin
     val allowed=players.map{it.first}.toSet()
     val size=d.getInt("team_size")
     LazyColumn(Modifier.fillMaxSize(),contentPadding=PaddingValues(12.dp),verticalArrangement=Arrangement.spacedBy(8.dp)){
-        item{Heading(teamName(m,team)+" lineup","Playing "+playing.size+"/"+size+" · Substitutes "+subs.size,back=vm::matchBack,enabled=!s.busy)}
+        item{Heading(teamName(m,team),"Playing "+playing.size+"/"+size+" · Substitutes "+subs.size)}
         if((playing+subs).any{it !in allowed})item{TextButton(onClick={playing=playing.intersect(allowed);subs=subs.intersect(allowed);if(captain !in playing)captain="";if(vice !in playing)vice=""}){Text("Remove unavailable selections")}}
         items(players,key={it.first}){(id,name)->
             Row(verticalAlignment=Alignment.CenterVertically){

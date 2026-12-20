@@ -31,7 +31,7 @@ private fun JSONObject.reportRows(key:String):List<JSONObject> {
     val selected=innings.firstOrNull{it.optInt("number")==inning}?:innings.firstOrNull()
     RefreshList(s.refreshing,vm::openMatchReport,Modifier.fillMaxSize(),contentPadding=PaddingValues(12.dp),verticalArrangement=Arrangement.spacedBy(8.dp)){
         item{
-            Heading("Match report",human(report.optString("status")),vm::matchBack,!s.busy)
+            StatusTag(report.optString("status"))
         }
         if(selected==null)item{EmptyNotice("No innings started.",R.drawable.gc_chart)}
         else{

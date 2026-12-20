@@ -74,6 +74,51 @@ private enum class Tab(val label:String) { MATCHES("Matches"),TOURNAMENTS("Event
     var tab by rememberSaveable{mutableStateOf(Tab.MATCHES)}
     LaunchedEffect(s.matchWorkspace.recovered){if(s.matchWorkspace.recovered)tab=Tab.CLUBS}
     val accountPage=rememberSaveable(s.account?.id){mutableStateOf("Home")}
+    val authMode=rememberSaveable(s.account?.id){mutableStateOf(AuthMode.LOGIN)}
+    val scheduling=rememberSaveable(s.workspace?.org?.id){mutableStateOf(false)}
+    val creating=rememberSaveable(s.account?.id){mutableStateOf(false)}
+    val w=s.workspace
+    val m=s.matchWorkspace
+    val t=s.tournamentWorkspace
+    val overlay=s.account!=null && (s.photo!=null || s.insights!=null || s.awards!=null)
+    val inbox=tab==Tab.ACCOUNT && accountPage.value=="Inbox" && s.account!=null && !overlay && s.detail==null
+    val clubsRoot=tab==Tab.CLUBS && w==null && !overlay
+    val title=when{
+        s.photo!=null && s.account!=null->if(s.photo.path=="users/me/photo")"Profile photo" else s.photo.title
+        s.insights!=null && s.account!=null->s.insights.title
+        s.awards!=null && s.account!=null->if(s.awards.kind=="matches")"Player of the Match" else "Player of the Tournament"
+        s.detail!=null->"Scorecard"
+        tab==Tab.MATCHES->"Match centre"
+        tab==Tab.TOURNAMENTS->if(s.publicTournamentDetail==null)"Tournaments" else "Tournament details"
+        tab==Tab.ACCOUNT->if(s.account==null)authMode.value.label else if(accountPage.value=="Home")"Account" else accountPage.value
+        w==null->if(creating.value)"Create organization" else "My organizations"
+        w.page==WorkspacePage.MATCHES->when{
+            scheduling.value->"Schedule match"
+            m.report!=null->"Match report"
+            m.scoringOpen->"Score match"
+            m.lineupTeam!=null->"Playing lineup"
+            m.detail!=null->"Match details"
+            else->"Matches"
+        }
+        w.page==WorkspacePage.TOURNAMENTS && t.attempts!=null->"Fixture history"
+        w.page==WorkspacePage.TOURNAMENTS && t.detail!=null->"Tournament details"
+        else->w.page.title
+    }
+    val goBack:(()->Unit)?=when{
+        s.photo!=null->vm::closePhoto
+        s.insights!=null->vm::closeInsights
+        s.awards!=null->vm::closeAwards
+        s.detail!=null->vm::closeDetail
+        tab==Tab.TOURNAMENTS && s.publicTournamentDetail!=null->vm::closePublicTournament
+        tab==Tab.ACCOUNT && s.account!=null && accountPage.value!="Home"->({accountPage.value="Home"})
+        tab==Tab.CLUBS && w?.page==WorkspacePage.MATCHES && scheduling.value->({scheduling.value=false})
+        tab==Tab.CLUBS && w?.page==WorkspacePage.MATCHES->vm::matchBack
+        tab==Tab.CLUBS && w?.page==WorkspacePage.TOURNAMENTS->vm::tournamentBack
+        tab==Tab.CLUBS && w!=null->vm::workspaceBack
+        clubsRoot && creating.value->({creating.value=false})
+        else->null
+    }
+    BackHandler(enabled=goBack!=null && !s.busy){goBack?.invoke()}
     val lifecycle=LocalLifecycleOwner.current.lifecycle
     LaunchedEffect(lifecycle,s.account?.id,s.restoring){
         if(s.account!=null && !s.restoring)lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED){
@@ -93,12 +138,27 @@ private enum class Tab(val label:String) { MATCHES("Matches"),TOURNAMENTS("Event
     val accountPages=key(s.account?.id){androidx.compose.runtime.saveable.rememberSaveableStateHolder()}
     Scaffold(modifier=Modifier.imePadding(),topBar={
         TopAppBar(
-            navigationIcon={Box(Modifier.padding(start=16.dp,end=4.dp)){Mark(R.drawable.gc_cricket)}},
+            navigationIcon={
+                if(goBack!=null)IconButton(onClick=goBack,enabled=!s.busy){Icon(Icons.Default.ArrowBack,"Back")}
+                else Box(Modifier.padding(start=16.dp,end=4.dp)){
+                    if(tab==Tab.ACCOUNT)Icon(Icons.Default.Person,null)
+                    else Mark(when(tab){Tab.TOURNAMENTS->R.drawable.gc_trophy;Tab.CLUBS->R.drawable.gc_club;else->R.drawable.gc_cricket})
+                }
+            },
             colors=TopAppBarDefaults.topAppBarColors(containerColor=MaterialTheme.colorScheme.surface,
                 navigationIconContentColor=MaterialTheme.colorScheme.primary),
             actions={
-                if(s.account!=null && s.photo==null && s.insights==null && s.awards==null &&
-                    !(tab==Tab.ACCOUNT && accountPage.value=="Inbox")){
+                if(clubsRoot && s.account!=null && s.organizations.isNotEmpty() && !creating.value){
+                    IconButton(onClick={creating.value=true}){Icon(Icons.Default.Add,"Create organization")}
+                }
+                if(inbox){
+                    IconToggleButton(checked=s.extras.unreadOnly,onCheckedChange={vm.showAccountPage("Inbox",0,it)},enabled=!s.busy){
+                        Icon(if(s.extras.unreadOnly)Icons.Default.Email else Icons.Default.List,
+                            if(s.extras.unreadOnly)"Show all messages" else "Show unread only")
+                    }
+                    IconButton(onClick={vm.readNotification(null)},enabled=!s.busy && s.extras.unread>0){Icon(Icons.Default.Done,"Mark all read")}
+                }
+                if(s.account!=null && !overlay && !inbox){
                     IconButton(onClick={vm.closeDetail();accountPage.value="Inbox";tab=Tab.ACCOUNT}){
                         BadgedBox(badge={if(s.extras.unread>0)Badge{Text(if(s.extras.unread>99)"99+" else s.extras.unread.toString())}}){
                             Icon(Icons.Default.Notifications,"Inbox, ${s.extras.unread} unread")
@@ -107,7 +167,7 @@ private enum class Tab(val label:String) { MATCHES("Matches"),TOURNAMENTS("Event
                 }
                 if(BuildConfig.DEBUG)DiagnosticsButton()
             },
-            title={Text(if(tab==Tab.ACCOUNT)"Account" else "Gully Cricket",style=MaterialTheme.typography.titleLarge,maxLines=1,
+            title={Text(title,style=MaterialTheme.typography.titleLarge,maxLines=2,
                 overflow=androidx.compose.ui.text.style.TextOverflow.Ellipsis)})
     },snackbarHost={SnackbarHost(snack)},bottomBar={
         Column(Modifier.fillMaxWidth(),horizontalAlignment=Alignment.CenterHorizontally){
@@ -153,8 +213,8 @@ private enum class Tab(val label:String) { MATCHES("Matches"),TOURNAMENTS("Event
             when(tab){
                 Tab.MATCHES->Matches(vm,s)
                 Tab.TOURNAMENTS->Tournaments(vm,s)
-                Tab.CLUBS->Clubs(vm,s){tab=Tab.ACCOUNT}
-                Tab.ACCOUNT->if(s.account==null)AuthScreen(vm,s.busy || s.restoring,s.saving!=null) else {
+                Tab.CLUBS->Clubs(vm,s,creating,scheduling){tab=Tab.ACCOUNT}
+                Tab.ACCOUNT->if(s.account==null)AuthScreen(vm,s.busy || s.restoring,s.saving!=null,authMode) else {
                     AccountManagementScreen(vm,s,accountPage){tab=Tab.CLUBS}
                 }
             }
@@ -186,7 +246,6 @@ private enum class Tab(val label:String) { MATCHES("Matches"),TOURNAMENTS("Event
     LaunchedEffect(lifecycle,publicId){if(!publicId.isNullOrBlank())lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED){vm.watchPublicScore(publicId)}}
     if(detail!=null){ScoreDetail(detail,{vm.closeDetail()},if(s.account!=null && !s.busy){{vm.followMatch(detail.getJSONObject("match").getString("id"),true)}} else null);return}
     RefreshList(s.refreshing,vm::refreshMatches){
-        item{Heading("Match center",emblem=R.drawable.gc_cricket)}
         if(s.account!=null && s.recoverable.isNotEmpty())item{
             OutlinedCard(Modifier.fillMaxWidth()){Column(Modifier.padding(12.dp),verticalArrangement=Arrangement.spacedBy(4.dp)){
                 Text("Resume saved scoring",style=MaterialTheme.typography.titleMedium)
@@ -216,7 +275,7 @@ private enum class Tab(val label:String) { MATCHES("Matches"),TOURNAMENTS("Event
     val innings=o.optJSONArray("innings")
     LazyColumn(Modifier.fillMaxSize(),contentPadding=PaddingValues(12.dp),verticalArrangement=Arrangement.spacedBy(8.dp)){
         item{Heading(match?.optString("home").orEmpty()+" vs "+match?.optString("away").orEmpty(),
-            match?.optString("status")?.let{human(it)},back=back){
+            match?.optString("status")?.let{human(it)}){
             if(follow!=null)IconButton(onClick=follow){Icon(Icons.Default.Star,"Follow this match")}
         }}
         items(innings?.length()?:0){i->
@@ -244,7 +303,6 @@ private enum class Tab(val label:String) { MATCHES("Matches"),TOURNAMENTS("Event
         return
     }
     RefreshList(s.refreshing,vm::tournaments){
-        item{Heading("Tournaments",emblem=R.drawable.gc_trophy)}
         if("TOURNAMENTS" !in s.loadedLists && s.refreshing)item{ListPlaceholder()}
         else if(s.publicTournaments.isEmpty())item{EmptyNotice("No published tournaments yet.",R.drawable.gc_trophy)}
         items(s.publicTournaments){t->OutlinedCard(onClick={vm.publicTournament(t.getString("id"))},enabled=!s.busy,modifier=Modifier.fillMaxWidth()){Column(Modifier.padding(12.dp)){
@@ -257,17 +315,12 @@ private enum class Tab(val label:String) { MATCHES("Matches"),TOURNAMENTS("Event
         }}}
     }
 }
-@Composable private fun Clubs(vm:CricketViewModel,s:CricketState,signIn:()->Unit){
-    if(s.account!=null && s.workspace!=null){WorkspaceScreen(vm,s);return}
+@Composable private fun Clubs(vm:CricketViewModel,s:CricketState,createOrg:MutableState<Boolean>,scheduling:MutableState<Boolean>,signIn:()->Unit){
+    if(s.account!=null && s.workspace!=null){WorkspaceScreen(vm,s,scheduling);return}
     var name by rememberSaveable{mutableStateOf("")}
     var kind by rememberSaveable{mutableStateOf("CLUB")}
-    var creating by rememberSaveable{mutableStateOf(false)}
+    val creating by createOrg
     RefreshList(s.refreshing,if(s.account!=null)vm::refreshAccount else null,contentPadding=PaddingValues(16.dp),verticalArrangement=Arrangement.spacedBy(12.dp)){
-        item{Heading("My organizations",if(s.account!=null && s.organizations.isNotEmpty())"Select a club to manage it" else null){
-            if(s.account!=null && s.organizations.isNotEmpty())FilledTonalIconButton(onClick={creating=!creating}){
-                Icon(if(creating)Icons.Default.Close else Icons.Default.Add,if(creating)"Close form" else "Create organization")
-            }
-        }}
         if(s.account==null)item{Card(Modifier.fillMaxWidth()){Column(Modifier.padding(12.dp)){
             Text("Sign in to create organizations, manage teams and score matches.")
             Button(onClick=signIn){Text("Sign in or register")}
@@ -275,7 +328,7 @@ private enum class Tab(val label:String) { MATCHES("Matches"),TOURNAMENTS("Event
             if(creating || s.organizations.isEmpty()){
             item{Card(Modifier.fillMaxWidth(),colors=CardDefaults.cardColors(containerColor=MaterialTheme.colorScheme.surfaceContainerLow)){
                     Column(Modifier.padding(16.dp),verticalArrangement=Arrangement.spacedBy(12.dp)){
-                        Heading("Create organization",emblem=R.drawable.gc_club)
+                        if(!creating)Heading("Create organization",emblem=R.drawable.gc_club)
                         CompactField(name,{name=it},"Organization name")
                         Choice("Organization type",kind,listOf("CLUB","ACADEMY","ASSOCIATION","CORPORATE","LOCAL_GROUP","ORGANIZER","INDEPENDENT_TEAM").map{it to human(it)}){kind=it}
                         Button(onClick={vm.createOrganization(name,kind)},modifier=Modifier.fillMaxWidth(),enabled=!s.busy && name.isNotBlank() && name.length<=120){
@@ -305,14 +358,13 @@ private enum class Tab(val label:String) { MATCHES("Matches"),TOURNAMENTS("Event
     }
 }
 private enum class AuthMode(val label:String){LOGIN("Sign in"),REGISTER("Register"),VERIFY("Verify email"),RESEND("Resend verification"),FORGOT("Forgot password"),RESET("Reset password")}
-@Composable private fun AuthScreen(vm:CricketViewModel,busy:Boolean,saving:Boolean){
-    var mode by rememberSaveable{mutableStateOf(AuthMode.LOGIN)}
+@Composable private fun AuthScreen(vm:CricketViewModel,busy:Boolean,saving:Boolean,authMode:MutableState<AuthMode>){
+    var mode by authMode
     var identifier by remember{mutableStateOf("")};var name by remember{mutableStateOf("")}
     var email by remember{mutableStateOf("")};var password by remember{mutableStateOf("")}
     var token by remember{mutableStateOf("")}
     fun switch(next:AuthMode){mode=next;password="";token=""}
     LazyColumn(Modifier.fillMaxSize(),contentPadding=PaddingValues(16.dp),verticalArrangement=Arrangement.spacedBy(8.dp)){
-        item{Heading(mode.label,"Your cricket account",emblem=R.drawable.gc_club)}
         if(mode in setOf(AuthMode.LOGIN,AuthMode.REGISTER))item{OutlinedTextField(identifier,{identifier=it},label={Text(if(mode==AuthMode.LOGIN)"Username or email" else "Username")},singleLine=true,modifier=Modifier.fillMaxWidth())}
         if(mode==AuthMode.REGISTER)item{OutlinedTextField(name,{name=it},label={Text("Display name")},singleLine=true,modifier=Modifier.fillMaxWidth())}
         if(mode in setOf(AuthMode.REGISTER,AuthMode.RESEND,AuthMode.FORGOT))item{OutlinedTextField(email,{email=it},label={Text("Email address")},singleLine=true,keyboardOptions=KeyboardOptions(keyboardType=KeyboardType.Email),modifier=Modifier.fillMaxWidth())}

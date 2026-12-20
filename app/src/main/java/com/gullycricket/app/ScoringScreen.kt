@@ -34,7 +34,7 @@ private fun overs(balls:Int)="${balls/6}.${balls%6}"
     val usable=local!=null && !local.snapshot.blocked && m.lease?.optBoolean("currentDevice")!=false
     val canBall=usable && local?.status=="IN_PROGRESS" && innings?.complete==false && selected!=null && !s.busy
     LazyColumn(Modifier.fillMaxSize(),contentPadding=PaddingValues(12.dp),verticalArrangement=Arrangement.spacedBy(8.dp)){
-        item{Heading("Score match",team(d.getString("home_team_id"))+" vs "+team(d.getString("away_team_id")),back=vm::matchBack,enabled=!s.busy)}
+        item{Text(team(d.getString("home_team_id"))+" vs "+team(d.getString("away_team_id")),style=MaterialTheme.typography.titleMedium)}
         item{OutlinedCard(Modifier.fillMaxWidth()){Column(Modifier.padding(12.dp),verticalArrangement=Arrangement.spacedBy(4.dp)){
             Text(when{local?.snapshot?.blocked==true->"Sync conflict — scoring blocked";m.lease?.optBoolean("currentDevice")==false->"Another device is authorized";local==null->"Authorization required";local.pending.isNotEmpty()->"Provisional score · ${local.pending.size} pending";else->"Last confirmed score"},style=MaterialTheme.typography.titleMedium,color=if(local?.snapshot?.blocked==true)MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.primary)
             if(BuildConfig.DEBUG && local!=null)Text("Revision ${local.snapshot.revision} · Device ${local.snapshot.generation}",style=MaterialTheme.typography.labelSmall)

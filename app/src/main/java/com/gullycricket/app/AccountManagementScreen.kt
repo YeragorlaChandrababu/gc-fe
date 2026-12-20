@@ -58,24 +58,9 @@ import androidx.compose.ui.unit.dp
     BackHandler(enabled=page!="Home"){page="Home"}
     RefreshList(s.refreshing,if(page=="Change password")null else ({vm.accountSection(page,true)}),state=if(page=="Home")homeScroll else detailScroll,
         contentPadding=PaddingValues(horizontal=16.dp,vertical=10.dp),verticalArrangement=Arrangement.spacedBy(10.dp)){
-        if(page!="Home")item{
-            Heading(page,when(page){
-                "Inbox"->if(s.extras.unreadOnly)"Unread only · ${s.extras.unread}" else "${s.extras.unread} unread"
-                "Invitations"->"Club and team requests"
-                "Devices"->"Signed-in sessions"
-                "Security activity"->"Recent account events"
-                else->null
-            },back={page="Home"}){
-                if(page=="Inbox"){
-                    IconToggleButton(checked=s.extras.unreadOnly,onCheckedChange={vm.showAccountPage("Inbox",0,it)},enabled=!s.busy){
-                        Icon(if(s.extras.unreadOnly)Icons.Default.Email else Icons.Default.List,
-                            if(s.extras.unreadOnly)"Show all messages" else "Show unread only")
-                    }
-                    IconButton(onClick={vm.readNotification(null)},enabled=!s.busy && s.extras.unread>0){
-                        Icon(Icons.Default.Done,"Mark all read")
-                    }
-                }
-            }
+        if(page=="Inbox")item{
+            Text(if(s.extras.unreadOnly)"Unread only · ${s.extras.unread}" else "${s.extras.unread} unread",
+                style=MaterialTheme.typography.labelLarge,color=MaterialTheme.colorScheme.primary)
         }
         if(page !in s.extras.loadedPages && page !in setOf("Home","Profile","Change password")){
             item{

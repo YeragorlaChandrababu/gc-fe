@@ -28,8 +28,7 @@ private fun JSONObject.value(key:String)=if(isNull(key))"—" else optString(key
     var compareSearch by remember(i.kind,i.org,i.id){mutableStateOf(i.comparisonQuery)}
     BackHandler(enabled=!s.busy){vm.closeInsights()}
     RefreshList(s.refreshing,{vm.filterInsights()},Modifier.fillMaxSize(),contentPadding=PaddingValues(12.dp),verticalArrangement=Arrangement.spacedBy(8.dp)){
-        item{Heading(i.title,if(i.kind=="AUDIT")s.workspace?.org?.name else "Approved match results",
-            back=vm::closeInsights,enabled=!s.busy)}
+        item{Text(if(i.kind=="AUDIT")s.workspace?.org?.name.orEmpty() else "Approved match results",style=MaterialTheme.typography.labelLarge)}
         if(i.kind !in setOf("SEARCH","AUDIT"))item{Choice("Format",i.format,listOf("" to "All formats")+listOf("T5","T10","T20","ODI","CUSTOM").map{it to it}){if(!s.busy)vm.filterInsights(format=it)}}
         when(i.kind){
             "AUDIT"->{
@@ -127,9 +126,6 @@ private fun JSONObject.value(key:String)=if(isNull(key))"—" else optString(key
     val active=a.rows.any{it.isNull("revoked_at")}
     BackHandler(enabled=!s.busy){vm.closeAwards()}
     LazyColumn(Modifier.fillMaxSize(),contentPadding=PaddingValues(12.dp),verticalArrangement=Arrangement.spacedBy(8.dp)){
-        item{Heading(if(a.kind=="matches")"Player of the Match" else "Player of the Tournament",back=vm::closeAwards,enabled=!s.busy){
-            Mark(R.drawable.gc_trophy)
-        }}
         items(a.rows){r->OutlinedCard(Modifier.fillMaxWidth()){Column(Modifier.padding(12.dp)){
             Text(r.optString("display_name"),style=MaterialTheme.typography.titleMedium)
             Text(r.optString("reason"));Text(if(r.isNull("revoked_at"))"Active award" else "Revoked: "+r.optString("revocation_reason"))

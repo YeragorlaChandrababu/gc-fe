@@ -19,7 +19,7 @@ import org.json.JSONObject
     BackHandler(enabled=!busy,onBack=back)
     RefreshList(refreshing,{loadPage(offset)},Modifier.fillMaxSize(),contentPadding=PaddingValues(12.dp),verticalArrangement=Arrangement.spacedBy(8.dp)){
         item{Heading(t.optString("name"),human(t.optString("competition_type"))+" · "+human(t.optString("status")),
-            back=back,enabled=!busy)
+            enabled=!busy)
             if(!t.isNull("champion"))Heading(t.optString("champion"),"Champion",emblem=R.drawable.gc_trophy)
         }
         if(knockout)item{Choice("Tournament section",page,listOf("Fixtures" to "Fixtures","Bracket" to "Bracket")){page=it}}

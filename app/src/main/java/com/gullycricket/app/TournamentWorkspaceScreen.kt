@@ -20,9 +20,9 @@ private fun choices(rows:List<JSONObject>)=rows.map{it.getString("id") to it.opt
     var page by androidx.compose.runtime.saveable.rememberSaveable(d?.optString("id")){mutableStateOf("Overview")}
     BackHandler(enabled=!s.busy){vm.tournamentBack()}
     RefreshList(s.refreshing,{vm.tournamentRefresh()},Modifier.fillMaxSize(),contentPadding=PaddingValues(12.dp),verticalArrangement=Arrangement.spacedBy(8.dp)){
-        item{Heading(when{d==null->"Tournaments";t.attempts!=null->"Fixture history";else->d.getString("name")},
-            if(d==null)w.org.name else human(d.optString("competition_type"))+" · "+human(d.optString("status")),
-            back=vm::tournamentBack,enabled=!s.busy){
+        item{Heading(d?.getString("name")?:w.org.name,
+            if(d==null)null else human(d.optString("competition_type"))+" · "+human(d.optString("status")),
+            enabled=!s.busy){
                 if(d!=null && t.attempts==null)Options("Tournament options",!s.busy,buildList<Pair<String,()->Unit>>{
                     add("Leaders" to {vm.openInsights("LEADERS",title="Tournament leaders",tournament=d.getString("id"))})
                     add("Awards" to {vm.openAwards("tournaments",d.getString("id"))})

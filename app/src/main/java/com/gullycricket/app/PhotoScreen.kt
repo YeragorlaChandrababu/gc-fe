@@ -28,7 +28,6 @@ data class PhotoPanel(val account:String,val path:String,val title:String,val by
     }}
     BackHandler(enabled=!s.busy){vm.closePhoto()}
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(12.dp),verticalArrangement=Arrangement.spacedBy(10.dp)){
-        Heading(photo.title,back=vm::closePhoto,enabled=!s.busy){Mark(R.drawable.gc_camera)}
         if(image!=null)Image(image,"Private cricket photo",modifier=Modifier.fillMaxWidth().heightIn(max=320.dp),contentScale=ContentScale.Fit)
         else EmptyNotice("No photo yet.",R.drawable.gc_camera)
         Text("Private photo · JPEG or PNG · Maximum 5 MiB",style=MaterialTheme.typography.bodySmall)

@@ -225,15 +225,26 @@ class ApiClient(private val origin:String,private val sessions:SessionStorage) {
     suspend fun photo(account:String,path:String,method:String="GET",bytes:ByteArray?=null,mime:String?=null):ByteArray?=withContext(Dispatchers.IO){lock.withLock{
         require(path=="users/me/photo" || path.matches(Regex("organizations/[0-9a-f-]{36}/photos/(PLAYER|TEAM|VENUE)/[0-9a-f-]{36}")))
         require(method in setOf("GET","PUT","DELETE"))
-        val profile=JSONObject(authorizedLocked("users/me/profile"))
+        val portrait=method=="GET" && path=="users/me/photo"
+        val profile=JSONObject(authorizedLocked(if(portrait)"users/me/profile?includePhoto=true" else "users/me/profile"))
         if(profile.getString("id")!=account)throw AccountChanged()
-        if(method=="GET" && path=="users/me/photo" && profile.has("hasPhoto") && !profile.optBoolean("hasPhoto"))return@withLock null
+        if(portrait){
+            if(!profile.isNull("portrait")){
+                val encoded=profile.getString("portrait")
+                require(encoded.length<=2796204)
+                val data=android.util.Base64.decode(encoded,android.util.Base64.DEFAULT)
+                require(data.size in 1..2*1024*1024)
+                return@withLock data
+            }
+            if(profile.has("hasPhoto") && !profile.optBoolean("hasPhoto"))return@withLock null
+        }
+        val direct=method=="PUT" && profile.optBoolean("directPhotoUpload")
         val base=origin.toHttpUrl()
         require(base.isHttps && base.username.isEmpty() && base.password.isEmpty())
         val url=requireNotNull(base.resolve("/api/v1/"+path))
         val payload=if(method=="PUT"){
             require(bytes!=null && bytes.size in 1..5*1024*1024 && mime in setOf("image/jpeg","image/png"))
-            MultipartBody.Builder().setType(MultipartBody.FORM).addFormDataPart("file",if(mime=="image/png")"photo.png" else "photo.jpg",bytes.toRequestBody(requireNotNull(mime).toMediaType())).build()
+            if(direct)bytes.toRequestBody(requireNotNull(mime).toMediaType()) else MultipartBody.Builder().setType(MultipartBody.FORM).addFormDataPart("file",if(mime=="image/png")"photo.png" else "photo.jpg",bytes.toRequestBody(requireNotNull(mime).toMediaType())).build()
         }else null
         try {
         withAccess { token->
@@ -241,7 +252,7 @@ class ApiClient(private val origin:String,private val sessions:SessionStorage) {
         http.newCall(req).execute().use{r->
             if(method=="GET" && (r.code==404 || r.code==204))return@use null
             if(!r.isSuccessful)throw r.apiFailure()
-            if(method!="GET")return@use null
+            if(method!="GET" && !direct)return@use null
             val body=requireNotNull(r.body)
             require(body.contentType()?.toString()?.startsWith("image/jpeg")==true)
             val source=body.source()

@@ -39,9 +39,9 @@ internal fun human(value:String)=value.replace('_',' ').lowercase().replaceFirst
 @Composable internal fun CompactField(value:String,onChange:(String)->Unit,title:String){
     OutlinedTextField(value,onChange,label={Text(title)},singleLine=true,modifier=Modifier.fillMaxWidth())
 }
-@Composable internal fun WorkspaceScreen(vm:CricketViewModel,s:CricketState) {
+@Composable internal fun WorkspaceScreen(vm:CricketViewModel,s:CricketState,scheduling:MutableState<Boolean>) {
     val w=s.workspace?:return
-    if(w.page==WorkspacePage.MATCHES){MatchManagementScreen(vm,s);return}
+    if(w.page==WorkspacePage.MATCHES){MatchManagementScreen(vm,s,scheduling);return}
     if(w.page==WorkspacePage.TOURNAMENTS){TournamentWorkspaceScreen(vm,s);return}
     val admin=w.org.role in setOf("OWNER","ADMIN")
     var dialog by remember(w.org.id,w.page,w.teamId,w.squadId){mutableStateOf<String?>(null)}
@@ -49,8 +49,8 @@ internal fun human(value:String)=value.replace('_',' ').lowercase().replaceFirst
     BackHandler(enabled=!s.busy){vm.workspaceBack()}
     RefreshList(s.refreshing,{vm.refreshWorkspace()},Modifier.fillMaxSize(),contentPadding=PaddingValues(12.dp),verticalArrangement=Arrangement.spacedBy(8.dp)){
         item{
-            Heading(w.teamName?:w.org.name,(w.squadName?.let{it+" · "}?:"")+w.page.title+" · "+human(w.org.role),
-                back=vm::workspaceBack,enabled=!s.busy){
+            Heading(w.teamName?:w.org.name,(w.squadName?.let{it+" · "}?:"")+human(w.org.role),
+                enabled=!s.busy){
                 if(w.page in rootPages)Options("Organization options",!s.busy,buildList<Pair<String,()->Unit>>{
                     add("Search" to {vm.openInsights("SEARCH",title="Search")})
                     add("Leaderboards" to {vm.openInsights("LEADERS",title="Leaderboards")})
