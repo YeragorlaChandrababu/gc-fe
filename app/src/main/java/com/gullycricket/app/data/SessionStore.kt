@@ -15,10 +15,37 @@ data class Tokens(val access:String,val refresh:String,val profile:String?=null,
 interface SessionStorage {
     fun read():Tokens?
     fun write(tokens:Tokens)
+    fun portrait(marker:String):ByteArray?=null
+    fun savePortrait(marker:String,data:ByteArray?) {}
     fun clear()
 }
 class SessionStore(context:Context,private val origin:String):SessionStorage {
     private val prefs=context.getSharedPreferences("secure_session_v1",Context.MODE_PRIVATE)
+    private val image=android.util.AtomicFile(java.io.File(context.noBackupFilesDir,"portrait.v1"))
+    private fun binding(marker:String)="portrait:$origin:$marker".toByteArray()
+    @Synchronized override fun portrait(marker:String):ByteArray? {
+        if(marker.isBlank() || !image.baseFile.exists())return null
+        return try {
+            val bytes=image.readFully()
+            require(bytes.size in 29..(2097152+28))
+            Cipher.getInstance("AES/GCM/NoPadding").run {
+                init(Cipher.DECRYPT_MODE,key(),GCMParameterSpec(128,bytes.copyOfRange(0,12)))
+                updateAAD(binding(marker))
+                doFinal(bytes,12,bytes.size-12)
+            }
+        } catch(_:Exception){null}
+    }
+    @Synchronized override fun savePortrait(marker:String,data:ByteArray?){
+        if(data==null || marker.isBlank()){image.delete();return}
+        require(data.size in 1..2097152)
+        val cipher=Cipher.getInstance("AES/GCM/NoPadding")
+        cipher.init(Cipher.ENCRYPT_MODE,key())
+        cipher.updateAAD(binding(marker))
+        val encrypted=cipher.iv+cipher.doFinal(data)
+        val stream=image.startWrite()
+        try{stream.write(encrypted);image.finishWrite(stream)}
+        catch(e:Exception){image.failWrite(stream);throw e}
+    }
     private val alias="gc_session_v1"
     private fun key():SecretKey {
         val ks=KeyStore.getInstance("AndroidKeyStore").apply{load(null)}
@@ -38,7 +65,8 @@ class SessionStore(context:Context,private val origin:String):SessionStorage {
             cipher.updateAAD(origin.toByteArray(Charsets.UTF_8))
             val json=JSONObject(String(cipher.doFinal(packed.copyOfRange(12,packed.size)),Charsets.UTF_8))
             Tokens(json.getString("access"),json.getString("refresh"),if(json.isNull("profile"))null else json.getString("profile"),json.optLong("verifiedAt"),json.optString("marker"))
-        } catch(_:Exception){clear();null}
+        } catch(_:javax.crypto.AEADBadTagException){clear();null}
+        catch(e:Exception){throw java.io.IOException("Session storage unavailable",e)}
     }
     @Synchronized override fun write(tokens:Tokens) {
         val cipher=Cipher.getInstance("AES/GCM/NoPadding")
@@ -48,5 +76,5 @@ class SessionStore(context:Context,private val origin:String):SessionStorage {
         check(cipher.iv.size==12)
         check(prefs.edit().putString("blob",Base64.encodeToString(cipher.iv+cipher.doFinal(payload),Base64.NO_WRAP)).commit())
     }
-    @Synchronized override fun clear(){check(prefs.edit().remove("blob").commit())}
+    @Synchronized override fun clear(){image.delete();check(prefs.edit().remove("blob").commit())}
 }

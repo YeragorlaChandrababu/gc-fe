@@ -43,12 +43,27 @@ class CricketViewModel(app:Application):AndroidViewModel(app) {
         viewModelScope.launch {
             try {
                 if(api.hasSession()) {
+                    api.cachedProfile()?.let { cached ->
+                        applyProfile(cached,true)
+                        val id=cached.getString("id")
+                        api.cachedPortrait(id)?.let { bytes ->
+                            mutable.update{it.copy(extras=it.extras.copy(portrait=bytes))}
+                        }
+                    }
                     if(connected()){
                         loadAccount()
-                        try{loadOrganizations()}catch(e:Exception){if(e is CancellationException)throw e;mutable.update{it.copy(error=describe(e))}}
+                        loadOrganizations()
                     }else restoreOfflineIdentity()
                 }
-            }catch(e:Exception){if(e is CancellationException)throw e;if(e is java.io.IOException && e !is ApiError && api.hasSession())restoreOfflineIdentity();mutable.update{it.copy(error=describe(e))}}
+            }catch(e:Exception){
+                if(e is CancellationException)throw e
+                Diagnostics.failure(Area.REFRESH,e)
+                if(e is ApiError && e.status==401 && !api.hasSession()){
+                    clearPrivate()
+                    mutable.update{it.copy(account=null,extras=AccountExtras(),offlineIdentity=false,recoverable=emptyList())}
+                }else if(mutable.value.offlineIdentity)restoreOfflineIdentity()
+                mutable.update{it.copy(error=describe(e))}
+            }
             finally{mutable.update{it.copy(restoring=false)}}
 
         }
@@ -969,7 +984,10 @@ class CricketViewModel(app:Application):AndroidViewModel(app) {
             require(type in setOf("PLAYER","TEAM","VENUE"))
             "organizations/"+safeId(requireNotNull(s.workspace).org.id)+"/photos/"+type+"/"+safeId(requireNotNull(id))
         }
-        val bytes=if(type=="SELF" && s.extras.portraitChecked)s.extras.portrait else api.photo(a.id,path)
+        val bytes=if(type=="SELF"){
+            if(!s.extras.portraitChecked && s.extras.portrait==null)loadPortrait(false)
+            mutable.value.extras.portrait
+        }else api.photo(a.id,path)
         mutable.update{it.copy(photo=PhotoPanel(a.id,path,title,bytes,type=="SELF" || s.workspace?.org?.role in setOf("OWNER","ADMIN") || type=="PLAYER"))}
     }
     fun uploadPhoto(uri:android.net.Uri)=run{
@@ -977,19 +995,7 @@ class CricketViewModel(app:Application):AndroidViewModel(app) {
         require(mutable.value.account?.id==p.account && p.canEdit)
         val input=kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO){
             val resolver=getApplication<Application>().contentResolver
-            val mime=resolver.getType(uri)
-            require(mime in setOf("image/jpeg","image/png")){"Choose a JPEG or PNG image"}
-            val bytes=requireNotNull(resolver.openInputStream(uri)).use{stream->
-                val out=java.io.ByteArrayOutputStream()
-                val buf=ByteArray(8192)
-                while(true){
-                    val count=stream.read(buf);if(count<0)break
-                    if(out.size()+count>5*1024*1024)throw IllegalArgumentException("Photo exceeds 5 MiB")
-                    out.write(buf,0,count)
-                }
-                out.toByteArray()
-            }
-            bytes to requireNotNull(mime)
+            prepareUpload(resolver,uri)
         }
         val updated=api.photo(p.account,p.path,"PUT",input.first,input.second) ?: api.photo(p.account,p.path)
         mutable.update{it.copy(photo=p.copy(bytes=updated),extras=if(p.path=="users/me/photo")it.extras.copy(portrait=updated,portraitChecked=true) else it.extras,message="Photo saved.")}

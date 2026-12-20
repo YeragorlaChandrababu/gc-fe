@@ -172,7 +172,7 @@ private enum class Tab(val label:String) { MATCHES("Matches"),TOURNAMENTS("Event
                 overflow=androidx.compose.ui.text.style.TextOverflow.Ellipsis)})
     },snackbarHost={SnackbarHost(snack)},bottomBar={
         Column(Modifier.fillMaxWidth(),horizontalAlignment=Alignment.CenterHorizontally){
-            androidx.compose.animation.AnimatedVisibility(visible=s.offline || s.offlineIdentity){
+            androidx.compose.animation.AnimatedVisibility(visible=s.offline || (s.offlineIdentity && !s.restoring)){
                 Surface(Modifier.padding(vertical=6.dp),shape=androidx.compose.foundation.shape.CircleShape,
                     color=MaterialTheme.colorScheme.tertiaryContainer){
                     Text("Offline · Showing saved data",Modifier.padding(horizontal=16.dp,vertical=7.dp),style=MaterialTheme.typography.labelMedium)

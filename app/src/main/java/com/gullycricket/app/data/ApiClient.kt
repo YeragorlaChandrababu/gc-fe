@@ -100,6 +100,8 @@ internal fun Response.apiFailure():ApiError {
     } catch (_:Exception) { null }
     return ApiError(this.code,code?.takeIf { it in feedback })
 }
+internal fun invalidRefresh(error:Exception)=error is ApiError && error.status==401 && error.code=="INVALID_SESSION"
+
 class PhotoUnavailable:IllegalStateException("Photo service unavailable")
 class AccountChanged:IOException("Active account changed")
 class ServerNotConfigured:IOException("Configure the HTTPS server address in the build.")
@@ -161,12 +163,10 @@ class ApiClient(private val origin:String,private val sessions:SessionStorage) {
         val current=sessions.read()?:throw ApiError(401)
         return try{send(current.access)}catch(e:ApiError){
             if(e.status!=401)throw e
-            // Refresh rotates tokens; never retry a refresh whose response may have been lost.
+            // Never loop on rotation. Only a confirmed rejection invalidates local credentials.
             val fresh=try{tokens(request("/api/v1/auth/refresh","POST",JSONObject().put("token",current.refresh)))}
                 catch(error:Exception){
-                    // Preserve the session only when rotation could not have occurred.
-                    if(error is java.net.UnknownHostException || error is java.net.ConnectException ||
-                        error is javax.net.ssl.SSLHandshakeException || (error is ApiError && error.status==429))throw error
+                    if(!invalidRefresh(error))throw error
                     sessions.clear()
                     throw ApiError(401,"INVALID_SESSION")
                 }
@@ -189,6 +189,16 @@ class ApiClient(private val origin:String,private val sessions:SessionStorage) {
     // SessionStore synchronizes reads and writes. The marker survives token rotation.
     // Local ball entry must not wait for a network call holding the API mutex.
     suspend fun sessionMarker():String?=withContext(Dispatchers.IO){sessions.read()?.marker?.takeIf{it.isNotBlank()}}
+    suspend fun cachedPortrait(id:String):ByteArray?=withContext(Dispatchers.IO){
+        val current=sessions.read()?:return@withContext null
+        if(current.profile?.let{JSONObject(it).optString("id")}!=id)return@withContext null
+        sessions.portrait(current.marker)
+    }
+    private fun rememberPhoto(bytes:ByteArray?):ByteArray? {
+        try{sessions.read()?.let{sessions.savePortrait(it.marker,bytes)}}
+        catch(e:Exception){Diagnostics.failure(Area.MEDIA,e)}
+        return bytes
+    }
     suspend fun cachedProfile():JSONObject?=withContext(Dispatchers.IO){lock.withLock{
         val current=sessions.read()?:return@withLock null
         val age=System.currentTimeMillis()-current.verifiedAt
@@ -234,9 +244,9 @@ class ApiClient(private val origin:String,private val sessions:SessionStorage) {
                 require(encoded.length<=2796204)
                 val data=android.util.Base64.decode(encoded,android.util.Base64.DEFAULT)
                 require(data.size in 1..2*1024*1024)
-                return@withLock data
+                return@withLock rememberPhoto(data)
             }
-            if(profile.has("hasPhoto") && !profile.optBoolean("hasPhoto"))return@withLock null
+            if(profile.has("hasPhoto") && !profile.optBoolean("hasPhoto"))return@withLock rememberPhoto(null)
         }
         val direct=method=="PUT" && profile.optBoolean("directPhotoUpload")
         val base=origin.toHttpUrl()
@@ -247,9 +257,11 @@ class ApiClient(private val origin:String,private val sessions:SessionStorage) {
             if(direct)bytes.toRequestBody(requireNotNull(mime).toMediaType()) else MultipartBody.Builder().setType(MultipartBody.FORM).addFormDataPart("file",if(mime=="image/png")"photo.png" else "photo.jpg",bytes.toRequestBody(requireNotNull(mime).toMediaType())).build()
         }else null
         try {
-        withAccess { token->
+        // The profile check just authenticated under this same lock. A media
+        // rejection alone must never rotate the session or replay an upload.
+        val token=sessions.read()?.access?:throw ApiError(401)
             val req=Request.Builder().url(url).header("Authorization","Bearer "+token).method(method,payload).build()
-        http.newCall(req).execute().use{r->
+        val result=http.newCall(req).execute().use{r->
             if(method=="GET" && (r.code==404 || r.code==204))return@use null
             if(!r.isSuccessful)throw r.apiFailure()
             if(method!="GET" && !direct)return@use null
@@ -265,7 +277,7 @@ class ApiClient(private val origin:String,private val sessions:SessionStorage) {
             require(buffer.size in 1..max)
             buffer.readByteArray()
         }
-        }
+        if(path=="users/me/photo")rememberPhoto(result) else result
         }catch(e:ApiError){
             // A media-only rejection must not tell a verified user to log in again.
             if(e.status==401 && sessions.read()!=null &&
