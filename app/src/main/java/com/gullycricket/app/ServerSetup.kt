@@ -73,6 +73,7 @@ private fun setupError(error: Exception): String {
     Scaffold(modifier=Modifier.imePadding(),snackbarHost={SnackbarHost(snack)}){insets->
         Column(Modifier.fillMaxSize().padding(insets).verticalScroll(scroll).padding(22.dp),
             verticalArrangement=Arrangement.spacedBy(14.dp)){
+            BrandIdentity()
             Heading("Connect to your server",emblem=R.drawable.gc_cricket){
                 if(BuildConfig.DEBUG)DiagnosticsButton()
             }

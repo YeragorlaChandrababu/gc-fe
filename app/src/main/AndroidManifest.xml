@@ -1,7 +1,7 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
     <uses-permission android:name="android.permission.INTERNET"/>
     <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE"/>
-    <application android:label="${appLabel}" android:allowBackup="false" android:usesCleartextTraffic="false" android:theme="@android:style/Theme.Material.Light.NoActionBar">
+    <application android:label="${appLabel}" android:allowBackup="false" android:usesCleartextTraffic="false" android:icon="@mipmap/gc_launcher" android:roundIcon="@mipmap/gc_launcher" android:theme="@style/GullyLaunch">
         <activity android:name=".MainActivity" android:windowSoftInputMode="adjustResize" android:exported="true">
             <intent-filter>
                 <action android:name="android.intent.action.MAIN"/>

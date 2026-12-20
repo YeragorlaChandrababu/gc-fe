@@ -1,6 +1,7 @@
 package com.gullycricket.app
 
 import android.os.Bundle
+import androidx.core.splashscreen.SplashScreen.Companion.installSplashScreen
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.rememberScrollState
@@ -34,7 +35,30 @@ import org.json.JSONObject
 
 class MainActivity:ComponentActivity() {
     override fun onCreate(savedInstanceState:Bundle?) {
+        val launch=installSplashScreen()
         super.onCreate(savedInstanceState)
+        if(savedInstanceState==null && android.animation.ValueAnimator.areAnimatorsEnabled()){
+            launch.setOnExitAnimationListener { screen ->
+                val icon=screen.iconView
+                val animation=android.animation.ValueAnimator.ofFloat(0f,1f)
+                animation.duration=680L
+                animation.interpolator=android.view.animation.LinearInterpolator()
+                animation.addUpdateListener { frame ->
+                    val t=frame.animatedFraction
+                    val wave=kotlin.math.sin(t*Math.PI).toFloat()
+                    val scale=1f+0.09f*wave
+                    icon.scaleX=scale
+                    icon.scaleY=scale
+                    icon.translationY=-icon.height*0.055f*wave
+                    icon.rotation=-9f*kotlin.math.sin(t*2*Math.PI).toFloat()*(1f-t)
+                    screen.view.alpha=((1f-t)/0.34f).coerceIn(0f,1f)
+                }
+                animation.addListener(object:android.animation.AnimatorListenerAdapter(){
+                    override fun onAnimationEnd(animation:android.animation.Animator){screen.remove()}
+                })
+                animation.start()
+            }
+        }
         enableEdgeToEdge()
         setContent {
             var configured by remember{mutableStateOf(serverOrigin(applicationContext).isNotBlank())}
@@ -368,6 +392,7 @@ private enum class AuthMode(val label:String){LOGIN("Sign in"),REGISTER("Registe
     var token by remember{mutableStateOf("")}
     fun switch(next:AuthMode){mode=next;password="";token=""}
     LazyColumn(Modifier.fillMaxSize(),contentPadding=PaddingValues(16.dp),verticalArrangement=Arrangement.spacedBy(8.dp)){
+        if(mode==AuthMode.LOGIN || mode==AuthMode.REGISTER)item{BrandIdentity()}
         if(mode in setOf(AuthMode.LOGIN,AuthMode.REGISTER))item{OutlinedTextField(identifier,{identifier=it},label={Text(if(mode==AuthMode.LOGIN)"Username or email" else "Username")},singleLine=true,modifier=Modifier.fillMaxWidth())}
         if(mode==AuthMode.REGISTER)item{OutlinedTextField(name,{name=it},label={Text("Display name")},singleLine=true,modifier=Modifier.fillMaxWidth())}
         if(mode in setOf(AuthMode.REGISTER,AuthMode.RESEND,AuthMode.FORGOT))item{OutlinedTextField(email,{email=it},label={Text("Email address")},singleLine=true,keyboardOptions=KeyboardOptions(keyboardType=KeyboardType.Email),modifier=Modifier.fillMaxWidth())}
