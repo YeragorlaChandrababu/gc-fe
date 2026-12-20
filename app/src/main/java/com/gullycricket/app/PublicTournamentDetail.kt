@@ -33,7 +33,7 @@ import org.json.JSONObject
             Text(human(f.optString("phase"))+" · Round "+f.optInt("round_number"),style=MaterialTheme.typography.labelMedium)
             Text(f.optString("home")+" vs "+f.optString("away"),style=MaterialTheme.typography.titleMedium)
             if(!f.isNull("match_status"))StatusTag(f.optString("match_status"))
-            if(!f.isNull("winner"))Text("Winner: "+f.optString("winner"))
+            ResultStrip(resultLabel(f))
             if(!f.isNull("public_match_id"))Actions{TextButton(onClick={onMatch(f.getString("public_match_id"))},enabled=!busy){Text("View scorecard")}}
         }}}
         val hasMore=if(data.has("fixtureCount"))offset+fixtures.size<data.optInt("fixtureCount") else fixtures.size==50

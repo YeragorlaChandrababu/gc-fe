@@ -54,6 +54,7 @@ private fun overs(balls:Int)="${balls/6}.${balls%6}"
                 Button(onClick={vm.authorizeScoring(handover)},enabled=!s.busy && handover.isNotBlank() && handover.length<=500){Text("Take over scoring")}
             }
         }}}
+        if(m.scorecard?.optJSONObject("result")!=null)item{ResultStrip(resultLabel(m.scorecard?.optJSONObject("result"),m.teams),m.scorecard?.optBoolean("finalized")!=true)}
         if(innings!=null)item{
             Card(Modifier.fillMaxWidth(),colors=CardDefaults.cardColors(containerColor=MaterialTheme.colorScheme.primaryContainer)){
                 Column(Modifier.padding(16.dp),verticalArrangement=Arrangement.spacedBy(6.dp)){

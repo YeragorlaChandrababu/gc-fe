@@ -25,7 +25,7 @@ private val extraKeys=listOf("wides","noBalls","byes","legByes")
     val overs=row.optJSONObject("rules")?.optInt("overs")?.takeIf{it>0}?:scheduledOvers
     val chase=chaseProgress(target,runs,balls,overs,complete)
     var expanded by rememberSaveable(row.optInt("number"),team){mutableStateOf(!complete)}
-    Card(Modifier.fillMaxWidth()){
+    Card(Modifier.fillMaxWidth(),colors=CardDefaults.cardColors(containerColor=MaterialTheme.colorScheme.surfaceContainerLow)){
         Column(Modifier.padding(12.dp),verticalArrangement=Arrangement.spacedBy(8.dp)){
             Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically){
                 Column(Modifier.weight(1f)){
@@ -52,9 +52,17 @@ private val extraKeys=listOf("wides","noBalls","byes","legByes")
                 }
             }
             // Older servers do not send the public extras breakdown. Missing means unknown, not zero.
+            val figures=row.optJSONObject("batting")
+            if(row.has("fours") || figures!=null){
+                fun count(key:String)=figures?.keys()?.asSequence()?.sumOf{figures.getJSONObject(it).optInt(key)}?:row.optInt(key)
+                Row(horizontalArrangement=Arrangement.spacedBy(8.dp)){
+                    BoundaryStat("4s",count("fours"),false)
+                    BoundaryStat("6s",count("sixes"),true)
+                    Text((4*count("fours")+6*count("sixes")).toString()+" boundary runs",style=MaterialTheme.typography.labelMedium,modifier=Modifier.align(Alignment.CenterVertically))
+                }
+            }
             if(extraKeys.all{row.has(it) && !row.isNull(it)}){
-                Text("Extras ${extraKeys.sumOf{row.optInt(it)}}",style=MaterialTheme.typography.titleSmall)
-                Text("WD ${row.optInt("wides")}  ·  NB ${row.optInt("noBalls")}  ·  B ${row.optInt("byes")}  ·  LB ${row.optInt("legByes")}",style=MaterialTheme.typography.bodySmall)
+                Text("Extras ${extraKeys.sumOf{row.optInt(it)}}   ·   WD ${row.optInt("wides")}  ·  NB ${row.optInt("noBalls")}  ·  B ${row.optInt("byes")}  ·  LB ${row.optInt("legByes")}",style=MaterialTheme.typography.bodySmall)
             }
             if(playerNames!=null && row.optJSONObject("batting")!=null){
                 HorizontalDivider()
@@ -82,7 +90,7 @@ private val extraKeys=listOf("wides","noBalls","byes","legByes")
             else->2
         }
     }.thenBy{name(it).lowercase()}).toList()
-    Text("Batting",style=MaterialTheme.typography.titleSmall)
+    SectionLabel("Batting",R.drawable.gc_cricket)
     Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically){
         Text("Batter",Modifier.weight(3.1f),style=MaterialTheme.typography.labelSmall)
         listOf("R","B","4s","6s").forEach{Figure(it,true)};Figure("SR",true,1.6f)
@@ -99,7 +107,7 @@ private val extraKeys=listOf("wides","noBalls","byes","legByes")
         Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically){
             Column(Modifier.weight(3.1f)){
                 Text(name(id),style=MaterialTheme.typography.bodyMedium)
-                Text(status,style=MaterialTheme.typography.labelSmall,color=MaterialTheme.colorScheme.onSurfaceVariant)
+                Text(status,style=MaterialTheme.typography.labelSmall,color=if(!b.isNull("dismissal"))MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.primary)
             }
             Figure(b.optInt("runs").toString());Figure(b.optInt("balls").toString())
             Figure(b.optInt("fours").toString());Figure(b.optInt("sixes").toString())
@@ -112,7 +120,7 @@ private val extraKeys=listOf("wides","noBalls","byes","legByes")
         if(remaining.isNotEmpty())Text((if(complete)"Did not bat: " else "Yet to bat: ")+remaining.joinToString(", "),style=MaterialTheme.typography.bodySmall)
     }
     HorizontalDivider()
-    Text("Bowling",style=MaterialTheme.typography.titleSmall)
+    SectionLabel("Bowling",R.drawable.gc_pulse)
     if(bowling.length()==0)Text("No deliveries yet.",style=MaterialTheme.typography.bodySmall)
     else{
         Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically){
@@ -134,4 +142,18 @@ private val extraKeys=listOf("wides","noBalls","byes","legByes")
         }
     }
     Text("SR = strike rate · Econ = runs per over",style=MaterialTheme.typography.labelSmall,color=MaterialTheme.colorScheme.onSurfaceVariant)
+}
+
+@Composable private fun BoundaryStat(label:String,total:Int,six:Boolean){
+    val colors=MaterialTheme.colorScheme
+    Surface(shape=MaterialTheme.shapes.small,color=if(six)colors.tertiaryContainer else colors.secondaryContainer){
+        Text("$label  $total",Modifier.padding(horizontal=8.dp,vertical=4.dp),style=MaterialTheme.typography.labelLarge)
+    }
+}
+
+@Composable internal fun SectionLabel(title:String,icon:Int){
+    Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(6.dp)){
+        Mark(icon)
+        Text(title,style=MaterialTheme.typography.titleSmall,color=MaterialTheme.colorScheme.primary)
+    }
 }

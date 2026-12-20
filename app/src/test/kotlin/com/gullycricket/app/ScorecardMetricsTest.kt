@@ -5,6 +5,13 @@ import org.junit.Test
 import java.text.NumberFormat
 
 class ScorecardMetricsTest {
+    @Test fun resultsHandleMarginsAndMissingWinners(){
+        assertEquals("Lions won by 1 run",outcomeLabel("WIN","Lions",1,"RUNS"))
+        assertEquals("Stars won by 5 wickets",outcomeLabel("WIN","Stars",5,"WICKETS"))
+        assertEquals("Match tied",outcomeLabel("TIE",null,0,""))
+        assertNull(outcomeLabel("WIN",null,0,""))
+        assertEquals("Stars won",outcomeLabel("WIN","Stars",0,""))
+    }
     @Test fun oversAreBallNotationAndRatesUseLegalBalls(){
         assertEquals("2.5",oversText(17))
         assertEquals("3.0",oversText(18))

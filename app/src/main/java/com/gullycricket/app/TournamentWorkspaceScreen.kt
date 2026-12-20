@@ -50,7 +50,7 @@ private fun choices(rows:List<JSONObject>)=rows.map{it.getString("id") to it.opt
             if(t.more)item{TextButton(onClick={vm.tournamentRefresh(true)},enabled=!s.busy){Text("Load more")}}
         }else if(t.attempts!=null){
             items(t.attempts){r->OutlinedCard(onClick={vm.tournamentMatch(r.getString("match_id"))},enabled=!s.busy,modifier=Modifier.fillMaxWidth()){Column(Modifier.padding(12.dp)){
-                StatusTag(r.optString("status"));Text(activityTime(r.optString("scheduled_start")))
+                StatusTag(r.optString("status"));Text(activityTime(r.optString("scheduled_start")));ResultStrip(resultLabel(r,t.teams))
             }}}
         }else{
             val status=d.getString("status");val type=d.getString("competition_type")
@@ -84,6 +84,7 @@ private fun choices(rows:List<JSONObject>)=rows.map{it.getString("id") to it.opt
                         Text(r.optString("home_name")+" vs "+r.optString("away_name"),style=MaterialTheme.typography.titleMedium)
                         val state=if(r.isNull("match_status"))"Unscheduled" else human(r.optString("match_status"))
                         StatusTag(state)
+                        ResultStrip(resultLabel(r,t.teams))
                         Actions{
                             if(!r.isNull("current_match_id"))TextButton(onClick={vm.tournamentMatch(r.getString("current_match_id"))},enabled=!s.busy){Text("Open match")}
                             TextButton(onClick={vm.tournamentAttempts(r.getString("id"))},enabled=!s.busy){Text("History")}

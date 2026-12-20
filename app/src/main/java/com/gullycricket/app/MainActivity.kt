@@ -267,12 +267,9 @@ private enum class Tab(val label:String) { MATCHES("Matches"),TOURNAMENTS("Event
                 Text(m.format,Modifier.weight(1f),style=MaterialTheme.typography.labelLarge,color=MaterialTheme.colorScheme.primary)
                 StatusTag(m.status)
             }
-            listOf(m.home to m.homeScore,m.away to m.awayScore).forEachIndexed{index,(name,score)->
-                Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically){
-                    Box(Modifier.weight(1f)){TeamLabel(name,index==1)}
-                    if(score!=null)Text(score,style=MaterialTheme.typography.titleMedium)
-                }
-            }
+            TeamScoreLine(m.home,m.homeScore)
+            TeamScoreLine(m.away,m.awayScore,true)
+            ResultStrip(resultLabel(m.result))
             Text(listOf(m.venue,activityTime(m.scheduledStart)).filter{it.isNotBlank()}.joinToString(" · "),
                 style=MaterialTheme.typography.bodySmall,color=MaterialTheme.colorScheme.onSurfaceVariant)
         }
@@ -302,20 +299,27 @@ private enum class Tab(val label:String) { MATCHES("Matches"),TOURNAMENTS("Event
     val match=o.optJSONObject("match")
     val innings=o.optJSONArray("innings")
     LazyColumn(Modifier.fillMaxSize(),contentPadding=PaddingValues(12.dp),verticalArrangement=Arrangement.spacedBy(8.dp)){
-        item{Heading(match?.optString("home").orEmpty()+" vs "+match?.optString("away").orEmpty(),
-            match?.optString("status")?.let{human(it)}){
-            if(follow!=null)IconButton(onClick=follow){Icon(Icons.Default.Star,"Follow this match")}
-        }}
         if(match!=null)item{
-            Text(listOf(match.optString("format"),match.optString("venue"),activityTime(match.optString("scheduledStart"))).filter{it.isNotBlank()}.joinToString(" · "),style=MaterialTheme.typography.bodySmall)
+            Card(Modifier.fillMaxWidth(),colors=CardDefaults.cardColors(containerColor=MaterialTheme.colorScheme.surfaceContainerLow)){
+                Column(Modifier.padding(12.dp),verticalArrangement=Arrangement.spacedBy(6.dp)){
+                    Row(verticalAlignment=Alignment.CenterVertically){
+                        Text(listOf(match.optString("format"),match.optString("venue")).filter{it.isNotBlank()}.joinToString(" · "),Modifier.weight(1f),style=MaterialTheme.typography.labelLarge)
+                        StatusTag(match.optString("status"))
+                        if(follow!=null)IconButton(onClick=follow){Icon(Icons.Default.Star,"Follow this match")}
+                    }
+                    TeamScoreLine(match.optString("home"),match.optString("homeScore"))
+                    TeamScoreLine(match.optString("away"),match.optString("awayScore"),true)
+                    ResultStrip(resultLabel(o.optJSONObject("result")?:match.optJSONObject("result")))
+                    Text(activityTime(match.optString("scheduledStart")),style=MaterialTheme.typography.bodySmall)
+                }
+            }
         }
         if(innings==null || innings.length()==0)item{Text("Waiting for the first innings.")}
         items(innings?.length()?:0){i->
             val a=innings!!.getJSONObject(innings.length()-1-i)
             InningsScorecard(a,a.optString("battingTeam"),match?.optInt("overs")?:0)
         }
-        val result=o.optJSONObject("result")
-        if(result!=null)item{Text(if(result.optString("outcome")=="TIE")"Match tied" else result.optString("winner")+" won by "+result.optInt("margin")+" "+result.optString("marginUnit").lowercase())}
+
     }
 }
 @Composable private fun Tournaments(vm:CricketViewModel,s:CricketState){

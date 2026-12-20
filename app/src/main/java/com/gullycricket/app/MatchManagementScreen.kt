@@ -47,7 +47,7 @@ private fun teamName(m:MatchWorkspace,id:String)=m.teams.firstOrNull{it.optStrin
         item{DirectoryFilter(m.matches,"status",filter){filter=it}}
         if(m.matches.isEmpty())item{if(!w.loaded && s.refreshing)ListPlaceholder() else if(w.loaded)Text("No scheduled matches.")}
         items(m.matches.filter{filter.isEmpty() || it.optString("status")==filter},key={it.getString("id")}){row->
-            OutlinedCard(onClick={vm.openMatch(row.getString("id"))},enabled=!s.busy,modifier=Modifier.fillMaxWidth()){
+            Card(onClick={vm.openMatch(row.getString("id"))},enabled=!s.busy,modifier=Modifier.fillMaxWidth(),colors=CardDefaults.cardColors(containerColor=MaterialTheme.colorScheme.surfaceContainerLow)){
                 Column(Modifier.padding(12.dp),verticalArrangement=Arrangement.spacedBy(4.dp)){
                     Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically){
                         Text(row.optString("format")+" · "+row.optInt("overs")+" overs",Modifier.weight(1f),style=MaterialTheme.typography.labelLarge)
@@ -57,13 +57,12 @@ private fun teamName(m:MatchWorkspace,id:String)=m.teams.firstOrNull{it.optStrin
                             "Match awards" to {vm.openAwards("matches",row.getString("id"))}
                         ))
                     }
-                    Text(activityTime(row.optString("scheduled_start")),style=MaterialTheme.typography.bodySmall)
+                    ClubScores(vm,s,row)
                     val ground=m.venues.firstOrNull{it.optString("id")==row.optString("venue_id")}
-                    Row(verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(8.dp)){
-                        if(ground!=null && !ground.isNull("photo_version"))DirectoryPhoto(vm,s.account?.id.orEmpty(),w.org.id,"VENUE",ground,ground.optString("name"))
-                        Text(listOfNotNull(ground?.optString("name"),human(row.optString("kind")),human(row.optString("visibility"))).filter{it.isNotBlank()}.joinToString(" · "),style=MaterialTheme.typography.labelMedium,color=MaterialTheme.colorScheme.primary)
+                    Row(verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(6.dp)){
+                        Mark(R.drawable.gc_club)
+                        Text(listOf(ground?.optString("name")?:row.optString("venue_name"),activityTime(row.optString("scheduled_start"))).filter{it.isNotBlank()}.joinToString(" · "),style=MaterialTheme.typography.bodySmall,color=MaterialTheme.colorScheme.onSurfaceVariant)
                     }
-                    Text(teamName(m,row.getString("home_team_id"))+" vs "+teamName(m,row.getString("away_team_id")),style=MaterialTheme.typography.titleMedium)
                 }
             }
         }
@@ -132,19 +131,31 @@ private fun teamName(m:MatchWorkspace,id:String)=m.teams.firstOrNull{it.optStrin
     var reason by androidx.compose.runtime.saveable.rememberSaveable{mutableStateOf("")}
     var remove by remember{mutableStateOf<Pair<String,String>?>(null)}
     RefreshList(s.refreshing,{vm.openMatch(d.getString("id"))},Modifier.fillMaxSize(),contentPadding=PaddingValues(12.dp),verticalArrangement=Arrangement.spacedBy(8.dp)){
-        item{Heading(teamName(m,home)+" vs "+teamName(m,away),
-            human(status)+" · "+d.optString("format")+" · "+d.optInt("team_size")+" players",
-            enabled=!s.busy){
-                Options("Match options",!s.busy,buildList<Pair<String,()->Unit>>{
-                    add("Match awards" to {vm.openAwards("matches",d.getString("id"))})
-                    if(admin)add((if(d.optString("visibility")=="PUBLIC")"Make private" else "Publish match") to {action="Visibility"})
-                    if(admin && status in setOf("SCHEDULED","READY","TOSS_COMPLETED"))add("Cancel match" to {action="Cancel match"})
-                })
+        item{
+            Card(Modifier.fillMaxWidth(),colors=CardDefaults.cardColors(containerColor=MaterialTheme.colorScheme.surfaceContainerLow)){
+                Column(Modifier.padding(horizontal=12.dp,vertical=8.dp),verticalArrangement=Arrangement.spacedBy(6.dp)){
+                    Row(verticalAlignment=Alignment.CenterVertically){
+                        Text(d.optString("format")+" · "+d.optInt("overs")+" overs · "+d.optInt("team_size")+" a side",Modifier.weight(1f),style=MaterialTheme.typography.labelLarge)
+                        StatusTag(status)
+                        Options("Match options",!s.busy,buildList<Pair<String,()->Unit>>{
+                            add("Match awards" to {vm.openAwards("matches",d.getString("id"))})
+                            if(admin)add((if(d.optString("visibility")=="PUBLIC")"Make private" else "Publish match") to {action="Visibility"})
+                            if(admin && status in setOf("SCHEDULED","READY","TOSS_COMPLETED"))add("Cancel match" to {action="Cancel match"})
+                        })
+                    }
+                    ClubScores(vm,s,d,m.scorecard)
+                    val venue=m.venues.firstOrNull{it.optString("id")==d.optString("venue_id")}
+                    Row(verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(8.dp)){
+                        if(venue!=null && !venue.isNull("photo_version"))DirectoryPhoto(vm,s.account?.id.orEmpty(),org.orEmpty(), "VENUE",venue,venue.optString("name"))
+                        Column(Modifier.weight(1f)){
+                            Text(listOfNotNull(venue?.optString("name"),human(d.optString("kind")),human(d.optString("visibility"))).filter{it.isNotBlank()}.joinToString(" · "),style=MaterialTheme.typography.labelMedium)
+                            Text(activityTime(d.optString("scheduled_start"))+" – "+activityTime(d.optString("scheduled_end")),style=MaterialTheme.typography.bodySmall)
+                        }
+                    }
+                    if(!d.isNull("toss_winner_id"))Text("Toss · "+teamName(m,d.getString("toss_winner_id"))+" chose to "+d.optString("toss_decision").lowercase(),style=MaterialTheme.typography.labelLarge,color=MaterialTheme.colorScheme.primary)
+                }
             }
         }
-        item{Text(listOfNotNull(m.venues.firstOrNull{it.optString("id")==d.optString("venue_id")}?.optString("name"),
-            activityTime(d.optString("scheduled_start")),activityTime(d.optString("scheduled_end")),human(d.optString("visibility"))).joinToString(" · "),style=MaterialTheme.typography.bodySmall)}
-        if(!d.isNull("toss_winner_id"))item{Text(teamName(m,d.getString("toss_winner_id"))+" won the toss and chose to "+d.optString("toss_decision").lowercase())}
         val readySides=teams.count{(id,_)->m.lineups.count{it.optString("team_id")==id && it.optString("selection")=="PLAYING"}==d.getInt("team_size")}
         val hasScorer=m.officials.any{it.optString("role")=="SCORER"}
         if(status=="SCHEDULED")item{
@@ -155,17 +166,16 @@ private fun teamName(m:MatchWorkspace,id:String)=m.teams.firstOrNull{it.optStrin
         if(admin && status=="SCHEDULED")item{Button(onClick={action="Mark ready"},enabled=!s.busy && readySides==2 && hasScorer){Text("Mark ready")}}
         if((admin || isUmpire) && status=="READY")item{Button(onClick={action="Record toss"},enabled=!s.busy){Text("Record toss")}}
 
-        teams.forEach{(id,name)->
-            val side=m.lineups.filter{it.optString("team_id")==id}
-            val starters=side.count{it.optString("selection")=="PLAYING"}
-            item{HorizontalDivider();Row(verticalAlignment=Alignment.CenterVertically){Column(Modifier.weight(1f)){Text(name,style=MaterialTheme.typography.titleMedium);Text("$starters playing · ${side.size-starters} substitutes",style=MaterialTheme.typography.labelMedium)}
-                if(status=="SCHEDULED")TextButton(onClick={vm.editLineup(id)},enabled=!s.busy){Text("Edit lineup")}}}
-            if(side.isNotEmpty())item{var show by remember(id){mutableStateOf(false)}
-                TextButton(onClick={show=!show}){Text(if(show)"Hide lineup" else "View lineup")}
-                if(show)side.forEach{p->
-                Text(p.optString("display_name")+" · "+human(p.optString("selection"))+if(p.optBoolean("captain"))" (C)" else if(p.optBoolean("vice_captain"))" (VC)" else "")
-                }
+        val innings=m.scorecard?.optJSONArray("innings")
+        if(innings!=null && innings.length()>0)item{
+            HorizontalDivider();Heading("Scorecard",m.liveStatus){
+                if(!m.recovered && !s.offlineIdentity)TextButton(onClick=vm::openMatchReport,enabled=!s.busy){Mark(R.drawable.gc_chart);Text(" Report")}
             }
+        }
+        items(innings?.length()?:0){i->
+            val row=innings!!.getJSONObject(innings.length()-1-i)
+            val names=m.lineups.associate{it.optString("player_id") to it.optString("display_name")}
+            InningsScorecard(row,teamName(m,row.optString("battingTeam")),d.optInt("overs"),names)
         }
         item{HorizontalDivider();Heading("Match officials"){
             if(admin && status=="SCHEDULED")TextButton(onClick={action="Assign official"},enabled=!s.busy){Text("Assign")}
@@ -177,25 +187,23 @@ private fun teamName(m:MatchWorkspace,id:String)=m.teams.firstOrNull{it.optStrin
                 if(admin && status=="SCHEDULED")TextButton(onClick={remove=user to role;action="Remove official"},enabled=!s.busy){Text("Remove")}
             }
         }
-        val innings=m.scorecard?.optJSONArray("innings")
-        if(innings!=null && innings.length()>0)item{
-            HorizontalDivider();Heading("Scorecard",m.liveStatus){
-                if(!m.recovered && !s.offlineIdentity)TextButton(onClick=vm::openMatchReport,enabled=!s.busy){Mark(R.drawable.gc_chart);Text(" Report")}
+        item{Heading("Lineups",emblem=R.drawable.gc_club)}
+        teams.forEach{(id,name)->
+            val side=m.lineups.filter{it.optString("team_id")==id}
+            val starters=side.count{it.optString("selection")=="PLAYING"}
+            item{HorizontalDivider();Row(verticalAlignment=Alignment.CenterVertically){Column(Modifier.weight(1f)){Text(name,style=MaterialTheme.typography.titleMedium);Text("$starters playing · ${side.size-starters} substitutes",style=MaterialTheme.typography.labelMedium)}
+                if(status=="SCHEDULED")TextButton(onClick={vm.editLineup(id)},enabled=!s.busy){Text("Edit lineup")}}}
+            if(side.isNotEmpty())item{var show by remember(id){mutableStateOf(false)}
+                TextButton(onClick={show=!show}){Text(if(show)"Hide lineup" else "View lineup")}
+                if(show)side.forEach{p->
+                Row(Modifier.fillMaxWidth().padding(vertical=5.dp),verticalAlignment=Alignment.CenterVertically){
+                    Text(p.optString("display_name"),Modifier.weight(1f),style=MaterialTheme.typography.bodyMedium)
+                    Text(when{p.optBoolean("captain")->"Captain";p.optBoolean("vice_captain")->"Vice-captain";else->human(p.optString("selection"))},style=MaterialTheme.typography.labelMedium,color=MaterialTheme.colorScheme.primary)
+                }
+                }
             }
         }
-        items(innings?.length()?:0){i->
-            val row=innings!!.getJSONObject(i)
-            val names=m.lineups.associate{it.optString("player_id") to it.optString("display_name")}
-            InningsScorecard(row,teamName(m,row.optString("battingTeam")),d.optInt("overs"),names)
-        }
-        m.scorecard?.optJSONObject("result")?.let{result->
-            item{
-                val label=if(result.optString("outcome")=="TIE")"Match tied"
-                    else teamName(m,result.optString("winnerTeamId"))+" won by "+result.optInt("margin")+" "+result.optString("marginUnit").lowercase()
-                Text(label,style=MaterialTheme.typography.titleMedium)
-                if(m.scorecard?.optBoolean("finalized")!=true)Text("Provisional result · awaiting approval",style=MaterialTheme.typography.labelMedium)
-            }
-        }
+
     }
     action?.let{a->
         val valid=when(a){"Assign official"->official.isNotBlank();"Cancel match"->reason.isNotBlank() && reason.length<=500;else->true}
