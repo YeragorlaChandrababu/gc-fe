@@ -74,6 +74,7 @@ private enum class Tab(val label:String) { MATCHES("Matches"),TOURNAMENTS("Event
     var tab by rememberSaveable{mutableStateOf(Tab.MATCHES)}
     LaunchedEffect(s.matchWorkspace.recovered){if(s.matchWorkspace.recovered)tab=Tab.CLUBS}
     val accountPage=rememberSaveable(s.account?.id){mutableStateOf("Home")}
+    val restoringAccount=s.restoring && s.account==null
     val authMode=rememberSaveable(s.account?.id){mutableStateOf(AuthMode.LOGIN)}
     val scheduling=rememberSaveable(s.workspace?.org?.id){mutableStateOf(false)}
     val creating=rememberSaveable(s.account?.id){mutableStateOf(false)}
@@ -90,7 +91,7 @@ private enum class Tab(val label:String) { MATCHES("Matches"),TOURNAMENTS("Event
         s.detail!=null->"Scorecard"
         tab==Tab.MATCHES->"Match centre"
         tab==Tab.TOURNAMENTS->if(s.publicTournamentDetail==null)"Tournaments" else "Tournament details"
-        tab==Tab.ACCOUNT->if(s.account==null)authMode.value.label else if(accountPage.value=="Home")"Account" else accountPage.value
+        tab==Tab.ACCOUNT->if(restoringAccount)"Account" else if(s.account==null)authMode.value.label else if(accountPage.value=="Home")"Account" else accountPage.value
         w==null->if(creating.value)"Create organization" else "My organizations"
         w.page==WorkspacePage.MATCHES->when{
             scheduling.value->"Schedule match"
@@ -214,8 +215,10 @@ private enum class Tab(val label:String) { MATCHES("Matches"),TOURNAMENTS("Event
                 Tab.MATCHES->Matches(vm,s)
                 Tab.TOURNAMENTS->Tournaments(vm,s)
                 Tab.CLUBS->Clubs(vm,s,creating,scheduling){tab=Tab.ACCOUNT}
-                Tab.ACCOUNT->if(s.account==null)AuthScreen(vm,s.busy || s.restoring,s.saving!=null,authMode) else {
-                    AccountManagementScreen(vm,s,accountPage){tab=Tab.CLUBS}
+                Tab.ACCOUNT->when {
+                    restoringAccount -> ListPlaceholder()
+                    s.account==null -> AuthScreen(vm,s.busy,s.saving!=null,authMode)
+                    else -> AccountManagementScreen(vm,s,accountPage){tab=Tab.CLUBS}
                 }
             }
                 }
