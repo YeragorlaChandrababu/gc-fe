@@ -13,7 +13,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import org.json.JSONObject
 
-private fun JSONObject.reportRows(key:String):List<JSONObject> {
+internal fun JSONObject.reportRows(key:String):List<JSONObject> {
     val a=optJSONArray(key)?:return emptyList()
     return (0 until a.length()).map{a.getJSONObject(it)}
 }
@@ -28,7 +28,7 @@ private fun JSONObject.reportRows(key:String):List<JSONObject> {
     fun team(id:String)=teams[id]?.takeIf{it.isNotBlank()}?:"Team"
     val match=report.optString("matchId")
     var inning by rememberSaveable(match){mutableIntStateOf(innings.lastOrNull()?.optInt("number")?:1)}
-    var page by rememberSaveable(match){mutableStateOf("Overs")}
+    var page by rememberSaveable(match){mutableStateOf("Scorecard")}
     var filter by rememberSaveable(match,inning){mutableStateOf("All")}
     val selected=innings.firstOrNull{it.optInt("number")==inning}?:innings.lastOrNull()
     val colors=MaterialTheme.colorScheme
@@ -37,7 +37,11 @@ private fun JSONObject.reportRows(key:String):List<JSONObject> {
     val state=androidx.compose.foundation.lazy.rememberLazyListState()
     LaunchedEffect(page,inning){state.scrollToItem(0)}
     RefreshList(s.refreshing,vm::openMatchReport,Modifier.fillMaxSize(),state=state,contentPadding=PaddingValues(12.dp),verticalArrangement=Arrangement.spacedBy(8.dp)){
-        item{ResultStrip(resultLabel(result,m.teams),!final)}
+        item{
+            val d=m.detail
+            if(d!=null)MatchMessage(report.optString("status"),resultLabel(result,m.teams),clubToss(m,d),d.optString("scheduled_start"))
+            else ResultStrip(resultLabel(result,m.teams),!final)
+        }
         if(selected==null)item{EmptyNotice("No innings started.",R.drawable.gc_chart)}
         else{
             item{
@@ -55,12 +59,49 @@ private fun JSONObject.reportRows(key:String):List<JSONObject> {
                     }
                 }
                 Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),horizontalArrangement=Arrangement.spacedBy(6.dp)){
-                    listOf("Overs","Wickets","Partnerships","Commentary").forEach{label->
+                    listOf("Scorecard","Overs","Wickets","Partnerships","Commentary").forEach{label->
                         FilterChip(selected=page==label,onClick={page=label},label={Text(label)})
                     }
                 }
             }
             when(page){
+                "Scorecard"->{
+                    val snapshot=report.optJSONObject("scorecard")?:m.scorecard?.takeIf{it.optLong("revision")==report.optLong("revision")}
+                    val line=snapshot?.reportRows("innings")?.firstOrNull{it.optInt("number")==selected.optInt("number")}
+                    item{
+                        Surface(color=androidx.compose.ui.graphics.Color(0xFF00695C),contentColor=androidx.compose.ui.graphics.Color.White,shape=MaterialTheme.shapes.small){
+                            Row(Modifier.fillMaxWidth().padding(10.dp)){
+                                Text(team(selected.optString("battingTeam")),Modifier.weight(1f),style=MaterialTheme.typography.titleSmall)
+                                Text("${selected.optInt("runs")}/${selected.optInt("wickets")}  ("+oversText(selected.optInt("legalBalls"))+" ov)",style=MaterialTheme.typography.titleSmall)
+                            }
+                        }
+                    }
+                    item{
+                        val stand=selected.reportRows("partnerships").lastOrNull()?.takeUnless{it.optBoolean("endedByWicket")}
+                        val last=selected.reportRows("fallOfWickets").lastOrNull()
+                        if(stand!=null)Text((if(selected.optBoolean("complete"))"Unbroken stand" else "Partnership")+"  ${stand.optInt("runs")} (${stand.optInt("legalBalls")})",style=MaterialTheme.typography.labelLarge)
+                        if(last!=null)Text("Last wicket  "+player(last.optString("batterId"))+" · ${last.optInt("score")}/${last.optInt("number")} in "+oversText(last.optInt("legalBalls"))+" ov",style=MaterialTheme.typography.bodySmall)
+                        val recent=selected.reportRows("overs").lastOrNull()?.optJSONArray("balls")
+                        if(recent!=null)Row(Modifier.horizontalScroll(rememberScrollState()),verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(4.dp)){
+                            Text("Recent",style=MaterialTheme.typography.labelMedium)
+                            (0 until recent.length()).forEach{BallChip(recent.optString(it))}
+                        }
+                    }
+                    item{
+                        if(line!=null)Column(verticalArrangement=Arrangement.spacedBy(4.dp)){PlayerFigures(line,names,report=selected)}
+                        else Text("Pull down to update the player figures.")
+                    }
+                    val outs=selected.reportRows("fallOfWickets")
+                    item{ReportLine("Fall of wickets","Score","Over",true)}
+                    if(outs.isEmpty())item{Text("No wickets lost.",style=MaterialTheme.typography.bodySmall)}
+                    items(outs){w->ReportLine(player(w.optString("batterId")),"${w.optInt("score")}/${w.optInt("number")}",oversText(w.optInt("legalBalls")))}
+                    item{ReportLine("Partnerships","Runs (B)","",true)}
+                    items(selected.reportRows("partnerships")){p->
+                        fun contribution(key:String)=p.optInt(key+"Runs").toString()+" ("+p.optInt(key+"Balls")+")"
+                        ReportLine(player(p.optString("batterOne"))+" "+contribution("one"),"${p.optInt("runs")} (${p.optInt("legalBalls")})",player(p.optString("batterTwo"))+" "+contribution("two"))
+                    }
+                    item{ReportInfo(m,teams)}
+                }
                 "Overs"->{
                     val rows=selected.reportRows("overs")
                     val peak=(rows.maxOfOrNull{it.optInt("runs")}?:0).coerceAtLeast(1)
@@ -204,6 +245,48 @@ private fun JSONObject.reportRows(key:String):List<JSONObject> {
     Surface(color=color,shape=androidx.compose.foundation.shape.CircleShape){
         Box(Modifier.sizeIn(minWidth=30.dp,minHeight=30.dp).padding(horizontal=5.dp),contentAlignment=Alignment.Center){
             Text(value,style=MaterialTheme.typography.labelLarge)
+        }
+    }
+}
+
+@Composable private fun ReportLine(left:String,center:String,right:String,header:Boolean=false){
+    val c=MaterialTheme.colorScheme
+    Surface(color=if(header)c.surfaceContainerHighest else c.surface){
+        Column{
+            Row(Modifier.fillMaxWidth().padding(horizontal=6.dp,vertical=5.dp),verticalAlignment=Alignment.CenterVertically){
+                Text(left,Modifier.weight(2f),style=MaterialTheme.typography.bodySmall)
+                Text(center,Modifier.weight(1.2f),style=MaterialTheme.typography.labelLarge,textAlign=androidx.compose.ui.text.style.TextAlign.Center)
+                Text(right,Modifier.weight(2f),style=MaterialTheme.typography.bodySmall,textAlign=androidx.compose.ui.text.style.TextAlign.End)
+            }
+            HorizontalDivider(color=c.outlineVariant.copy(alpha=.55f))
+        }
+    }
+}
+
+@Composable private fun ReportInfo(m:MatchWorkspace,teams:Map<String,String>){
+    val d=m.detail?:return
+    val rows=buildList<Pair<String,String>>{
+        add("Format" to (d.optString("format")+" · "+d.optInt("overs")+" overs"))
+        add("Start" to activityTime(d.optString("scheduled_start")))
+        m.venues.firstOrNull{it.optString("id")==d.optString("venue_id")}?.let{add("Venue" to it.optString("name"))}
+        clubToss(m,d)?.let{add("Toss" to it)}
+        m.officials.forEach{o->
+            m.members.firstOrNull{it.optString("user_id")==o.optString("user_id")}?.let{add(human(o.optString("role")) to it.optString("display_name"))}
+        }
+        m.lineups.groupBy{it.optString("team_id")}.forEach{(id,side)->
+            side.groupBy{it.optString("selection")}.forEach{(role,players)->
+                add((teams[id]?:"Team")+" · "+human(role) to players.joinToString(", "){it.optString("display_name")+when{it.optBoolean("captain")->" (C)";it.optBoolean("vice_captain")->" (VC)";else->""}})
+            }
+        }
+    }
+    Column{
+        ReportLine("Match info","","",true)
+        rows.forEach{(label,value)->
+            Row(Modifier.fillMaxWidth().padding(vertical=7.dp)){
+                Text(label,Modifier.weight(1f),style=MaterialTheme.typography.labelMedium)
+                Text(value,Modifier.weight(2f),style=MaterialTheme.typography.bodySmall)
+            }
+            HorizontalDivider(color=MaterialTheme.colorScheme.outlineVariant.copy(alpha=.55f))
         }
     }
 }

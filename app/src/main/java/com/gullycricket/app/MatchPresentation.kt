@@ -71,14 +71,15 @@ internal fun resultLabel(result:JSONObject?,teams:List<JSONObject> = emptyList()
         Text(name,Modifier.weight(1f),style=MaterialTheme.typography.titleMedium,maxLines=2,overflow=TextOverflow.Ellipsis)
         if(!score.isNullOrBlank() && score!="null"){
             Text(score.substringBefore(" ("),style=MaterialTheme.typography.titleLarge,fontWeight=FontWeight.Bold)
-            if(" (" in score)Text("("+score.substringAfter(" ("),style=MaterialTheme.typography.bodySmall,color=colors.onSurfaceVariant)
-        }
+            if(" (" in score)Text("("+score.substringAfter(" ("),style=MaterialTheme.typography.bodySmall,color=LocalContentColor.current.copy(alpha=.8f))
+        }else Text("—",style=MaterialTheme.typography.titleMedium)
     }
 }
 
 @Composable internal fun ClubScores(vm:CricketViewModel,s:CricketState,row:JSONObject,card:JSONObject?=null){
     val m=s.matchWorkspace
     val innings=card?.optJSONArray("innings")
+    ScorePanel(card!=null){
     for(side in listOf("home","away")){
         val id=row.optString(side+"_team_id")
         val team=m.teams.firstOrNull{it.optString("id")==id}
@@ -88,6 +89,59 @@ internal fun resultLabel(result:JSONObject?,teams:List<JSONObject> = emptyList()
             "${inn.optInt("runs")}/${inn.optInt("wickets")} ("+oversText(inn.optInt("legalBalls"))+")"
         TeamScoreLine(name,score,side=="away",vm,s.account?.id.orEmpty(),s.workspace?.org?.id.orEmpty(),team)
     }
+    }
     val result=card?.optJSONObject("result")
-    ResultStrip(resultLabel(result?:row,m.teams),result!=null && card?.optBoolean("finalized")!=true)
+    val status=card?.optString("status")?:row.optString("status")
+    MatchMessage(status,resultLabel(result?:row,m.teams),clubToss(m,row),row.optString("scheduled_start"))
+}
+
+internal fun tossText(winner:String?,decision:String?):String? {
+    if(winner.isNullOrBlank() || winner=="null")return null
+    val choice=when(decision){"BAT"->" and chose to bat";"FIELD"->" and chose to field";else->""}
+    return "$winner won the toss$choice"
+}
+
+internal fun clubToss(m:MatchWorkspace,row:JSONObject):String? {
+    if(row.isNull("toss_winner_id"))return null
+    val id=row.optString("toss_winner_id")
+    val side=if(id==row.optString("home_team_id"))"home" else "away"
+    return tossText(m.teams.firstOrNull{it.optString("id")==id}?.optString("name")?:row.optString(side+"_name"),row.optString("toss_decision"))
+}
+
+internal fun startLabel(raw:String,now:java.time.Instant):String {
+    val start=runCatching{java.time.Instant.parse(raw)}.getOrNull()?:return "Scheduled · "+activityTime(raw)
+    val seconds=java.time.Duration.between(now,start).seconds
+    return when {
+        seconds<=0 -> "Awaiting start"
+        seconds<60 -> "Starts in under a minute"
+        seconds<3600 -> "Starts in ${seconds/60} min"
+        seconds<86400 -> "Starts in ${seconds/3600} h ${seconds/60%60} min"
+        else -> "Upcoming"
+    }
+}
+
+@Composable internal fun MatchMessage(status:String,result:String?,toss:String?,start:String){
+    if(result!=null){ResultStrip(result,status=="AWAITING_RESULT_APPROVAL");return}
+    val message=when(status){
+        "CANCELLED"->"Match cancelled"
+        "COMPLETED","CORRECTED_FINALIZED"->"Result unavailable"
+        "AWAITING_RESULT_APPROVAL"->"Result awaiting approval"
+        "SCHEDULED","READY","TOSS_COMPLETED"->{
+            val label by produceState(startLabel(start,java.time.Instant.now()),start){
+                while(true){kotlinx.coroutines.delay(30000);value=startLabel(start,java.time.Instant.now())}
+            }
+            listOfNotNull(toss,label).joinToString(" · ")
+        }
+        else->toss?:return
+    }
+    HorizontalDivider(color=MaterialTheme.colorScheme.outlineVariant.copy(alpha=.55f))
+    Text(message,style=MaterialTheme.typography.labelLarge,color=MaterialTheme.colorScheme.primary)
+}
+
+@Composable internal fun ScorePanel(featured:Boolean,content:@Composable ()->Unit){
+    if(!featured){content();return}
+    Surface(Modifier.fillMaxWidth(),shape=MaterialTheme.shapes.medium,
+        color=androidx.compose.ui.graphics.Color(0xFF173877),contentColor=androidx.compose.ui.graphics.Color.White){
+        Column(Modifier.padding(12.dp),verticalArrangement=Arrangement.spacedBy(6.dp)){content()}
+    }
 }

@@ -320,11 +320,11 @@ class ApiClient(private val origin:String,private val sessions:SessionStorage) {
         revoked
     }}
 }
-data class PublicMatch(val id:String,val home:String,val away:String,val venue:String,val status:String,val format:String,val scheduledStart:String,val homeScore:String?=null,val awayScore:String?=null,val result:JSONObject?=null)
+data class PublicMatch(val id:String,val home:String,val away:String,val venue:String,val status:String,val format:String,val scheduledStart:String,val homeScore:String?=null,val awayScore:String?=null,val result:JSONObject?=null,val tossWinner:String?=null,val tossDecision:String?=null,val revision:Long=0,val overs:Int=0)
 fun parseMatches(raw:String):List<PublicMatch> {
     val array=JSONArray(raw)
     return (0 until array.length()).map{ i->
         val o=array.getJSONObject(i)
-        PublicMatch(o.getString("id"),o.getString("home"),o.getString("away"),o.getString("venue"),o.getString("status"),o.getString("format"),o.getString("scheduledStart"),if(o.isNull("homeScore"))null else o.optString("homeScore"),if(o.isNull("awayScore"))null else o.optString("awayScore"),o.optJSONObject("result"))
+        PublicMatch(o.getString("id"),o.getString("home"),o.getString("away"),o.getString("venue"),o.getString("status"),o.getString("format"),o.getString("scheduledStart"),if(o.isNull("homeScore"))null else o.optString("homeScore"),if(o.isNull("awayScore"))null else o.optString("awayScore"),o.optJSONObject("result"),o.optString("tossWinner"),o.optString("tossDecision"),o.optLong("revision"),o.optInt("overs"))
     }
 }

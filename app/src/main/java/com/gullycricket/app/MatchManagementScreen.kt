@@ -152,7 +152,7 @@ private fun teamName(m:MatchWorkspace,id:String)=m.teams.firstOrNull{it.optStrin
                             Text(activityTime(d.optString("scheduled_start"))+" – "+activityTime(d.optString("scheduled_end")),style=MaterialTheme.typography.bodySmall)
                         }
                     }
-                    if(!d.isNull("toss_winner_id"))Text("Toss · "+teamName(m,d.getString("toss_winner_id"))+" chose to "+d.optString("toss_decision").lowercase(),style=MaterialTheme.typography.labelLarge,color=MaterialTheme.colorScheme.primary)
+
                 }
             }
         }
@@ -187,7 +187,7 @@ private fun teamName(m:MatchWorkspace,id:String)=m.teams.firstOrNull{it.optStrin
                 if(admin && status=="SCHEDULED")TextButton(onClick={remove=user to role;action="Remove official"},enabled=!s.busy){Text("Remove")}
             }
         }
-        item{Heading("Lineups",emblem=R.drawable.gc_club)}
+        item{HorizontalDivider();Heading("Lineups",emblem=R.drawable.gc_club)}
         teams.forEach{(id,name)->
             val side=m.lineups.filter{it.optString("team_id")==id}
             val starters=side.count{it.optString("selection")=="PLAYING"}

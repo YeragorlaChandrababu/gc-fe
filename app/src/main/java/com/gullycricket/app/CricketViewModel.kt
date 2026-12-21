@@ -96,12 +96,41 @@ class CricketViewModel(app:Application):AndroidViewModel(app) {
     private var activeKey:String?=null
     private val origin=serverOrigin(app)
     private val pages by lazy { BrowseDatabase.get(app).pages() }
-    private var lastScore:PublicPage?=null
+    private val scores=android.util.LruCache<String,Pair<PublicPage,JSONObject>>(12)
+    private val reports=android.util.LruCache<String,JSONObject>(4)
     private suspend fun readScore(id:String):JSONObject{
         val path="matches/$id/scorecard"
-        val page=api.publicPage(path,lastScore?.takeIf{it.path==path})
+        val prior=scores.get(path)
+        val page=try{api.publicPage(path,prior?.first)}catch(e:ApiError){
+            if(e.status in setOf(403,404))scores.remove(path)
+            throw e
+        }
+        if(prior!=null && prior.first.body==page.body){
+            scores.put(path,page to prior.second)
+            return prior.second
+        }
         val card=JSONObject(page.body)
-        lastScore=page
+        val match=card.getJSONObject("match")
+        require(match.getString("id")==id)
+        val current=scores.get(path)?.second
+        if(current!=null && current.getJSONObject("match").optLong("revision")>match.optLong("revision"))return current
+        scores.put(path,page to card)
+        val row=parseMatches(JSONArray().put(match).toString()).single()
+        mutable.update{s->
+            val old=s.matches.firstOrNull{it.id==id}
+            if(old==null || old.revision>row.revision)s
+            else {
+                val group=when(row.status){
+                    "SCHEDULED","READY","TOSS_COMPLETED"->"UPCOMING"
+                    "COMPLETED","CORRECTED_FINALIZED"->"RESULTS"
+                    else->"LIVE"
+                }
+                if(group!=s.filter){
+                    publicLists.clear()
+                    s.copy(matches=s.matches.filterNot{it.id==id})
+                }else s.copy(matches=s.matches.map{if(it.id==id)row else it})
+            }
+        }
         return card
     }
     private val publicLists=mutableMapOf<String,PublicPage>()
@@ -109,6 +138,7 @@ class CricketViewModel(app:Application):AndroidViewModel(app) {
     private val clubCache=linkedMapOf<String,ClubPage>()
     private data class ClubPage(val workspace:Workspace,val matches:MatchWorkspace?,val events:TournamentWorkspace?,val time:Long)
     private fun clearPrivate(){
+        reports.evictAll()
         previews.evictAll()
         recentStats.evictAll()
         cancelSquads()
@@ -240,6 +270,24 @@ class CricketViewModel(app:Application):AndroidViewModel(app) {
                 else if(w==null){
                     if(!BrowsePolicy.fresh("clubs",loadedAt["clubs"],System.currentTimeMillis()))
                         browse("clubs",quiet=loadedAt.containsKey("clubs")){loadOrganizations()}
+                }else if(w.page==WorkspacePage.MATCHES && w.loaded && s.matchWorkspace.detail==null && s.matchWorkspace.offset==0 && s.pendingTeams.isEmpty()){
+                    val key=workspacePath(w)
+                    val hit=clubCache[key]
+                    if(!BrowsePolicy.fresh("MATCHES",hit?.time,System.currentTimeMillis()))
+                        browse(key,quiet=true){
+                            val fresh=jsonRows(api.authorized(orgBase(w)+"/matches?limit=50&offset=0"))
+                            val now=mutable.value
+                            val m=now.matchWorkspace
+                            if(now.workspace!=w || m.detail!=null || m.offset!=0)return@browse
+                            val current=m.matches.associateBy{it.optString("id")}
+                            val rows=fresh.map{r->
+                                val old=current[r.optString("id")]
+                                if(old!=null && (old.optLong("revision")>r.optLong("revision") || old.toString()==r.toString()))old else r
+                            }
+                            val next=m.copy(matches=rows,more=rows.size==50)
+                            if(next!=m)mutable.update{it.copy(matchWorkspace=next)}
+                            if(hit!=null)clubCache[key]=hit.copy(matches=hit.matches?.copy(matches=rows,more=next.more),time=System.currentTimeMillis())
+                        }
                 }else if(w.offset==0 && w.page in setOf(WorkspacePage.PLAYERS,WorkspacePage.TEAMS,WorkspacePage.VENUES)){
                     val key=workspacePath(w)
                     if(!BrowsePolicy.fresh(w.page.name,clubCache[key]?.time,System.currentTimeMillis()))
@@ -253,7 +301,12 @@ class CricketViewModel(app:Application):AndroidViewModel(app) {
             val rows=jsonRows(page.body)
             mutable.update{it.copy(publicTournaments=rows,loadedLists=it.loadedLists+key)}
         }else{
-            val rows=parseMatches(page.body)
+            val existing=mutable.value.matches.associateBy{it.id}
+            val rows=parseMatches(page.body).map{row->
+                val old=existing[row.id]?:scores.get("matches/"+row.id+"/scorecard")?.second?.optJSONObject("match")?.let{parseMatches(JSONArray().put(it).toString()).single()}
+                if(old!=null && (old.revision>row.revision ||
+                    (old.copy(result=null)==row.copy(result=null) && old.result?.toString()==row.result?.toString())))old else row
+            }
             mutable.update{it.copy(filter=key,matches=rows,loadedLists=it.loadedLists+key)}
         }
         publicLists[key]=page
@@ -277,7 +330,7 @@ class CricketViewModel(app:Application):AndroidViewModel(app) {
             if(!manual && BrowsePolicy.fresh(key,prior?.savedAt,now))return@browse
             val page=api.publicPage(path,prior)
             if(prior!=null && page.body==prior.body)publicLists[key]=page else displayList(key,page)
-            try{pages.save(page)}catch(e:CancellationException){throw e}catch(e:Exception){Diagnostics.failure(Area.API,e)}
+            if(prior==null || prior.body!=page.body || page.savedAt-prior.savedAt>=BrowsePolicy.lifetime(key))try{pages.save(page)}catch(e:CancellationException){throw e}catch(e:Exception){Diagnostics.failure(Area.API,e)}
         }
     }
     fun selectFilter(filter:String){if(filter!=mutable.value.filter)listing(filter,false)}
@@ -548,11 +601,11 @@ class CricketViewModel(app:Application):AndroidViewModel(app) {
         val old=mutable.value.matchWorkspace
         val offset=if(append)old.offset+50 else 0
         val rows=jsonRows(api.authorized(base+"/matches?limit=50&offset="+offset))
-        val teams=allRows(base+"/teams")
-        val venues=allRows(base+"/venues")
-        val members=allRows(base+"/members")
+        val teams=if(append)old.teams else allRows(base+"/teams")
+        val venues=if(append)old.venues else allRows(base+"/venues")
+        val members=if(append)old.members else allRows(base+"/members")
         mutable.update{it.copy(workspace=w.copy(loaded=true),matchWorkspace=MatchWorkspace(teams,venues,members,
-            if(append)old.matches+rows else rows,offset=offset,more=rows.size==50))}
+            if(append)(old.matches+rows).distinctBy{it.optString("id")} else rows,offset=offset,more=rows.size==50))}
     }
     private fun cancelSquads(){
         squadJobs.values.forEach{it.cancel()}
@@ -637,7 +690,26 @@ class CricketViewModel(app:Application):AndroidViewModel(app) {
             m.scoringOpen->mutable.update{it.copy(matchWorkspace=m.copy(scoringOpen=false,localScore=null,lease=null))}
             m.lineupTeam!=null->mutable.update{it.copy(matchWorkspace=m.copy(lineupTeam=null,roster=emptyList()))}
             m.detail!=null->{
-                mutable.update{it.copy(matchWorkspace=MatchWorkspace(m.teams,m.venues,m.members,m.matches,offset=m.offset,more=m.more))}
+                val updated=m.matches.map{row->
+                    val card=m.scorecard
+                    if(row.optString("id")!=m.detail.optString("id") || card==null || card.optLong("revision")<row.optLong("revision"))row
+                    else {
+                        val next=JSONObject(row.toString()).put("status",card.optString("status")).put("revision",card.optLong("revision"))
+                        for(key in listOf("toss_winner_id","toss_decision","visibility"))if(m.detail.has(key))next.put(key,m.detail.opt(key))
+                        for(side in listOf("home","away")){
+                            val inn=card.reportRows("innings").lastOrNull{it.optString("battingTeam")==row.optString(side+"_team_id")}
+                            next.put(side+"_score",inn?.let{"${it.optInt("runs")}/${it.optInt("wickets")} ("+oversText(it.optInt("legalBalls"))+")"}?:JSONObject.NULL)
+                        }
+                        val result=card.optJSONObject("result")
+                        listOf("winner","winner_team_id","winnerTeamId","outcome","margin","margin_unit","marginUnit").forEach{next.remove(it)}
+                        if(result!=null)listOf("winnerTeamId","outcome","margin","marginUnit").forEach{next.put(it,result.opt(it))}
+                        next
+                    }
+                }
+                val list=MatchWorkspace(m.teams,m.venues,m.members,updated,offset=m.offset,more=m.more)
+                mutable.update{it.copy(matchWorkspace=list)}
+                val key=workspacePath(w)
+                clubCache[key]?.let{clubCache[key]=it.copy(matches=list)}
                 if(m.offset==0 && !clubCache.containsKey(workspacePath(w)))loadWorkspace(w)
             }
             else->navigateClub(Workspace(w.org,WorkspacePage.PLAYERS))
@@ -649,7 +721,9 @@ class CricketViewModel(app:Application):AndroidViewModel(app) {
         val w=s.workspace?:return@run
         val id=s.matchWorkspace.detail?.optString("id")?:return@run
         if(s.offlineIdentity || s.matchWorkspace.recovered)return@run
-        val report=try{JSONObject(api.authorized(orgBase(w)+"/matches/"+safeId(id)+"/report?recentLimit=100"))}
+        val key=account+"/"+w.org.id+"/"+id
+        val hit=reports.get(key)?.takeIf{s.matchWorkspace.report==null && it.optLong("revision")==s.matchWorkspace.scorecard?.optLong("revision")}
+        val report=hit?:try{JSONObject(api.authorized(orgBase(w)+"/matches/"+safeId(id)+"/report?recentLimit=100"))}
         catch(e:ApiError){
             if(e.status in setOf(401,403,404))mutable.update{now->
                 if(now.account?.id==account && now.workspace?.org?.id==w.org.id && now.matchWorkspace.detail?.optString("id")==id)
@@ -662,7 +736,12 @@ class CricketViewModel(app:Application):AndroidViewModel(app) {
             val m=now.matchWorkspace
             if(now.account?.id!=account || now.workspace?.org?.id!=w.org.id || m.detail?.optString("id")!=id)now
             else if((m.report?.optLong("revision")?:-1L)>report.getLong("revision"))now
-            else now.copy(matchWorkspace=m.copy(report=report))
+            else {
+                reports.put(key,report)
+                val card=report.optJSONObject("scorecard")?.takeIf{it.optLong("revision")>(m.scorecard?.optLong("revision")?:-1L)}
+                now.copy(matchWorkspace=m.copy(report=report,scorecard=card?:m.scorecard,
+                    detail=if(card==null)m.detail else JSONObject(m.detail.toString()).put("revision",card.optLong("revision")).put("status",card.optString("status"))))
+            }
         }
     }
     fun editLineup(team:String)=refresh run@{
@@ -811,6 +890,9 @@ class CricketViewModel(app:Application):AndroidViewModel(app) {
                             val d=m.detail
                             if(s.account?.id!=account || s.workspace?.org?.id!=org || d?.optString("id")!=id || m.scoringOpen || m.recovered)s
                             else if(card.getLong("revision")<(m.scorecard?.optLong("revision")?:-1L))s
+                            else if(card.getLong("revision")==m.scorecard?.optLong("revision")) {
+                                if(m.liveStatus=="Live connection")s else s.copy(matchWorkspace=m.copy(liveStatus="Live connection"))
+                            }
                             else s.copy(matchWorkspace=m.copy(scorecard=card,detail=JSONObject(d.toString()).put("status",card.getString("status")).put("revision",card.getLong("revision")),liveStatus="Live connection"))
                         }
                     }
@@ -825,13 +907,14 @@ class CricketViewModel(app:Application):AndroidViewModel(app) {
     }
     suspend fun watchPublicScore(id:String){
         while(currentCoroutineContext().isActive){
-            delay(10000)
+            val status=mutable.value.detail?.optJSONObject("match")?.optString("status")
+            delay(when(status){"COMPLETED","CORRECTED_FINALIZED"->120000L;"SCHEDULED","READY"->30000L;else->10000L})
             try{
                 val next=readScore(safeId(id))
                 mutable.update{s->
                     val old=s.detail?.optJSONObject("match")
                     val new=next.optJSONObject("match")
-                    if(old!=null && new!=null && old.optString("id")==id && new.optString("id")==id && new.optLong("revision")>=old.optLong("revision"))s.copy(detail=next) else s
+                    if(s.detail!==next && old!=null && new!=null && old.optString("id")==id && new.optString("id")==id && new.optLong("revision")>=old.optLong("revision"))s.copy(detail=next) else s
                 }
             }catch(e:CancellationException){throw e}
             catch(e:ApiError){if(e.status==404){mutable.update{s->if(s.detail?.optJSONObject("match")?.optString("id")==id)s.copy(detail=null,error="Match is no longer public.") else s};return}}

@@ -5,6 +5,14 @@ import org.junit.Test
 import java.text.NumberFormat
 
 class ScorecardMetricsTest {
+    @Test fun tossAndScheduledStart(){
+        assertNull(tossText("null","FIELD"))
+        assertEquals("Reds won the toss and chose to field",tossText("Reds","FIELD"))
+        assertEquals("Blues won the toss and chose to bat",tossText("Blues","BAT"))
+        val now=java.time.Instant.parse("2026-12-21T08:00:00Z")
+        assertEquals("Starts in 15 min",startLabel("2026-12-21T08:15:00Z",now))
+        assertEquals("Awaiting start",startLabel(now.toString(),now))
+    }
     @Test fun resultsHandleMarginsAndMissingWinners(){
         assertEquals("Lions won by 1 run",outcomeLabel("WIN","Lions",1,"RUNS"))
         assertEquals("Stars won by 5 wickets",outcomeLabel("WIN","Stars",5,"WICKETS"))

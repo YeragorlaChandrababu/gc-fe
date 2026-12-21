@@ -264,12 +264,12 @@ private enum class Tab(val label:String) { MATCHES("Matches"),TOURNAMENTS("Event
     OutlinedCard(onClick=onClick,enabled=enabled,modifier=Modifier.fillMaxWidth()) {
         Column(Modifier.padding(10.dp),verticalArrangement=Arrangement.spacedBy(4.dp)){
             Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically){
-                Text(m.format,Modifier.weight(1f),style=MaterialTheme.typography.labelLarge,color=MaterialTheme.colorScheme.primary)
+                Text(m.format+(if(m.overs>0)" · ${m.overs} overs" else ""),Modifier.weight(1f),style=MaterialTheme.typography.labelLarge,color=MaterialTheme.colorScheme.primary)
                 StatusTag(m.status)
             }
             TeamScoreLine(m.home,m.homeScore)
             TeamScoreLine(m.away,m.awayScore,true)
-            ResultStrip(resultLabel(m.result))
+            MatchMessage(m.status,resultLabel(m.result),tossText(m.tossWinner,m.tossDecision),m.scheduledStart)
             Text(listOf(m.venue,activityTime(m.scheduledStart)).filter{it.isNotBlank()}.joinToString(" · "),
                 style=MaterialTheme.typography.bodySmall,color=MaterialTheme.colorScheme.onSurfaceVariant)
         }
@@ -307,9 +307,11 @@ private enum class Tab(val label:String) { MATCHES("Matches"),TOURNAMENTS("Event
                         StatusTag(match.optString("status"))
                         if(follow!=null)IconButton(onClick=follow){Icon(Icons.Default.Star,"Follow this match")}
                     }
+                    ScorePanel(true){
                     TeamScoreLine(match.optString("home"),match.optString("homeScore"))
                     TeamScoreLine(match.optString("away"),match.optString("awayScore"),true)
-                    ResultStrip(resultLabel(o.optJSONObject("result")?:match.optJSONObject("result")))
+                    }
+                    MatchMessage(match.optString("status"),resultLabel(o.optJSONObject("result")?:match.optJSONObject("result")),tossText(match.optString("tossWinner"),match.optString("tossDecision")),match.optString("scheduledStart"))
                     Text(activityTime(match.optString("scheduledStart")),style=MaterialTheme.typography.bodySmall)
                 }
             }
@@ -317,7 +319,7 @@ private enum class Tab(val label:String) { MATCHES("Matches"),TOURNAMENTS("Event
         if(innings==null || innings.length()==0)item{Text("Waiting for the first innings.")}
         items(innings?.length()?:0){i->
             val a=innings!!.getJSONObject(innings.length()-1-i)
-            InningsScorecard(a,a.optString("battingTeam"),match?.optInt("overs")?:0)
+            InningsScorecard(a,a.optString("battingTeam"),match?.optInt("overs")?:0,emptyMap())
         }
 
     }
