@@ -34,7 +34,8 @@ private fun overs(balls:Int)="${balls/6}.${balls%6}"
         val ball=decodeDelivery(body.getJSONObject("delivery"))
         if(ball.retirement())return human(requireNotNull(ball.dismissal).name)+" · "+name(ball.dismissed)
         return name(ball.bowler)+" · "+human(ball.type.name)+" · "+human(ball.runKind.name)+" "+ball.runs+
-            (if(ball.boundary)" boundary" else "")+(ball.dismissal?.let{" · "+human(it.name)+" · "+name(ball.dismissed)}?:"")+(ball.fielder?.let{" · "+name(it)}?:"")
+            (if(ball.boundary)" boundary" else "")+(ball.dismissal?.let{" · "+human(it.name)+" · "+name(ball.dismissed)}?:"")+(ball.fielder?.let{" · "+name(it)}?:"")+
+            (if(ball.dismissal==null && ball.nextBatter!=null)" · Retirement → "+name(ball.nextBatter) else "")
     }
     var undoDialog by remember(match){mutableStateOf(false)}
     var showDevice by remember(match){mutableStateOf(false)}
@@ -42,8 +43,9 @@ private fun overs(balls:Int)="${balls/6}.${balls%6}"
     var limitBall by remember(match,innings){mutableStateOf<Delivery?>(null)}
     var advanced by remember(match){mutableStateOf(false)}
     var bowler by remember(match,innings?.number,innings?.legalBalls?.div(6),innings?.currentBowler){mutableStateOf(innings?.currentBowler?.toString()?:"")}
-    val eligible=innings?.bowlingPlayers?.filter{p->(innings.currentBowler==null && (innings.rules.consecutiveOvers || p!=innings.previousBowler) || p==innings.currentBowler) &&
+    val availableBowlers=innings?.bowlingPlayers?.filter{p->(innings.currentBowler==null && (innings.rules.consecutiveOvers || p!=innings.previousBowler) || p==innings.currentBowler) &&
         (innings.bowling[p]?.balls?:0)<innings.rules.maxBowlerOvers*6}?.sortedBy{names[it.toString()]}?:emptyList()
+    val eligible=availableBowlers.filter{innings?.canFinishRotation(it)==true}
     val selected=eligible.firstOrNull{it.toString()==bowler}
     val usable=local!=null && !local.snapshot.blocked && m.lease?.optBoolean("currentDevice")!=false
     val canBall=usable && local?.status=="IN_PROGRESS" && innings?.complete==false && selected!=null && !s.busy
@@ -99,6 +101,9 @@ private fun overs(balls:Int)="${balls/6}.${balls%6}"
                     Row{Text(name(id)+if(i==0)" *" else "",Modifier.weight(1f));Text("${b.runs} (${b.balls})    ${b.fours} / ${b.sixes}    "+rateText(b.runs,b.balls,100))}
                 }
             }}}
+            if(eligible.size<availableBowlers.size)item{
+                Text("Some bowlers are unavailable to keep a legal rotation for the remaining overs.",style=MaterialTheme.typography.bodySmall)
+            }
             item{Choice("Bowler",selected?.toString()?:"",eligible.map{it.toString() to (name(it)+" · "+overs(innings.bowling[it]?.balls?:0)+"/"+innings.rules.maxBowlerOvers+" ov")}){bowler=it}}
             if(selected!=null)item{val b=innings.bowling[selected]?:Bowling();Text("Bowling: ${overs(b.balls)} overs · ${b.runs} runs · ${b.wickets} wickets · Econ "+rateText(b.runs,b.balls)+"")}
             item{Text("Runs off the bat",style=MaterialTheme.typography.titleMedium)}
