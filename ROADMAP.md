@@ -78,3 +78,8 @@ Track release readiness and test evidence in [PLAY_RELEASE.md](docs/PLAY_RELEASE
 - [x] Owners can transfer a club from Members. Confirmation identifies the successor and explains the loss of owner permissions.
 - [x] Test privacy notice and versioned consent before photo upload, club creation, profile edits, club record writes, scheduling, match and tournament management and awards.
 - [ ] Test with two devices and a disposable club. Confirm publisher contact and retention, cover all remaining content routes and older clients before Play release.
+
+## Batch 24 · Club review queue
+
+- [x] Account → Privacy and safety → Review club reports for designated moderators. Paginated queue, on-demand preview, confirmation and version-checked removal.
+- [ ] Pilot with two reviewers and verify refresh after a concurrent decision. Keep private operator oversight for escalations.

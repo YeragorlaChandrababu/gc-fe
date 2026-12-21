@@ -286,6 +286,38 @@ class CricketViewModel(app:Application):AndroidViewModel(app) {
         api.authAction("reset-password",JSONObject().put("token",token.trim()).put("password",password))
         mutable.update{it.copy(message="Password reset. Sign in again.")}
     }
+    internal suspend fun reviewRows(account:String,offset:Int):List<JSONObject>{
+        require(offset in 0..100000)
+        return jsonRows(api.forAccount(account,"moderation?offset="+offset))
+    }
+    internal suspend fun reviewImage(account:String,ticket:String):Pair<String,android.graphics.Bitmap>{
+        val data=api.forAccount(account,"moderation/"+safeId(ticket)+"/photo")
+        return kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Default){
+            val row=JSONObject(data)
+            val bytes=android.util.Base64.decode(row.getString("image"),android.util.Base64.DEFAULT)
+            require(bytes.size in 1..2097152)
+            val bitmap=requireNotNull(android.graphics.BitmapFactory.decodeByteArray(bytes,0,bytes.size))
+            safeId(row.getString("revision")) to bitmap
+        }
+    }
+    internal suspend fun reviewDecision(account:String,ticket:String,decision:String,revision:String?){
+        val body=JSONObject().put("decision",decision)
+        if(decision=="REMOVED_PHOTO")body.put("revision",safeId(requireNotNull(revision)))
+        api.forAccount(account,"moderation/"+safeId(ticket),"POST",body)
+    }
+    internal fun reviewFailure(e:Exception):String{
+        if(e is ApiError){
+            Diagnostics.record(Area.ACTION,Outcome.RESPONSE,e.status,code=e.code)
+            if(e.status==403){
+                loadedAt.remove("Privacy")
+                mutable.update{it.copy(extras=it.extras.copy(canModerate=false))}
+                return "Review access is no longer available."
+            }
+            if(e.status==404 || e.status==409)return "This report or photo changed. Refresh the queue."
+        }else Diagnostics.failure(Area.ACTION,e)
+        return describe(e)
+    }
+
     fun requestDeletion(password:String)=run {
         val account=mutable.value.account?:return@run
         if(scoring.hasPending(account.id))throw JournalConflict("Sync pending scores before requesting deletion.")
@@ -584,7 +616,7 @@ class CricketViewModel(app:Application):AndroidViewModel(app) {
             "Privacy"->{
                 val response=JSONObject(api.authorized("users/me/privacy"))
                 val blocked=jsonRows(response.getJSONArray("blocks").toString())
-                mutable.update{it.copy(extras=it.extras.copy(deletionPending=response.getBoolean("pending"),blockedSenders=blocked))}
+                mutable.update{it.copy(extras=it.extras.copy(canModerate=response.optBoolean("moderator"),deletionPending=response.getBoolean("pending"),blockedSenders=blocked))}
             }
             "Inbox"->accountPage(page,e.inboxOffset)
             "Following"->accountPage(page,e.followingOffset)

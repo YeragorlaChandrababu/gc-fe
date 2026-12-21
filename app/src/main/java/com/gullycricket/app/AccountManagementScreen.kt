@@ -32,6 +32,10 @@ import androidx.compose.ui.unit.dp
     var bio by rememberSaveable(a.id,a.bio){mutableStateOf(a.bio)}
     var preferences by remember(a.id,s.extras.preferences){mutableStateOf(s.extras.preferences)}
     var page by section
+    if(page=="Moderation" && s.detail==null){
+        key(a.id){ReviewQueue(vm,a.id){page="Privacy"}}
+        return
+    }
     var signOut by remember{mutableStateOf(false)}
     var revoke by remember{mutableStateOf<Pair<String,Boolean>?>(null)}
     var blockSender by remember(a.id){mutableStateOf<String?>(null)}
@@ -157,6 +161,7 @@ import androidx.compose.ui.unit.dp
                     var policy by remember{mutableStateOf(false)}
                     if(policy)CommunityDialog({policy=false},null)
                     TextButton(onClick={policy=true}){Text("Privacy notice and community rules")}
+                    if(s.extras.canModerate)AccountLink("Review club reports",Icons.Default.List){page="Moderation"}
                     Text("Blocked invitations",style=MaterialTheme.typography.titleMedium)
                     Text("Blocking stops invitations from a person across all clubs. Shared club records remain visible.")
                     if(s.extras.blockedSenders.isEmpty())Text("No blocked senders.",color=MaterialTheme.colorScheme.primary)

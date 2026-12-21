@@ -8,4 +8,4 @@ data class AccountExtras(val notifications:List<JSONObject> = emptyList(),val un
     val unreadOnly:Boolean=false,val inboxOffset:Int=0,val followingOffset:Int=0,val securityOffset:Int=0,
     val moreInbox:Boolean=false,val moreFollowing:Boolean=false,val moreSecurity:Boolean=false,val loadedPages:Set<String> = emptySet(),
     val portrait:ByteArray?=null,val portraitChecked:Boolean=false,
-    val deletionPending:Boolean=false,val blockedSenders:List<JSONObject> = emptyList())
+    val canModerate:Boolean=false,val deletionPending:Boolean=false,val blockedSenders:List<JSONObject> = emptyList())
