@@ -1,3 +1,5 @@
+import java.net.URI
+
 plugins {
     id("com.android.application")
     kotlin("android")
@@ -6,20 +8,29 @@ plugins {
 }
 android {
     namespace = "com.gullycricket.app"
-    compileSdk = 35
+    compileSdk = 36
     defaultConfig {
         manifestPlaceholders["appLabel"] = "@string/app_name"
         applicationId = "com.gullycricket.app"
         minSdk = 26
-        targetSdk = 35
+        targetSdk = 36
         val apiUrl = providers.gradleProperty("GC_API_URL").orElse("").get()
         require(apiUrl.isEmpty() || apiUrl.matches(Regex("https://[A-Za-z0-9.:-]+/?"))) { "GC_API_URL must be an HTTPS origin" }
         buildConfigField("String", "API_URL", "\"$apiUrl\"")
-        versionCode = 1
-        versionName = "0.1.0"
+        versionCode = providers.gradleProperty("GC_VERSION_CODE").orElse("1").get().toInt().also {
+            require(it in 1..2100000000)
+        }
+        versionName = providers.gradleProperty("GC_VERSION_NAME").orElse("0.1.0").get().also {
+            require(Regex("[0-9]+[.][0-9]+[.][0-9]+").matches(it))
+        }
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
     buildTypes {
+        getByName("release") {
+            isDebuggable = false
+            // Sign outside Gradle so the build never needs the upload keystore.
+            signingConfig = null
+        }
         getByName("debug") {
             applicationIdSuffix = ".testing"
             versionNameSuffix = "-test"
@@ -66,4 +77,22 @@ dependencies {
     implementation("androidx.compose.material3:material3")
     debugImplementation("androidx.compose.ui:ui-tooling")
     testImplementation("junit:junit:4.13.2")
+}
+
+// A Play build must connect directly to the configured service on first launch.
+val releaseOrigin = providers.gradleProperty("GC_API_URL").orElse("")
+val checkReleaseOrigin = tasks.register("checkReleaseOrigin") {
+    inputs.property("origin", releaseOrigin)
+    doLast {
+        val url = URI(releaseOrigin.get())
+        require(url.scheme == "https" && !url.host.isNullOrBlank() &&
+            url.rawUserInfo == null && url.rawPath in listOf("", "/") &&
+            url.rawQuery == null && url.rawFragment == null &&
+            (url.port == -1 || url.port in 1..65535)) {
+            "Provide -PGC_API_URL with a valid HTTPS origin for the release bundle"
+        }
+    }
+}
+tasks.matching { it.name == "bundleRelease" || it.name == "assembleRelease" }.configureEach {
+    dependsOn(checkReleaseOrigin)
 }

@@ -6,3 +6,9 @@ local.properties
 *.jks
 *.keystore
 .env
+
+*.p12
+*.pfx
+*.aab
+keystore.properties
+signing.properties

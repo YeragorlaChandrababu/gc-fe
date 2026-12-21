@@ -47,3 +47,5 @@ Batch 18: scrollable knockout brackets with linked rounds, visible result winner
 Batch 19: unread filtering, paged inbox, following and security activity, contextual match results and published scorecard navigation, resource filtering on loaded admin audit events, compact player/team/venue cards and local activity timestamps. No push delivery or private account-to-match deep links. Invitation list remains limited to 50.
 
 Diagnostics retains 100 process-local events, using fixed categories, HTTP status, duration and a validated server request ID. It excludes URLs, bodies, raw exceptions and credentials. Copy manually after reviewing. Private match links require a current membership. Organization audit filters use server-side pagination with resourceType.
+
+Track release readiness and test evidence in [PLAY_RELEASE.md](docs/PLAY_RELEASE.md).
