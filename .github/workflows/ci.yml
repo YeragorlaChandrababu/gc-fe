@@ -105,10 +105,23 @@ jobs:
           set -euo pipefail
           image="system-images;android-35;default;x86_64"
           sdkmanager "platforms;android-36" "build-tools;35.0.0" emulator "$image"
-          echo no | avdmanager create avd --force -n journal -k "$image"
+          export ANDROID_USER_HOME="$HOME/.android"
+          export ANDROID_AVD_HOME="$ANDROID_USER_HOME/avd"
+          mkdir -p "$ANDROID_AVD_HOME"
+          echo no | avdmanager create avd --force -n journal -k "$image" -p "$ANDROID_AVD_HOME/journal.avd"
+          if [[ ! -f "$ANDROID_AVD_HOME/journal.ini" ]]; then
+            printf 'avd.ini.encoding=UTF-8\npath=%s\ntarget=android-35\n' "$ANDROID_AVD_HOME/journal.avd" > "$ANDROID_AVD_HOME/journal.ini"
+          fi
+          test -s "$ANDROID_AVD_HOME/journal.avd/config.ini"
+          "$ANDROID_HOME/emulator/emulator" -list-avds
           sudo chown "$(id -un)" /dev/kvm
           "$ANDROID_HOME/emulator/emulator" @journal -no-window -no-audio -no-boot-anim -no-snapshot -gpu swiftshader_indirect > "$RUNNER_TEMP/emulator.log" 2>&1 &
           emulator_pid=$!
           trap 'kill "$emulator_pid" 2>/dev/null || true' EXIT
-          timeout 240 bash -c 'until adb shell getprop sys.boot_completed 2>/dev/null | grep -q 1; do sleep 3; done' || { tail -60 "$RUNNER_TEMP/emulator.log"; exit 1; }
+          for i in {1..120}; do
+            if ! kill -0 "$emulator_pid" 2>/dev/null; then tail -60 "$RUNNER_TEMP/emulator.log"; exit 1; fi
+            if adb shell getprop sys.boot_completed 2>/dev/null | grep -q 1; then break; fi
+            sleep 2
+          done
+          adb shell getprop sys.boot_completed | grep -q 1 || { tail -60 "$RUNNER_TEMP/emulator.log"; exit 1; }
           gradle --no-daemon :app:connectedDebugAndroidTest

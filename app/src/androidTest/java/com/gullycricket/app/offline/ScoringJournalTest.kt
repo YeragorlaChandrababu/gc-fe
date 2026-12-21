@@ -5,6 +5,7 @@ import androidx.test.platform.app.InstrumentationRegistry
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import kotlinx.coroutines.runBlocking
 import org.json.JSONObject
+import org.json.JSONArray
 import org.junit.After
 import org.junit.Before
 import org.junit.Test
@@ -90,5 +91,32 @@ class ScoringJournalTest{
         assertEquals(a.body,dao.archiveRows(origin,account,match).single().body)
         assertEquals(remote,dao.snapshot(origin,account,match))
         assertTrue(dao.install(remote.copy(blocked=false)))
+    }
+
+    @Test fun offlineChaseReplaysAcrossBatchBoundaries()=runBlocking {
+        val dao=db.journal()
+        val bat=List(2){UUID.randomUUID()}
+        val bowl=List(2){UUID.randomUUID()}
+        val figures="""{"runs":0,"balls":0,"fours":0,"sixes":0}"""
+        val innings="""{"number":1,"battingTeam":"${UUID.randomUUID()}","bowlingTeam":"${UUID.randomUUID()}",
+            "battingPlayers":["${bat[0]}","${bat[1]}"],"bowlingPlayers":["${bowl[0]}","${bowl[1]}"],
+            "rules":{"overs":1,"teamSize":2,"maxBowlerOvers":1,"freeHitEnabled":true,"sixOut":true,"wideRun":false},
+            "striker":"${bat[0]}","nonStriker":"${bat[1]}","runs":0,"wickets":0,"legalBalls":0,
+            "wides":0,"noBalls":0,"byes":0,"legByes":0,"freeHit":false,"complete":false,
+            "batting":{"${bat[0]}":$figures,"${bat[1]}":$figures},"bowling":{}}"""
+        val card=JSONObject(snapshot(4).scorecard).put("status","IN_PROGRESS").put("innings",JSONArray("[$innings]"))
+        dao.install(snapshot(4).copy(scorecard=card.toString()))
+        dao.recordLocal(origin,account,match,Delivery(bowl[0],dismissal=Dismissal.SIX_OUT,dismissed=bat[0]))
+        dao.queueChase(origin,account,match,bowl[0],bowl[1])
+        dao.recordLocal(origin,account,match,Delivery(bat[0],runs=1))
+        val local=requireNotNull(dao.local(origin,account,match))
+        assertEquals("AWAITING_RESULT_APPROVAL",local.status)
+        assertEquals(1,local.innings?.target)
+        assertEquals(listOf(4L,5L,6L),local.pending.map{it.expectedRevision})
+        assertEquals(local.pending.first().eventId,dao.dispatch(origin,account,match,1).single().eventId)
+        dao.undoUnsent(origin,account,match,local.pending.last().eventId)
+        assertEquals("IN_PROGRESS",dao.local(origin,account,match)?.status)
+        dao.undoUnsent(origin,account,match,local.pending[1].eventId)
+        assertEquals("INNINGS_BREAK",dao.local(origin,account,match)?.status)
     }
 }
