@@ -854,9 +854,31 @@ class CricketViewModel(app:Application):AndroidViewModel(app) {
             }finally{mutable.update{it.copy(syncingMatch=null)}}
         }
     }
-    fun reconcileBalls()=run{
+    private fun localEdit(operation:suspend (String,String)->Unit)=run{
+        val s=mutable.value
+        val account=s.account?.id?:return@run
+        val id=s.matchWorkspace.detail?.getString("id")?:return@run
+        if(!recovery.matchesSession(account,id,api.sessionMarker()?:throw JournalConflict("Sign in again")))
+            throw JournalConflict("Reauthorize this scoring device first")
+        operation(account,id)
+        refreshLocal(account,id)
+        refreshRecovery()
+    }
+    fun startChaseOffline(striker:String,non:String)=localEdit{a,id->scoring.chase(a,id,striker,non)}
+    fun undoLocal(event:String)=localEdit{a,id->scoring.undoLocal(a,id,event)}
+    suspend fun archivedScores(account:String,id:String)=scoring.archive(account,id)
+    fun acceptServer(review:ScoreReview)=run{
+        val s=mutable.value
+        val a=s.account?.id?:return@run
+        val id=s.matchWorkspace.detail?.getString("id")?:return@run
+        scoring.acceptServer(a,id,review)
+        refreshLocal(a,id)
+        refreshRecovery()
+        mutable.update{it.copy(message="Local events archived. Refresh authorization before scoring.")}
+    }
+    fun reconcileBalls(onReview:(ScoreReview)->Unit)=run{
         val s=mutable.value;val a=s.account?:return@run;val id=s.matchWorkspace.detail?.getString("id")?:return@run
-        try{val message=scoring.reconcile(a.id,id);mutable.update{it.copy(message=message)}}
+        try{val message=scoring.reconcile(a.id,id,onReview);mutable.update{it.copy(message=message)}}
         finally{refreshLocal(a.id,id);refreshRecovery()}
     }
     fun scoreCommand(suffix:String,body:JSONObject)=run{

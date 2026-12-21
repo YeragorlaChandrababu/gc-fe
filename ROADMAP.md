@@ -49,3 +49,12 @@ Batch 19: unread filtering, paged inbox, following and security activity, contex
 Diagnostics retains 100 process-local events, using fixed categories, HTTP status, duration and a validated server request ID. It excludes URLs, bodies, raw exceptions and credentials. Copy manually after reviewing. Private match links require a current membership. Organization audit filters use server-side pagination with resourceType.
 
 Track release readiness and test evidence in [PLAY_RELEASE.md](docs/PLAY_RELEASE.md).
+
+## Batch 20 · Scoring reliability
+
+- [x] Validate team size before scheduling and warn about legacy undersized matches.
+- [x] Queue second innings start and later deliveries under the original scoring session.
+- [x] Archive and undo unsent entries. Protect uploads with uncertain outcomes. Confirmed corrections require server authorization.
+- [x] Review divergent totals, explicitly archive the original queue and require reauthorization.
+- [ ] Verify a full two-device match with a network cut during the innings break and an interrupted server response.
+- [ ] Support offline corrections of already confirmed deliveries with an authenticated history.

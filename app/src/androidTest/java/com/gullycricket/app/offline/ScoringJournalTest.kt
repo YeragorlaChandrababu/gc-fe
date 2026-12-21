@@ -63,4 +63,32 @@ class ScoringJournalTest{
         assertTrue(dao.reconcile(origin,account,match,receipt,snapshot(5),true))
         assertEquals(listOf(next),dao.pending(origin,account,match))
     }
+
+    @Test fun undoIsRestrictedToUndispatchedTail()=runBlocking {
+        val dao=db.journal()
+        dao.install(snapshot(4))
+        val a=dao.enqueue(origin,account,match,UUID.randomUUID().toString(),delivery())
+        val b=dao.enqueue(origin,account,match,UUID.randomUUID().toString(),delivery())
+        assertTrue(runCatching{dao.undoUnsent(origin,account,match,a.eventId)}.isFailure)
+        dao.undoUnsent(origin,account,match,b.eventId)
+        assertEquals(b.body,dao.archiveRows(origin,account,match).single().body)
+        assertEquals(a.eventId,dao.dispatch(origin,account,match,1).single().eventId)
+        assertTrue(runCatching{dao.undoUnsent(origin,account,match,a.eventId)}.isFailure)
+        assertTrue(dao.pending(origin,account,match).single().dispatched)
+        assertEquals(5L,dao.enqueue(origin,account,match,UUID.randomUUID().toString(),delivery()).expectedRevision)
+    }
+    @Test fun divergentQueueCanOnlyBeArchivedAfterReview()=runBlocking {
+        val dao=db.journal()
+        dao.install(snapshot(4))
+        val a=dao.enqueue(origin,account,match,UUID.randomUUID().toString(),delivery())
+        val remote=snapshot(6,2).copy(blocked=true)
+        assertTrue(runCatching{dao.archiveConflict(remote,listOf(a.eventId))}.isFailure)
+        dao.block(origin,account,match)
+        assertTrue(runCatching{dao.archiveConflict(remote,listOf("changed"))}.isFailure)
+        dao.archiveConflict(remote,listOf(a.eventId))
+        assertTrue(dao.pending(origin,account,match).isEmpty())
+        assertEquals(a.body,dao.archiveRows(origin,account,match).single().body)
+        assertEquals(remote,dao.snapshot(origin,account,match))
+        assertTrue(dao.install(remote.copy(blocked=false)))
+    }
 }

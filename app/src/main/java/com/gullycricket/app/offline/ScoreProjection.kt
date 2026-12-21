@@ -32,10 +32,22 @@ fun project(snapshot:MatchSnapshot,pending:List<JournalDelivery>):LocalScore {
     val innings=card.getJSONArray("innings")
     var current=if(innings.length()==0)null else decodeInnings(innings.getJSONObject(innings.length()-1))
     for(row in pending){
-        current=ScoringEngine.apply(requireNotNull(current),decodeDelivery(JSONObject(row.body).getJSONObject("delivery")))
+        val body=JSONObject(row.body)
+        val prior=requireNotNull(current)
+        current=if(body.has("delivery"))ScoringEngine.apply(prior,decodeDelivery(body.getJSONObject("delivery")))
+            else startChase(prior,body.uuid("striker"),body.uuid("nonStriker"))
     }
-    val status=if(pending.isNotEmpty() && current?.complete==true) {
-        if(current.number==1)"INNINGS_BREAK" else "AWAITING_RESULT_APPROVAL"
-    } else card.getString("status")
+    val status=when {
+        pending.isEmpty()->card.getString("status")
+        current?.complete!=true->"IN_PROGRESS"
+        current.number==1->"INNINGS_BREAK"
+        else->"AWAITING_RESULT_APPROVAL"
+    }
     return LocalScore(snapshot,pending,current,status)
+}
+
+internal fun startChase(first:InningsState,striker:UUID,nonStriker:UUID):InningsState {
+    require(first.number==1 && first.complete)
+    return ScoringEngine.start(2,first.bowlingTeam,first.battingTeam,first.bowlingPlayers,
+        first.battingPlayers,first.rules,striker,nonStriker,first.runs+1)
 }

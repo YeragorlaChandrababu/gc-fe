@@ -29,3 +29,5 @@ fun formatOvers(format:String):Int?=when(format){"T5"->5;"T10"->10;"T20"->20;"OD
 fun lineupValid(playing:Set<String>,substitutes:Set<String>,captain:String,vice:String,size:Int):Boolean =
     playing.size==size && substitutes.size<=20 && playing.intersect(substitutes).isEmpty() &&
     captain in playing && (vice.isEmpty() || (vice in playing && vice!=captain))
+
+internal fun teamSizes(format:String)=if(format=="T20" || format=="ODI")5..11 else 2..11

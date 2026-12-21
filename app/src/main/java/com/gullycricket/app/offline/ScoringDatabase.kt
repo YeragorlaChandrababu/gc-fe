@@ -16,7 +16,12 @@ data class MatchSnapshot(val origin:String,val accountId:String,val matchId:Stri
     foreignKeys=[ForeignKey(entity=MatchSnapshot::class,parentColumns=["origin","accountId","matchId"],
         childColumns=["origin","accountId","matchId"],onDelete=ForeignKey.RESTRICT)])
 data class JournalDelivery(val origin:String,val accountId:String,val matchId:String,val eventId:String,
-    val expectedRevision:Long,val generation:Long,val body:String,val createdAt:Long,val acknowledgedRevision:Long?=null)
+    val expectedRevision:Long,val generation:Long,val body:String,val createdAt:Long,val acknowledgedRevision:Long?=null,
+    @ColumnInfo(defaultValue="1") val dispatched:Boolean=false)
+
+@Entity(tableName="score_archive",primaryKeys=["origin","accountId","matchId","eventId"])
+data class ArchivedScore(val origin:String,val accountId:String,val matchId:String,val eventId:String,
+    val body:String,val generation:Long,val createdAt:Long,val archivedAt:Long,val reason:String)
 
 data class DeliveryAck(val eventId:String,val acceptedRevision:Long)
 class JournalConflict(message:String):IllegalStateException(message)
@@ -58,6 +63,49 @@ abstract class ScoringJournal {
     @Query("UPDATE match_snapshots SET blocked=1 WHERE origin=:origin AND accountId=:account AND matchId=:match")
     abstract suspend fun block(origin:String,account:String,match:String):Int
 
+    @Insert
+    protected abstract suspend fun archive(row:ArchivedScore)
+    @Query("SELECT * FROM score_archive WHERE origin=:origin AND accountId=:account AND matchId=:match ORDER BY archivedAt DESC,createdAt DESC")
+    abstract suspend fun archiveRows(origin:String,account:String,match:String):List<ArchivedScore>
+    @Query("DELETE FROM delivery_journal WHERE origin=:origin AND accountId=:account AND matchId=:match AND eventId=:event AND acknowledgedRevision IS NULL")
+    protected abstract suspend fun removePending(origin:String,account:String,match:String,event:String):Int
+    @Query("UPDATE delivery_journal SET dispatched=1 WHERE origin=:origin AND accountId=:account AND matchId=:match AND eventId IN (:ids) AND acknowledgedRevision IS NULL")
+    protected abstract suspend fun markSent(origin:String,account:String,match:String,ids:List<String>):Int
+
+    private suspend fun moveToArchive(row:JournalDelivery,reason:String){
+        archive(ArchivedScore(row.origin,row.accountId,row.matchId,row.eventId,row.body,row.generation,row.createdAt,System.currentTimeMillis(),reason))
+        check(removePending(row.origin,row.accountId,row.matchId,row.eventId)==1)
+    }
+    @Transaction
+    open suspend fun undoUnsent(origin:String,account:String,match:String,id:String){
+        val saved=snapshot(origin,account,match)?:throw JournalConflict("Missing saved score")
+        val last=pending(origin,account,match).lastOrNull()
+        if(saved.blocked || last==null || last.eventId!=id || last.dispatched)
+            throw JournalConflict("Score changed. Check sync before undoing.")
+        moveToArchive(last,"Local undo")
+    }
+    @Transaction
+    open suspend fun dispatch(origin:String,account:String,match:String,generation:Long):List<JournalDelivery>{
+        val saved=snapshot(origin,account,match)?:throw JournalConflict("Missing saved score")
+        if(saved.blocked || generation!=saved.generation)throw JournalConflict("Authorization changed")
+        val queue=pending(origin,account,match).take(100)
+        val balls=queue.takeWhile{JSONObject(it.body).has("delivery")}
+        val batch=balls.ifEmpty{queue.take(1)}
+        if(batch.isNotEmpty())check(markSent(origin,account,match,batch.map{it.eventId})==batch.size)
+        return batch
+    }
+    @Transaction
+    open suspend fun archiveConflict(server:MatchSnapshot,ids:List<String>){
+        validateSnapshot(server)
+        val saved=snapshot(server.origin,server.accountId,server.matchId)?:throw JournalConflict("Missing saved score")
+        val queue=pending(server.origin,server.accountId,server.matchId)
+        require(saved.blocked && server.blocked && saved.organizationId==server.organizationId)
+        require(server.revision>saved.revision && server.generation>=saved.generation)
+        if(ids.isEmpty() || queue.map{it.eventId}!=ids)throw JournalConflict("Review the updated queue first")
+        queue.forEach{moveToArchive(it,"Server score accepted")}
+        check(updateSnapshot(server)==1)
+    }
+
     @Transaction
     open suspend fun install(server:MatchSnapshot):Boolean {
         validateSnapshot(server)
@@ -83,6 +131,18 @@ abstract class ScoringJournal {
         if(current.snapshot.blocked || current.status!="IN_PROGRESS")throw JournalConflict("Match not accepting deliveries")
         ScoringEngine.apply(requireNotNull(current.innings),delivery)
         enqueue(origin,account,match,UUID.randomUUID().toString(),delivery.encode().toString())
+    }
+    @Transaction
+    open suspend fun queueChase(origin:String,account:String,match:String,striker:UUID,non:UUID){
+        val current=local(origin,account,match)?:throw JournalConflict("Missing saved score")
+        if(current.snapshot.blocked || current.status!="INNINGS_BREAK")throw JournalConflict("First innings must be complete")
+        startChase(requireNotNull(current.innings),striker,non)
+        val saved=current.snapshot
+        val rev=saved.revision+current.pending.size
+        val id=UUID.randomUUID().toString()
+        val body=JSONObject().put("eventId",id).put("expectedRevision",rev)
+            .put("striker",striker.toString()).put("nonStriker",non.toString())
+        insertDelivery(JournalDelivery(origin,account,match,id,rev,saved.generation,body.toString(),System.currentTimeMillis()))
     }
     @Transaction
     open suspend fun enqueue(origin:String,account:String,match:String,eventId:String,deliveryJson:String):JournalDelivery {
@@ -151,14 +211,21 @@ abstract class ScoringJournal {
         require(card.getString("matchId")==s.matchId && card.getLong("revision")==s.revision)
     }
 }
-@Database(entities=[MatchSnapshot::class,JournalDelivery::class],version=1,exportSchema=true)
+@Database(entities=[MatchSnapshot::class,JournalDelivery::class,ArchivedScore::class],version=2,exportSchema=true)
 abstract class ScoringDatabase:RoomDatabase(){
     abstract fun journal():ScoringJournal
     companion object{
+        // Rows from older builds may have reached the server even without a receipt.
+        internal val MIGRATION_1_2=object:androidx.room.migration.Migration(1,2){
+            override fun migrate(db:androidx.sqlite.db.SupportSQLiteDatabase){
+                db.execSQL("ALTER TABLE delivery_journal ADD COLUMN dispatched INTEGER NOT NULL DEFAULT 1")
+                db.execSQL("CREATE TABLE score_archive (origin TEXT NOT NULL, accountId TEXT NOT NULL, matchId TEXT NOT NULL, eventId TEXT NOT NULL, body TEXT NOT NULL, generation INTEGER NOT NULL, createdAt INTEGER NOT NULL, archivedAt INTEGER NOT NULL, reason TEXT NOT NULL, PRIMARY KEY(origin,accountId,matchId,eventId))")
+            }
+        }
         @Volatile private var instance:ScoringDatabase?=null
         fun get(context:Context):ScoringDatabase=instance?:synchronized(this){
             instance?:Room.databaseBuilder(context.applicationContext,ScoringDatabase::class.java,"gc-scoring.db")
-                .build().also{instance=it}
+                .addMigrations(MIGRATION_1_2).build().also{instance=it}
         }
     }
 }

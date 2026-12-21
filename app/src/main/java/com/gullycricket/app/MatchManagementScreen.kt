@@ -84,7 +84,7 @@ private fun teamName(m:MatchWorkspace,id:String)=m.teams.firstOrNull{it.optStrin
     val from=runCatching{matchInstant(start)}.getOrNull()
     val to=runCatching{matchInstant(end)}.getOrNull()
     val valid=m.homeChoice.isNotBlank() && m.awayChoice.isNotBlank() && m.homeChoice!=m.awayChoice && venue.isNotBlank() &&
-        (overs.toIntOrNull()?.let{it in 1..50}==true) && (size.toIntOrNull()?.let{it in 2..11}==true) &&
+        (overs.toIntOrNull()?.let{it in 1..50}==true) && (size.toIntOrNull()?.let{it in teamSizes(format)}==true) &&
         from!=null && to!=null && to.isAfter(from) && Duration.between(from,to)<=Duration.ofDays(1)
     // Leave form after successful scheduling, not on a rejected request.
     LaunchedEffect(m.detail?.optString("id")){if(m.detail!=null)back()}
@@ -99,7 +99,9 @@ private fun teamName(m:MatchWorkspace,id:String)=m.teams.firstOrNull{it.optStrin
         Choice("Format",format,gameFormats){format=it;formatOvers(it)?.let{n->overs=n.toString()}}
         if(format=="CUSTOM" || format==SHORT_PITCH)CompactField(overs,{overs=it},"Overs") else Text("Overs: "+overs)
         if(format==SHORT_PITCH)PitchEditor(pitch)
-        Choice("Players per team",size,(2..11).map{it.toString() to it.toString()}){size=it}
+        Choice("Players per team",size,teamSizes(format).map{it.toString() to it.toString()}){size=it}
+        if(teamSizes(format).first==5)Text("At least 5 players per side. For smaller teams choose Custom or Short pitch.",
+            style=MaterialTheme.typography.bodySmall,color=if(size.toInt() !in teamSizes(format))MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant)
         Text("Local time zone: "+ZoneId.systemDefault().id,style=MaterialTheme.typography.labelMedium)
         SchedulePicker("Start",start){start=it}
         SchedulePicker("End",end,start){end=it};if(end.isNotEmpty() && from!=null && to!=null && (!to.isAfter(from) || java.time.Duration.between(from,to)>java.time.Duration.ofDays(1)))Text("Choose an end within 24 hours after the start.",color=MaterialTheme.colorScheme.error)
@@ -166,7 +168,8 @@ private fun teamName(m:MatchWorkspace,id:String)=m.teams.firstOrNull{it.optStrin
         }
         if(scorer && status in setOf("TOSS_COMPLETED","IN_PROGRESS","INNINGS_BREAK","AWAITING_RESULT_APPROVAL"))item{Button(onClick=vm::enterScoring,enabled=!s.busy){Text("Open scoring")}}
         if(approver && m.scorecard?.optString("status")=="AWAITING_RESULT_APPROVAL")item{Button(onClick={action="Approve result"},enabled=!s.busy){Text("Approve result")}}
-        if(admin && status=="SCHEDULED")item{Button(onClick={action="Mark ready"},enabled=!s.busy && readySides==2 && hasScorer){Text("Mark ready")}}
+        if(status=="SCHEDULED" && d.optInt("team_size") !in teamSizes(d.optString("format")))item{Text("This format requires at least 5 players per side. Cancel and reschedule with Custom or Short pitch.",color=MaterialTheme.colorScheme.error)}
+        else if(admin && status=="SCHEDULED")item{Button(onClick={action="Mark ready"},enabled=!s.busy && readySides==2 && hasScorer){Text("Mark ready")}}
         if((admin || isUmpire) && status=="READY")item{Button(onClick={action="Record toss"},enabled=!s.busy){Text("Record toss")}}
 
         val innings=m.scorecard?.optJSONArray("innings")

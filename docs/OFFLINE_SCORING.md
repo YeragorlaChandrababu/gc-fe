@@ -9,3 +9,11 @@ The match scoring screen now queues validated deliveries in Room and displays a 
 Batch 14: cached match context (teams, lineups, officials, match setup) in app-private preferences, scoped by origin/account/match. Profile cache is stored inside encrypted session blob, expires for offline restoration after 24 hours and is replaced on login. Offline restart restores only previously prepared matches via Match center. Server revocation cannot be detected offline; all queued writes remain provisional. Context is not independently encrypted. No destructive migration.
 
 Reconciliation: the scorer may compare blocked events against the authenticated immutable server event journal. An exact contiguous prefix may be marked acknowledged only if the remaining events have a coherent server base; divergent histories stay intact and blocked. Same-generation, current-device, unchanged-base journals can be explicitly retried. This is not a general rebase or discard workflow. Cached contexts also carry a random local session marker, rotated on new login but retained across token refresh. A new session must obtain authorization before local entry.
+
+## Batch 20 changes
+
+Room v2 migrates earlier rows as possibly dispatched. New rows can be undone locally only before the upload reservation transaction. Undo moves the exact original entry to the device archive. After dispatch, synchronize or reconcile before online correction. Archive storage is scoped to origin, account and match and is removed if app data is cleared.
+
+After an online first innings start, the authorized scorer can queue the chase offline. The journal contains delivery envelopes and an innings start envelope with the opening pair. Replay derives the target and swaps the original sides. Sync sends ordered delivery batches up to the transition, then the original start UUID and revision, then chase batches. The first innings start, server-side corrections and final approval require connectivity.
+
+If history diverges, compare the two totals and unmatched events. Keep pending preserves everything. Use server score requires explicit confirmation and a fresh revision check. It moves the original queue to the local archive, leaves the server untouched and blocks scoring until authorization is refreshed. No automatic merging.
