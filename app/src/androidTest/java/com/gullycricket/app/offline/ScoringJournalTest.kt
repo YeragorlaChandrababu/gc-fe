@@ -119,4 +119,14 @@ class ScoringJournalTest{
         dao.undoUnsent(origin,account,match,local.pending[1].eventId)
         assertEquals("INNINGS_BREAK",dao.local(origin,account,match)?.status)
     }
+
+    @Test fun runOutJournalFieldsSurviveReplay(){
+        val d=Delivery(UUID.randomUUID(),runs=1,dismissal=Dismissal.RUN_OUT,dismissed=UUID.randomUUID(),
+            nextBatter=UUID.randomUUID(),fielder=UUID.randomUUID(),crossed=true)
+        assertEquals(d,decodeDelivery(JSONObject(d.encode().toString())))
+        val legacy=d.encode()
+        legacy.remove("fielder")
+        legacy.remove("crossed")
+        assertEquals(d.copy(fielder=null,crossed=false),decodeDelivery(legacy))
+    }
 }

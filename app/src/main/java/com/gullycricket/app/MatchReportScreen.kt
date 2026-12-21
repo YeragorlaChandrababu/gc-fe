@@ -98,7 +98,7 @@ internal fun JSONObject.reportRows(key:String):List<JSONObject> {
                     item{ReportLine("Partnerships","Runs (B)","",true)}
                     items(selected.reportRows("partnerships")){p->
                         fun contribution(key:String)=p.optInt(key+"Runs").toString()+" ("+p.optInt(key+"Balls")+")"
-                        ReportLine(player(p.optString("batterOne"))+" "+contribution("one"),"${p.optInt("runs")} (${p.optInt("legalBalls")})",player(p.optString("batterTwo"))+" "+contribution("two"))
+                        ReportLine(player(p.optString("batterOne"))+" "+contribution("one"),"${p.optInt("runs")} (${p.optInt("legalBalls")})",if(p.optString("batterOne")==p.optString("batterTwo"))"Solo" else player(p.optString("batterTwo"))+" "+contribution("two"))
                     }
                     item{ReportInfo(m,teams)}
                 }
@@ -139,7 +139,7 @@ internal fun JSONObject.reportRows(key:String):List<JSONObject> {
                             BallChip("W"+row.optInt("number"))
                             Column(Modifier.weight(1f)){
                                 Text(player(row.optString("batterId"))+if(row.has("batterRuns"))"  ${row.optInt("batterRuns")} (${row.optInt("batterBalls")})" else "",style=MaterialTheme.typography.titleSmall)
-                                Text(human(how)+if(how=="RUN_OUT" || row.isNull("bowlerId"))"" else " · "+player(row.optString("bowlerId")),style=MaterialTheme.typography.bodySmall,color=colors.onSurfaceVariant)
+                                Text(human(how)+fieldingNote(row,::player),style=MaterialTheme.typography.bodySmall,color=colors.onSurfaceVariant)
                             }
                             Column(horizontalAlignment=Alignment.End){
                                 Text("${row.optInt("score")}/${row.optInt("number")}",style=MaterialTheme.typography.titleMedium)
@@ -161,11 +161,11 @@ internal fun JSONObject.reportRows(key:String):List<JSONObject> {
                             Column(Modifier.padding(12.dp),verticalArrangement=Arrangement.spacedBy(6.dp)){
                                 Row(verticalAlignment=Alignment.CenterVertically){
                                     Text("$runs runs · $balls balls",Modifier.weight(1f),style=MaterialTheme.typography.titleMedium)
-                                    Text(if(row.optBoolean("endedByWicket"))"Wicket" else if(selected.optBoolean("complete"))"Unbroken" else "Current",style=MaterialTheme.typography.labelLarge,color=colors.primary)
+                                    Text(if(row.optBoolean("endedByWicket"))"Wicket" else if(row!==rows.lastOrNull())"Retirement" else if(selected.optBoolean("complete"))"Unbroken" else "Current",style=MaterialTheme.typography.labelLarge,color=colors.primary)
                                 }
                                 Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.spacedBy(8.dp)){
                                     Text(player(row.optString("batterOne")),Modifier.weight(1f),style=MaterialTheme.typography.bodyMedium)
-                                    Text(player(row.optString("batterTwo")),Modifier.weight(1f),textAlign=androidx.compose.ui.text.style.TextAlign.End,style=MaterialTheme.typography.bodyMedium)
+                                    Text(if(row.optString("batterOne")==row.optString("batterTwo"))"Solo" else player(row.optString("batterTwo")),Modifier.weight(1f),textAlign=androidx.compose.ui.text.style.TextAlign.End,style=MaterialTheme.typography.bodyMedium)
                                 }
                                 if(row.has("oneRuns")){
                                     Row(Modifier.fillMaxWidth().height(7.dp)){
@@ -176,7 +176,7 @@ internal fun JSONObject.reportRows(key:String):List<JSONObject> {
                                     Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.SpaceBetween){
                                         Text("$one (${row.optInt("oneBalls")})",color=colors.primary)
                                         Text("Extras $extras",style=MaterialTheme.typography.labelMedium)
-                                        Text("$two (${row.optInt("twoBalls")})",color=colors.tertiary)
+                                        if(row.optString("batterOne")!=row.optString("batterTwo"))Text("$two (${row.optInt("twoBalls")})",color=colors.tertiary)
                                     }
                                 }
                             }
@@ -193,7 +193,7 @@ internal fun JSONObject.reportRows(key:String):List<JSONObject> {
                     }
                     val visible=recent.filter{when(filter){
                         "Boundaries"->it.optBoolean("boundary")
-                        "Wickets"->!it.isNull("dismissal")
+                        "Wickets"->!it.isNull("dismissal") && it.optString("dismissal")!="RETIRED_HURT"
                         "Extras"->it.optString("type")!="LEGAL" || it.optString("runKind")!="BAT"
                         else->true
                     }}
@@ -201,6 +201,14 @@ internal fun JSONObject.reportRows(key:String):List<JSONObject> {
                     items(visible){row->
                         val runs=row.optInt("runsAdded")
                         val type=row.optString("type")
+                        if(row.optString("dismissal").startsWith("RETIRED_")){
+                            Row(Modifier.fillMaxWidth().padding(vertical=8.dp)){
+                                Text(player(row.optString("dismissed"))+" · "+human(row.optString("dismissal")),Modifier.weight(1f),style=MaterialTheme.typography.titleSmall)
+                                Text("${row.optInt("score")}/${row.optInt("wickets")}")
+                            }
+                            HorizontalDivider()
+                            return@items
+                        }
                         val wicket=!row.isNull("dismissal")
                         val token=when{row.optString("dismissal")=="SIX_OUT"->"6W";wicket->"W";type=="WIDE"->"${runs}wd";type=="NO_BALL"->"${runs}nb";runs==0->"·";else->runs.toString()}
                         val text=when{
@@ -221,7 +229,7 @@ internal fun JSONObject.reportRows(key:String):List<JSONObject> {
                             }
                             Column(Modifier.weight(1f)){
                                 Text(player(row.optString("bowlerId"))+" to "+player(row.optString("strikerId")),style=MaterialTheme.typography.bodyMedium)
-                                Text(if(wicket)"OUT · "+player(row.optString("dismissed"))+" · "+human(row.optString("dismissal"))+if(runs>0)" · $text" else "" else text,style=MaterialTheme.typography.titleSmall,color=if(wicket)colors.error else colors.primary)
+                                Text(if(wicket)"OUT · "+player(row.optString("dismissed"))+" · "+human(row.optString("dismissal"))+(if(row.isNull("fielderId"))"" else " · "+player(row.optString("fielderId")))+if(runs>0)" · $text" else "" else text,style=MaterialTheme.typography.titleSmall,color=if(wicket)colors.error else colors.primary)
                             }
                             Text("${row.optInt("score")}/${row.optInt("wickets")}",style=MaterialTheme.typography.labelLarge)
                         }
@@ -290,4 +298,11 @@ internal fun JSONObject.reportRows(key:String):List<JSONObject> {
             HorizontalDivider(color=MaterialTheme.colorScheme.outlineVariant.copy(alpha=.55f))
         }
     }
+}
+
+internal fun fieldingNote(row:JSONObject,player:(String)->String):String {
+    val how=row.optString("dismissal")
+    val fielder=if(row.isNull("fielderId"))"" else " · "+player(row.optString("fielderId"))
+    val bowler=if(how in setOf("RUN_OUT","RETIRED_OUT","RETIRED_HURT") || row.isNull("bowlerId"))"" else " · b "+player(row.optString("bowlerId"))
+    return fielder+bowler
 }

@@ -58,3 +58,10 @@ Track release readiness and test evidence in [PLAY_RELEASE.md](docs/PLAY_RELEASE
 - [x] Review divergent totals, explicitly archive the original queue and require reauthorization.
 - [ ] Verify a full two-device match with a network cut during the innings break and an interrupted server response.
 - [ ] Support offline corrections of already confirmed deliveries with an authenticated history.
+
+## Batch 21 · Advanced scoring
+
+- [x] Running dismissals, crossing, optional fielders and strike preview in advanced scoring.
+- [x] Retire either batter between balls and select a retired-hurt player as an incoming batter without losing figures.
+- [x] Short pitch switches for last batter, one-tip catches and consecutive overs, including offline replay.
+- [ ] Two-device field test of custom rules. Automatic retirement and user-selected bowling caps remain future work.

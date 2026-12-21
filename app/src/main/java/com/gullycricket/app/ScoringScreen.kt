@@ -32,15 +32,16 @@ private fun overs(balls:Int)="${balls/6}.${balls%6}"
         val body=JSONObject(raw)
         if(!body.has("delivery"))return "Start chase · "+name(UUID.fromString(body.getString("striker")))+" and "+name(UUID.fromString(body.getString("nonStriker")))
         val ball=decodeDelivery(body.getJSONObject("delivery"))
+        if(ball.retirement())return human(requireNotNull(ball.dismissal).name)+" · "+name(ball.dismissed)
         return name(ball.bowler)+" · "+human(ball.type.name)+" · "+human(ball.runKind.name)+" "+ball.runs+
-            (if(ball.boundary)" boundary" else "")+(ball.dismissal?.let{" · "+human(it.name)+" · "+name(ball.dismissed)}?:"")
+            (if(ball.boundary)" boundary" else "")+(ball.dismissal?.let{" · "+human(it.name)+" · "+name(ball.dismissed)}?:"")+(ball.fielder?.let{" · "+name(it)}?:"")
     }
     var undoDialog by remember(match){mutableStateOf(false)}
     var showDevice by remember(match){mutableStateOf(false)}
     var sixDialog by remember(match,innings?.number,innings?.legalBalls,innings?.striker){mutableStateOf(false)}
     var advanced by remember(match){mutableStateOf(false)}
     var bowler by remember(match,innings?.number,innings?.legalBalls?.div(6),innings?.currentBowler){mutableStateOf(innings?.currentBowler?.toString()?:"")}
-    val eligible=innings?.bowlingPlayers?.filter{p->(innings.currentBowler==null && p!=innings.previousBowler || p==innings.currentBowler) &&
+    val eligible=innings?.bowlingPlayers?.filter{p->(innings.currentBowler==null && (innings.rules.consecutiveOvers || p!=innings.previousBowler) || p==innings.currentBowler) &&
         (innings.bowling[p]?.balls?:0)<innings.rules.maxBowlerOvers*6}?.sortedBy{names[it.toString()]}?:emptyList()
     val selected=eligible.firstOrNull{it.toString()==bowler}
     val usable=local!=null && !local.snapshot.blocked && m.lease?.optBoolean("currentDevice")!=false
@@ -91,7 +92,8 @@ private fun overs(balls:Int)="${balls/6}.${balls%6}"
         if(innings!=null && !innings.complete){
             item{OutlinedCard(Modifier.fillMaxWidth()){Column(Modifier.padding(12.dp)){
                 Row{Text("Batters",Modifier.weight(1f),style=MaterialTheme.typography.titleSmall);Text("R (B)    4s / 6s    SR",style=MaterialTheme.typography.labelMedium)}
-                listOf(innings.striker,innings.nonStriker).forEachIndexed{i,id->
+                if(innings.striker==innings.nonStriker)Text("Last batter standing",color=MaterialTheme.colorScheme.primary)
+                listOf(innings.striker,innings.nonStriker).distinct().forEachIndexed{i,id->
                     val b=innings.batting.getValue(id)
                     Row{Text(name(id)+if(i==0)" *" else "",Modifier.weight(1f));Text("${b.runs} (${b.balls})    ${b.fours} / ${b.sixes}    "+rateText(b.runs,b.balls,100))}
                 }
@@ -120,7 +122,7 @@ private fun overs(balls:Int)="${balls/6}.${balls%6}"
             }}
             item{Button(onClick={advanced=true},enabled=canBall,modifier=Modifier.fillMaxWidth(),
                 colors=ButtonDefaults.buttonColors(containerColor=MaterialTheme.colorScheme.tertiary,contentColor=MaterialTheme.colorScheme.onTertiary)){
-                Text("Extras, wicket or other runs")
+                Text("Extras, wickets or retirement")
             }}
         }
         if(usable && local!=null && local.status in setOf("TOSS_COMPLETED","INNINGS_BREAK")){
@@ -181,19 +183,21 @@ private fun overs(balls:Int)="${balls/6}.${balls%6}"
         Column{Text("This requires a connection and records an auditable correction.");CompactField(undoReason,{undoReason=it},"Reason")}
     },confirmButton={Button(enabled=!s.busy && undoReason.isNotBlank() && undoReason.length<=500,onClick={vm.scoreCommand("events/undo",JSONObject().put("reason",undoReason));undoDialog=false}){Text("Undo")}},dismissButton={TextButton(onClick={undoDialog=false}){Text("Cancel")}})
     if(sixDialog && innings!=null && selected!=null && canBall){
-        val last=innings.wickets+1>=innings.rules.teamSize-1 || innings.legalBalls+1>=innings.rules.overs*6
+        val last=innings.wickets+1>=innings.rules.wicketLimit() || innings.legalBalls+1>=innings.rules.overs*6
+        val solo=!last && innings.rules.lastBatter && innings.wickets+1==innings.rules.teamSize-1
         var next by remember(innings.striker){mutableStateOf("")}
-        val options=(innings.battingPlayers-innings.batting.keys).map{it.toString() to name(it)}.sortedBy{it.second}
+        val options=innings.replacements().map{it.toString() to name(it)}.sortedBy{it.second}
         AlertDialog(onDismissRequest={sixDialog=false},title={Text("Six out")},
             text={Column(verticalArrangement=Arrangement.spacedBy(8.dp)){
                 Text(name(innings.striker)+" is out. No runs added. The bowler gets the wicket.")
                 if(last)Text("This ends the innings.")
+                else if(solo)Text("The last batter continues alone.")
                 else Choice("Incoming batter",next,options){next=it}
             }},
-            confirmButton={Button(enabled=last || options.any{it.first==next},onClick={
+            confirmButton={Button(enabled=last || solo || options.any{it.first==next},onClick={
                 sixDialog=false
                 vm.recordBall(Delivery(selected,dismissal=Dismissal.SIX_OUT,dismissed=innings.striker,
-                    nextBatter=if(last)null else UUID.fromString(next)))
+                    nextBatter=if(last || solo)null else UUID.fromString(next)))
             }){Text("Record wicket")}},
             dismissButton={TextButton(onClick={sixDialog=false}){Text("Cancel")}})
     }
@@ -222,25 +226,59 @@ private fun overs(balls:Int)="${balls/6}.${balls%6}"
     var wicket by remember{mutableStateOf("")}
     var out by remember{mutableStateOf(s.striker.toString())}
     var next by remember{mutableStateOf("")}
-    val available=(s.battingPlayers-s.batting.keys).map{it.toString() to (names[it.toString()]?:it.toString().take(8))}
-    val sixOut=s.rules.sixOut && !s.freeHit && type=="LEGAL" && kind=="BAT"
+    var fielder by remember{mutableStateOf("")}
+    var crossed by remember{mutableStateOf(false)}
+    val offBall=wicket=="RETIRED_HURT" || wicket=="RETIRED_OUT"
+    val running=wicket=="RUN_OUT"
+    val fielding=wicket in setOf("CAUGHT","STUMPED","RUN_OUT","ONE_TIP")
+    fun label(id:UUID)=names[id.toString()]?:"Player"
+    val available=s.replacements().map{it.toString() to (label(it)+if(it in s.batting)" · returning" else "")}.sortedBy{it.second}
+    val allowed=Dismissal.entries.filter{how->when{
+        how in setOf(Dismissal.RETIRED_HURT,Dismissal.RETIRED_OUT)->type=="LEGAL"
+        how==Dismissal.RUN_OUT->true
+        s.freeHit || type=="NO_BALL"->false
+        type=="WIDE"->how==Dismissal.STUMPED || how==Dismissal.HIT_WICKET
+        how==Dismissal.SIX_OUT->s.rules.sixOut
+        how==Dismissal.ONE_TIP->s.rules.oneTip
+        else->true
+    }}
     val delivery=Delivery(bowler,DeliveryType.valueOf(type),RunKind.valueOf(kind),runs.toInt(),boundary,
         wicket.takeIf{it.isNotEmpty()}?.let{Dismissal.valueOf(it)},if(wicket.isEmpty())null else UUID.fromString(out),
-        if(wicket.isEmpty() || next.isEmpty())null else UUID.fromString(next))
+        if(wicket.isEmpty() || next.isEmpty())null else UUID.fromString(next),
+        if(fielding && fielder.isNotBlank())UUID.fromString(fielder) else null,running && crossed)
     val checked=runCatching{ScoringEngine.apply(s,delivery)}
-    AlertDialog(onDismissRequest=dismiss,title={Text("Record delivery")},text={
+    AlertDialog(onDismissRequest=dismiss,title={Text(if(offBall)"Record retirement" else "Record delivery")},text={
         LazyColumn(Modifier.heightIn(max=440.dp),verticalArrangement=Arrangement.spacedBy(6.dp)){
-            item{Choice("Delivery",type,DeliveryType.entries.map{it.name to human(it.name)}){type=it;runs="0";kind=if(it=="WIDE")"WIDE" else "BAT";wicket="";next="";boundary=false}}
-            item{Choice("Run type",kind,(if(type=="WIDE")listOf("WIDE")else listOf("BAT","BYE","LEG_BYE")).map{it to human(it)}){kind=it;wicket="";next="";runs="0";boundary=false}}
-            item{Choice("Additional runs (excluding automatic penalty)",runs,(0..(if(sixOut)5 else 6)).map{it.toString() to it.toString()}){runs=it}}
-            item{Row(verticalAlignment=Alignment.CenterVertically){Checkbox(boundary,{boundary=it});Text("Boundary")}}
-            item{Choice("Dismissal",wicket,listOf("" to "None")+Dismissal.entries.filter{it!=Dismissal.SIX_OUT || sixOut}.map{it.name to human(it.name)}){wicket=it;out=s.striker.toString();next="";if(it.isNotEmpty()){runs="0";boundary=false}}}
-            if(wicket.isNotEmpty()){
-                item{Choice("Dismissed batter",out,(if(wicket=="RUN_OUT")listOf(s.striker,s.nonStriker)else listOf(s.striker)).map{it.toString() to (names[it.toString()]?:it.toString().take(8))}){out=it}}
-                item{Choice("Incoming batter",next,listOf("" to "None / innings complete")+available){next=it}}
+            item{Choice("Delivery",type,DeliveryType.entries.map{it.name to human(it.name)}){
+                type=it;runs="0";kind=if(it=="WIDE")"WIDE" else "BAT";wicket="";next="";boundary=false
+            }}
+            item{Choice("Wicket or retirement",wicket,listOf("" to "None")+allowed.map{it.name to if(it==Dismissal.ONE_TIP)"One-tip, one-hand catch" else human(it.name)}){
+                wicket=it;out=s.striker.toString();next="";fielder="";crossed=false
+                if(it!="RUN_OUT"){runs="0";kind=if(type=="WIDE")"WIDE" else "BAT"}
+                boundary=false
+            }}
+            if(running || wicket.isEmpty()){
+                item{Choice("Run type",kind,(if(type=="WIDE")listOf("WIDE")else listOf("BAT","BYE","LEG_BYE")).map{it to human(it)}){kind=it;runs="0";boundary=false}}
+                val max=if(running || kind!="BAT" || (s.rules.sixOut && type=="LEGAL" && !s.freeHit))5 else 6
+                item{Choice(if(running)"Completed runs before run-out" else "Runs excluding automatic penalty",runs,(0..max).map{it.toString() to it.toString()}){runs=it;boundary=it=="6"}}
+                if(!running && runs=="4")item{Row(verticalAlignment=Alignment.CenterVertically){Checkbox(boundary,{boundary=it});Text("Boundary")}}
             }
+            if(wicket.isNotEmpty()){
+                if(running || offBall)item{Choice(if(offBall)"Retiring batter" else "Dismissed batter",out,listOf(s.striker,s.nonStriker).distinct().map{it.toString() to label(it)}){out=it}}
+                if(offBall)item{Text(if(wicket=="RETIRED_HURT")"No ball or wicket charged. This batter can return at a later wicket or retirement." else "Counts as a wicket without a ball or bowler credit.")}
+                if(running && s.striker!=s.nonStriker)item{Row(verticalAlignment=Alignment.CenterVertically){
+                    Checkbox(crossed,{crossed=it});Text("Batters crossed on the unfinished run")
+                }}
+                if(fielding)item{
+                    val choices=s.bowlingPlayers.filter{wicket!="STUMPED" || it!=bowler}.map{it.toString() to label(it)}.sortedBy{it.second}
+                    Choice(if(wicket=="STUMPED")"Wicketkeeper" else "Fielder",fielder,listOf("" to "Not recorded")+choices){fielder=it}
+                }
+                if(available.isNotEmpty())item{Choice("Incoming batter",next,listOf("" to "None")+available){next=it}}
+            }
+            checked.getOrNull()?.let{after->item{
+                Text(if(after.complete)"Innings complete · ${after.runs}/${after.wickets}" else "Next on strike · "+label(after.striker),color=MaterialTheme.colorScheme.primary)
+            }}
             if(checked.isFailure)item{Text(checked.exceptionOrNull()?.message?:"Invalid delivery",color=MaterialTheme.colorScheme.error)}
-            item{Text("Run-outs with completed runs are unavailable.",style=MaterialTheme.typography.bodySmall)}
         }
-    },confirmButton={Button(enabled=checked.isSuccess,onClick={save(delivery)}){Text("Record ball")}},dismissButton={TextButton(onClick=dismiss){Text("Cancel")}})
+    },confirmButton={Button(enabled=checked.isSuccess,onClick={save(delivery)}){Text(if(offBall)"Retire batter" else "Record ball")}},dismissButton={TextButton(onClick=dismiss){Text("Cancel")}})
 }
