@@ -38,7 +38,7 @@ private fun choices(rows:List<JSONObject>)=rows.map{it.getString("id") to it.opt
             if(w.loaded && t.tournaments.isEmpty())item{EmptyNotice("No tournaments yet.",R.drawable.gc_trophy)}
             if(t.tournaments.isEmpty() && !w.loaded && s.refreshing)item{ListPlaceholder()}
             items(t.tournaments.filter{filter.isEmpty() || it.optString("status")==filter},key={it.getString("id")}){r->OutlinedCard(onClick={vm.tournamentOpen(r.getString("id"))},enabled=!s.busy,modifier=Modifier.fillMaxWidth()){Column(Modifier.padding(12.dp)){
-                Heading(r.getString("name"),listOf(r.optString("season"),r.optString("format"),human(r.optString("competition_type"))).filter{it.isNotBlank()}.joinToString(" · ")){
+                Heading(r.getString("name"),listOf(r.optString("season"),formatLabel(r.optString("format")),human(r.optString("competition_type"))).filter{it.isNotBlank()}.joinToString(" · ")){
                     StatusTag(r.optString("status"))
                     Options("Tournament actions",!s.busy,listOf(
                         "Leaders" to {vm.openInsights("LEADERS",title="Tournament leaders",tournament=r.getString("id"))},
@@ -54,7 +54,7 @@ private fun choices(rows:List<JSONObject>)=rows.map{it.getString("id") to it.opt
             }}}
         }else{
             val status=d.getString("status");val type=d.getString("competition_type")
-            item{Text(d.optString("format")+" · "+d.optInt("overs")+" overs",style=MaterialTheme.typography.labelLarge)}
+            item{PitchSummary(d);Text(formatLabel(d.optString("format"))+" · "+d.optInt("overs")+" overs",style=MaterialTheme.typography.labelLarge)}
             val pages=listOf("Overview","Entries","Fixtures")+(if(type!="KNOCKOUT")listOf("Standings")else emptyList())+
                 (if(type in setOf("KNOCKOUT","GROUP_KNOCKOUT"))listOf("Bracket")else emptyList())
             item{androidx.compose.foundation.lazy.LazyRow(horizontalArrangement=Arrangement.spacedBy(6.dp)){
@@ -110,6 +110,7 @@ private fun choices(rows:List<JSONObject>)=rows.map{it.getString("id") to it.opt
 @Composable private fun TournamentDialog(action:String,t:TournamentWorkspace,target:JSONObject?,busy:Boolean,vm:CricketViewModel,dismiss:()->Unit){
     var name by androidx.compose.runtime.saveable.rememberSaveable(action){mutableStateOf("")};var season by androidx.compose.runtime.saveable.rememberSaveable(action){mutableStateOf("")}
     var type by androidx.compose.runtime.saveable.rememberSaveable(action){mutableStateOf("ROUND_ROBIN")};var format by androidx.compose.runtime.saveable.rememberSaveable(action){mutableStateOf("T20")}
+    val pitch=rememberPitchOptions()
     var overs by androidx.compose.runtime.saveable.rememberSaveable(action){mutableStateOf("20")};var size by androidx.compose.runtime.saveable.rememberSaveable(action){mutableStateOf("11")}
     var groups by androidx.compose.runtime.saveable.rememberSaveable(action){mutableStateOf("1")};var win by androidx.compose.runtime.saveable.rememberSaveable(action){mutableStateOf("2")};var tie by androidx.compose.runtime.saveable.rememberSaveable(action){mutableStateOf("1")}
     var squad by androidx.compose.runtime.saveable.rememberSaveable(t.selectedTeam){mutableStateOf("")};var seed by androidx.compose.runtime.saveable.rememberSaveable(action){mutableStateOf("1")};var group by androidx.compose.runtime.saveable.rememberSaveable(action){mutableStateOf("1")}
@@ -131,8 +132,9 @@ private fun choices(rows:List<JSONObject>)=rows.map{it.getString("id") to it.opt
                     item{CompactField(name,{name=it},"Name")};item{CompactField(season,{season=it},"Season")}
                     item{Choice("Competition",type,listOf("ROUND_ROBIN","GROUP_LEAGUE","KNOCKOUT","GROUP_KNOCKOUT").map{it to human(it)}){type=it;groups=if(it.startsWith("GROUP"))"2" else "1"}}
                     if(type=="GROUP_LEAGUE")item{Choice("Groups",groups,(2..8).map{it.toString() to it.toString()}){groups=it}}
-                    item{Choice("Format",format,listOf("T5","T10","T20","ODI","CUSTOM").map{it to it}){format=it;formatOvers(it)?.let{n->overs=n.toString()}}}
-                    if(format=="CUSTOM")item{CompactField(overs,{overs=it},"Overs")}
+                    item{Choice("Format",format,gameFormats){format=it;formatOvers(it)?.let{n->overs=n.toString()}}}
+                    if(format=="CUSTOM" || format==SHORT_PITCH)item{CompactField(overs,{overs=it},"Overs")}
+                if(format==SHORT_PITCH)item{PitchEditor(pitch)}
                     item{Choice("Team size",size,(2..11).map{it.toString() to it.toString()}){size=it}}
                     item{Choice("Win points",win,(1..10).map{it.toString() to it.toString()}){win=it;if(tie.toInt()>it.toInt())tie=it}}
                     item{Choice("Tie points",tie,(0..win.toInt()).map{it.toString() to it.toString()}){tie=it}}
@@ -159,7 +161,7 @@ private fun choices(rows:List<JSONObject>)=rows.map{it.getString("id") to it.opt
     },confirmButton={Button(enabled=valid && !busy,onClick={
         val b=JSONObject()
         when(action){
-            "Create"->vm.tournamentWrite("create",b.put("name",name.trim()).put("season",season.trim()).put("competitionType",type).put("format",format).put("overs",overs.toInt()).put("teamSize",size.toInt()).put("groupCount",groups.toInt()).put("winPoints",win.toInt()).put("tiePoints",tie.toInt()))
+            "Create"->vm.tournamentWrite("create",b.put("name",name.trim()).put("season",season.trim()).put("competitionType",type).put("format",format).put("overs",overs.toInt()).put("teamSize",size.toInt()).withPitchOptions(format,pitch).put("groupCount",groups.toInt()).put("winPoints",win.toInt()).put("tiePoints",tie.toInt()))
             "Register"->vm.tournamentWrite("entries",b.put("teamId",t.selectedTeam).put("squadId",squad).put("seed",seed.toInt()).put("groupNumber",group.toInt()))
             "Approve","Reject"->vm.tournamentWrite("review",b.put("approve",action=="Approve"),requireNotNull(target).getString("team_id"))
             "Schedule"->vm.tournamentWrite("schedule",b.put("venueId",venue).put("scheduledStart",requireNotNull(from).toString()).put("scheduledEnd",requireNotNull(to).toString()),requireNotNull(target).getString("id"))

@@ -50,7 +50,7 @@ private fun teamName(m:MatchWorkspace,id:String)=m.teams.firstOrNull{it.optStrin
             Card(onClick={vm.openMatch(row.getString("id"))},enabled=!s.busy,modifier=Modifier.fillMaxWidth(),colors=CardDefaults.cardColors(containerColor=MaterialTheme.colorScheme.surfaceContainerLow)){
                 Column(Modifier.padding(12.dp),verticalArrangement=Arrangement.spacedBy(4.dp)){
                     Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically){
-                        Text(row.optString("format")+" · "+row.optInt("overs")+" overs",Modifier.weight(1f),style=MaterialTheme.typography.labelLarge)
+                        Text(formatLabel(row.optString("format"))+" · "+row.optInt("overs")+" overs",Modifier.weight(1f),style=MaterialTheme.typography.labelLarge)
                         StatusTag(row.optString("status"))
                         Options("Match actions",!s.busy,listOf(
                             "Manage match" to {vm.openMatch(row.getString("id"))},
@@ -76,6 +76,7 @@ private fun teamName(m:MatchWorkspace,id:String)=m.teams.firstOrNull{it.optStrin
     var venue by androidx.compose.runtime.saveable.rememberSaveable{mutableStateOf("")}
     var format by androidx.compose.runtime.saveable.rememberSaveable{mutableStateOf("T20")}
     var kind by androidx.compose.runtime.saveable.rememberSaveable{mutableStateOf("FRIENDLY")}
+    val pitch=rememberPitchOptions()
     var overs by androidx.compose.runtime.saveable.rememberSaveable{mutableStateOf("20")}
     var size by androidx.compose.runtime.saveable.rememberSaveable{mutableStateOf("11")}
     var start by androidx.compose.runtime.saveable.rememberSaveable{mutableStateOf("")}
@@ -95,8 +96,9 @@ private fun teamName(m:MatchWorkspace,id:String)=m.teams.firstOrNull{it.optStrin
         if(s.pendingTeams.isNotEmpty())SmallProgress()
         Choice("Venue",venue,options(m.venues)){venue=it}
         Choice("Match type",kind,listOf("FRIENDLY" to "Friendly","PRACTICE" to "Practice")){kind=it}
-        Choice("Format",format,listOf("T5","T10","T20","ODI","CUSTOM").map{it to it}){format=it;formatOvers(it)?.let{n->overs=n.toString()}}
-        if(format=="CUSTOM")CompactField(overs,{overs=it},"Overs") else Text("Overs: "+overs)
+        Choice("Format",format,gameFormats){format=it;formatOvers(it)?.let{n->overs=n.toString()}}
+        if(format=="CUSTOM" || format==SHORT_PITCH)CompactField(overs,{overs=it},"Overs") else Text("Overs: "+overs)
+        if(format==SHORT_PITCH)PitchEditor(pitch)
         Choice("Players per team",size,(2..11).map{it.toString() to it.toString()}){size=it}
         Text("Local time zone: "+ZoneId.systemDefault().id,style=MaterialTheme.typography.labelMedium)
         SchedulePicker("Start",start){start=it}
@@ -105,7 +107,7 @@ private fun teamName(m:MatchWorkspace,id:String)=m.teams.firstOrNull{it.optStrin
         Button(enabled=valid && !s.busy && s.pendingTeams.isEmpty(),onClick={
             val b=JSONObject().put("homeTeamId",m.homeChoice).put("awayTeamId",m.awayChoice).put("venueId",venue)
                 .put("homeSquadId",homeSquad.takeIf{it.isNotBlank()}?:JSONObject.NULL).put("awaySquadId",awaySquad.takeIf{it.isNotBlank()}?:JSONObject.NULL)
-                .put("kind",kind).put("format",format).put("overs",overs.toInt()).put("teamSize",size.toInt())
+                .put("kind",kind).put("format",format).put("overs",overs.toInt()).put("teamSize",size.toInt()).withPitchOptions(format,pitch)
                 .put("scheduledStart",requireNotNull(from).toString()).put("scheduledEnd",requireNotNull(to).toString())
             vm.scheduleMatch(b)
         },modifier=Modifier.fillMaxWidth()){if(s.saving=="schedule")SmallProgress();Text("Schedule match")}
@@ -135,7 +137,7 @@ private fun teamName(m:MatchWorkspace,id:String)=m.teams.firstOrNull{it.optStrin
             Card(Modifier.fillMaxWidth(),colors=CardDefaults.cardColors(containerColor=MaterialTheme.colorScheme.surfaceContainerLow)){
                 Column(Modifier.padding(horizontal=12.dp,vertical=8.dp),verticalArrangement=Arrangement.spacedBy(6.dp)){
                     Row(verticalAlignment=Alignment.CenterVertically){
-                        Text(d.optString("format")+" · "+d.optInt("overs")+" overs · "+d.optInt("team_size")+" a side",Modifier.weight(1f),style=MaterialTheme.typography.labelLarge)
+                        Text(formatLabel(d.optString("format"))+" · "+d.optInt("overs")+" overs · "+d.optInt("team_size")+" a side",Modifier.weight(1f),style=MaterialTheme.typography.labelLarge)
                         StatusTag(status)
                         Options("Match options",!s.busy,buildList<Pair<String,()->Unit>>{
                             add("Match awards" to {vm.openAwards("matches",d.getString("id"))})
@@ -144,6 +146,7 @@ private fun teamName(m:MatchWorkspace,id:String)=m.teams.firstOrNull{it.optStrin
                         })
                     }
                     ClubScores(vm,s,d,m.scorecard)
+                    PitchSummary(d)
                     val venue=m.venues.firstOrNull{it.optString("id")==d.optString("venue_id")}
                     Row(verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(8.dp)){
                         if(venue!=null && !venue.isNull("photo_version"))DirectoryPhoto(vm,s.account?.id.orEmpty(),org.orEmpty(), "VENUE",venue,venue.optString("name"))

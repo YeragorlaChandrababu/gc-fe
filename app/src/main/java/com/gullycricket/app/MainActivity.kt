@@ -286,7 +286,7 @@ private enum class Tab(val label:String) { MATCHES("Matches"),TOURNAMENTS("Event
     OutlinedCard(onClick=onClick,enabled=enabled,modifier=Modifier.fillMaxWidth()) {
         Column(Modifier.padding(10.dp),verticalArrangement=Arrangement.spacedBy(4.dp)){
             Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically){
-                Text(m.format+(if(m.overs>0)" · ${m.overs} overs" else ""),Modifier.weight(1f),style=MaterialTheme.typography.labelLarge,color=MaterialTheme.colorScheme.primary)
+                Text(formatLabel(m.format)+(if(m.overs>0)" · ${m.overs} overs" else ""),Modifier.weight(1f),style=MaterialTheme.typography.labelLarge,color=MaterialTheme.colorScheme.primary)
                 StatusTag(m.status)
             }
             TeamScoreLine(m.home,m.homeScore)
@@ -325,7 +325,7 @@ private enum class Tab(val label:String) { MATCHES("Matches"),TOURNAMENTS("Event
             Card(Modifier.fillMaxWidth(),colors=CardDefaults.cardColors(containerColor=MaterialTheme.colorScheme.surfaceContainerLow)){
                 Column(Modifier.padding(12.dp),verticalArrangement=Arrangement.spacedBy(6.dp)){
                     Row(verticalAlignment=Alignment.CenterVertically){
-                        Text(listOf(match.optString("format"),match.optString("venue")).filter{it.isNotBlank()}.joinToString(" · "),Modifier.weight(1f),style=MaterialTheme.typography.labelLarge)
+                        Text(listOf(formatLabel(match.optString("format")),match.optString("venue")).filter{it.isNotBlank()}.joinToString(" · "),Modifier.weight(1f),style=MaterialTheme.typography.labelLarge)
                         StatusTag(match.optString("status"))
                         if(follow!=null)IconButton(onClick=follow){Icon(Icons.Default.Star,"Follow this match")}
                     }
@@ -333,6 +333,7 @@ private enum class Tab(val label:String) { MATCHES("Matches"),TOURNAMENTS("Event
                     TeamScoreLine(match.optString("home"),match.optString("homeScore"))
                     TeamScoreLine(match.optString("away"),match.optString("awayScore"),true)
                     }
+                    PitchSummary(match)
                     MatchMessage(match.optString("status"),resultLabel(o.optJSONObject("result")?:match.optJSONObject("result")),tossText(match.optString("tossWinner"),match.optString("tossDecision")),match.optString("scheduledStart"))
                     Text(activityTime(match.optString("scheduledStart")),style=MaterialTheme.typography.bodySmall)
                 }
@@ -370,7 +371,7 @@ private enum class Tab(val label:String) { MATCHES("Matches"),TOURNAMENTS("Event
                 Text(t.optString("name"),Modifier.weight(1f),style=MaterialTheme.typography.titleMedium)
                 StatusTag(t.optString("status"))
             }
-            Text(listOf(t.optString("season"),t.optString("format"),human(t.optString("competition_type"))).joinToString(" · "),
+            Text(listOf(t.optString("season"),formatLabel(t.optString("format")),human(t.optString("competition_type"))).joinToString(" · "),
                 style=MaterialTheme.typography.bodySmall,color=MaterialTheme.colorScheme.onSurfaceVariant)
         }}}
     }

@@ -12,7 +12,8 @@ fun decodeInnings(o:JSONObject):InningsState {
     val batting=o.getJSONObject("batting")
     val bowling=o.getJSONObject("bowling")
     return InningsState(o.getInt("number"),o.uuid("battingTeam"),o.uuid("bowlingTeam"),o.ids("battingPlayers"),o.ids("bowlingPlayers"),
-        Rules(r.getInt("overs"),r.getInt("teamSize"),r.getInt("maxBowlerOvers"),r.getBoolean("freeHitEnabled")),
+        Rules(r.getInt("overs"),r.getInt("teamSize"),r.getInt("maxBowlerOvers"),r.getBoolean("freeHitEnabled"),
+            r.optBoolean("sixOut",false),r.optBoolean("wideRun",true),r.optBoolean("noBallRun",true)),
         o.uuid("striker"),o.uuid("nonStriker"),if(o.isNull("target"))null else o.getInt("target"),
         o.getInt("runs"),o.getInt("wickets"),o.getInt("legalBalls"),o.getInt("wides"),o.getInt("noBalls"),o.getInt("byes"),o.getInt("legByes"),
         o.getBoolean("freeHit"),o.optionalUuid("currentBowler"),o.optionalUuid("previousBowler"),

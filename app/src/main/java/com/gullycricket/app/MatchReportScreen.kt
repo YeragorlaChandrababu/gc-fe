@@ -202,9 +202,9 @@ internal fun JSONObject.reportRows(key:String):List<JSONObject> {
                         val runs=row.optInt("runsAdded")
                         val type=row.optString("type")
                         val wicket=!row.isNull("dismissal")
-                        val token=when{wicket->"W";type=="WIDE"->"${runs}wd";type=="NO_BALL"->"${runs}nb";runs==0->"·";else->runs.toString()}
+                        val token=when{row.optString("dismissal")=="SIX_OUT"->"6W";wicket->"W";type=="WIDE"->"${runs}wd";type=="NO_BALL"->"${runs}nb";runs==0->"·";else->runs.toString()}
                         val text=when{
-                            type=="WIDE"->if(runs==1)"Wide" else "$runs wides"
+                            type=="WIDE"->"Wide · $runs total"
                             type=="NO_BALL"->"No ball · $runs total"
                             row.optString("runKind")=="BYE"->if(runs==1)"1 bye" else "$runs byes"
                             row.optString("runKind")=="LEG_BYE"->if(runs==1)"1 leg bye" else "$runs leg byes"
@@ -266,7 +266,8 @@ internal fun JSONObject.reportRows(key:String):List<JSONObject> {
 @Composable private fun ReportInfo(m:MatchWorkspace,teams:Map<String,String>){
     val d=m.detail?:return
     val rows=buildList<Pair<String,String>>{
-        add("Format" to (d.optString("format")+" · "+d.optInt("overs")+" overs"))
+        add("Format" to (formatLabel(d.optString("format"))+" · "+d.optInt("overs")+" overs"))
+        pitchSummary(d)?.let{add("Rules" to it)}
         add("Start" to activityTime(d.optString("scheduled_start")))
         m.venues.firstOrNull{it.optString("id")==d.optString("venue_id")}?.let{add("Venue" to it.optString("name"))}
         clubToss(m,d)?.let{add("Toss" to it)}
