@@ -55,7 +55,7 @@ import androidx.compose.ui.unit.dp
     }
     val homeScroll=rememberLazyListState()
     val detailScroll=key(page){rememberLazyListState()}
-    BackHandler(enabled=page!="Home"){page="Home"}
+    // The root back handler restores the screen that opened the inbox.
     RefreshList(s.refreshing,if(page=="Change password")null else ({vm.accountSection(page,true)}),state=if(page=="Home")homeScroll else detailScroll,
         contentPadding=PaddingValues(horizontal=16.dp,vertical=10.dp),verticalArrangement=Arrangement.spacedBy(10.dp)){
         if(page=="Inbox")item{

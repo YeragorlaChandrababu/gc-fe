@@ -28,7 +28,7 @@ import org.json.JSONObject
             Box(contentAlignment=Alignment.Center){
                 val bitmap=image
                 if(bitmap!=null)Image(bitmap.asImageBitmap(),"Photo of $name",Modifier.fillMaxSize(),contentScale=ContentScale.Crop)
-                else Text(name.split(" ").filter{it.isNotBlank()}.take(2).joinToString(""){it.take(1)}.uppercase(),style=MaterialTheme.typography.titleMedium)
+                else Text(photoInitials(name),style=MaterialTheme.typography.titleMedium)
             }
         }
     }

@@ -99,6 +99,20 @@ private enum class Tab(val label:String) { MATCHES("Matches"),TOURNAMENTS("Event
     var tab by rememberSaveable{mutableStateOf(Tab.MATCHES)}
     LaunchedEffect(s.matchWorkspace.recovered){if(s.matchWorkspace.recovered)tab=Tab.CLUBS}
     val accountPage=rememberSaveable(s.account?.id){mutableStateOf("Home")}
+    var inboxOrigin by rememberSaveable(s.account?.id){mutableStateOf<Tab?>(null)}
+    var inboxPage by rememberSaveable(s.account?.id){mutableStateOf("Home")}
+    var inboxScore by rememberSaveable(s.account?.id){mutableStateOf<String?>(null)}
+    fun leaveInbox(restore:Boolean){
+        val origin=inboxOrigin?:return
+        inboxOrigin=null
+        accountPage.value=inboxPage
+        val id=inboxScore
+        inboxScore=null
+        if(restore){
+            tab=origin
+            if(id!=null)vm.match(id)
+        }
+    }
     val restoringAccount=s.restoring && s.account==null
     val authMode=rememberSaveable(s.account?.id){mutableStateOf(AuthMode.LOGIN)}
     val scheduling=rememberSaveable(s.workspace?.org?.id){mutableStateOf(false)}
@@ -136,6 +150,7 @@ private enum class Tab(val label:String) { MATCHES("Matches"),TOURNAMENTS("Event
         s.awards!=null->vm::closeAwards
         s.detail!=null->vm::closeDetail
         tab==Tab.TOURNAMENTS && s.publicTournamentDetail!=null->vm::closePublicTournament
+        inbox && inboxOrigin!=null->({leaveInbox(true)})
         tab==Tab.ACCOUNT && s.account!=null && accountPage.value!="Home"->({accountPage.value="Home"})
         tab==Tab.CLUBS && w?.page==WorkspacePage.MATCHES && scheduling.value->({scheduling.value=false})
         tab==Tab.CLUBS && w?.page==WorkspacePage.MATCHES->vm::matchBack
@@ -185,7 +200,14 @@ private enum class Tab(val label:String) { MATCHES("Matches"),TOURNAMENTS("Event
                     IconButton(onClick={vm.readNotification(null)},enabled=!s.busy && s.extras.unread>0){Icon(Icons.Default.Done,"Mark all read")}
                 }
                 if(s.account!=null && !overlay && !inbox){
-                    IconButton(onClick={vm.closeDetail();accountPage.value="Inbox";tab=Tab.ACCOUNT}){
+                    IconButton(onClick={
+                        if(inboxOrigin==null){
+                            inboxOrigin=tab
+                            inboxPage=accountPage.value
+                            inboxScore=s.detail?.optJSONObject("match")?.optString("id")
+                        }
+                        vm.closeDetail();accountPage.value="Inbox";tab=Tab.ACCOUNT
+                    }){
                         BadgedBox(badge={if(s.extras.unread>0)Badge{Text(if(s.extras.unread>99)"99+" else s.extras.unread.toString())}}){
                             Icon(Icons.Default.Notifications,"Inbox, ${s.extras.unread} unread")
                         }
@@ -207,14 +229,14 @@ private enum class Tab(val label:String) { MATCHES("Matches"),TOURNAMENTS("Event
         if(!keyboard && !overlay && !s.restoring && s.account!=null && !(tab==Tab.CLUBS && (m.scoringOpen || m.lineupTeam!=null || scheduling.value))){
             val live=s.recoverable.firstOrNull{!it.snapshot.blocked && it.context.localScore?.status in setOf("IN_PROGRESS","INNINGS_BREAK")}
             if(live!=null)ResumeTile(live,true,!s.busy){
-                tab=Tab.CLUBS
+                leaveInbox(false);tab=Tab.CLUBS
                 vm.resumeCachedMatch(live.snapshot.matchId)
             }
         }
         if(!keyboard)NavigationBar(containerColor=MaterialTheme.colorScheme.surface) {
             Tab.entries.forEach{t->
                 NavigationBarItem(selected=tab==t,onClick={
-                    if(tab!=t){vm.closeDetail();tab=t}
+                    if(tab!=t || inboxOrigin!=null){leaveInbox(false);vm.closeDetail();tab=t}
                 },icon={when(t){
                     Tab.MATCHES->Mark(R.drawable.gc_cricket,selected=tab==t)
                     Tab.TOURNAMENTS->Mark(R.drawable.gc_trophy,selected=tab==t)
@@ -251,7 +273,7 @@ private enum class Tab(val label:String) { MATCHES("Matches"),TOURNAMENTS("Event
                 Tab.ACCOUNT->when {
                     restoringAccount -> ListPlaceholder()
                     s.account==null -> AuthScreen(vm,s.busy,s.saving!=null,authMode)
-                    else -> AccountManagementScreen(vm,s,accountPage){tab=Tab.CLUBS}
+                    else -> AccountManagementScreen(vm,s,accountPage){leaveInbox(false);tab=Tab.CLUBS}
                 }
             }
                 }

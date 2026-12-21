@@ -450,21 +450,26 @@ class CricketViewModel(app:Application):AndroidViewModel(app) {
         val method=when(action){"remove","withdraw","revokeStaff"->"DELETE";"edit","jersey","role","selection"->"PUT";else->"POST"}
         try{api.authorized(path,method,if(method=="DELETE")null else body)}
         catch(error:ApiError){
-            if(action=="claim" && error.status in setOf(401,409) && api.hasSession()){
+            if(action=="claim" && error.status==409 && api.hasSession()){
                 val claims=jsonRows(api.authorized(base+"/player-claims?limit=50"))
                 if(claims.none{it.optString("player_id")==id && it.optString("claimant_id")==mutable.value.account?.id && it.optString("status")=="PENDING"}){
-                    mutable.update{it.copy(error="Claim could not be submitted. Check Claims for its status.")};return@run
+                    mutable.update{it.copy(error="This player or account may already be linked. Check Claims.")};return@run
                 }
             }else if(action in setOf("jersey","edit","withdraw") && error.status in setOf(404,405)){
-                val stillListed=jsonRows(api.authorized(workspacePath(w)+"?limit=50&offset="+w.offset)).any{it.optString("id")==id}
-                if(!stillListed)throw error
-                mutable.update{it.copy(error="This server doesn’t support that update. Check the backend version.")};return@run
+                if(action!="edit" || w.page !in setOf(WorkspacePage.PLAYERS,WorkspacePage.TEAMS,WorkspacePage.VENUES))throw error
+                // Old endpoints and method-filtering proxies can return 404/405. Never retry ambiguous writes.
+                try{api.authorized("$path/edit","POST",body)}
+                catch(fallback:ApiError){
+                    if(fallback.status !in setOf(404,405))throw fallback
+                    Diagnostics.record(Area.ACTION,Outcome.RESPONSE,fallback.status,code=fallback.code)
+                    mutable.update{it.copy(error="Changes weren’t saved. Refresh the list and try again.")};return@run
+                }
             }else throw error
         }
         recentStats.evictAll()
         clubCache.clear()
         loadWorkspace(w)
-        mutable.update{it.copy(message=when(action){"claim"->"Claim pending review.";"withdraw"->"Claim withdrawn.";else->"Saved successfully."})}
+        mutable.update{it.copy(message=when(action){"claim"->"Claim pending review.";"withdraw"->"Claim withdrawn.";"review"->if(body.optBoolean("approve"))"Claim approved. Player linked." else "Claim rejected.";else->"Saved successfully."})}
     }
     private suspend fun loadPortrait(force:Boolean){
         val state=mutable.value
@@ -1109,9 +1114,10 @@ class CricketViewModel(app:Application):AndroidViewModel(app) {
         val own=type=="PLAYER" && s.workspace?.rows?.any{it.optString("id")==id && it.optBoolean("mine")}==true
         val edit=type=="SELF" || own || s.workspace?.org?.role in setOf("OWNER","ADMIN")
         val row=s.workspace?.rows?.firstOrNull{it.optString("id")==id || it.optString("player_id")==id}
-        val empty=type!="SELF" && row!=null && row.has("photo_version") && row.isNull("photo_version")
+        val expected=row!=null && !row.isNull("photo_version") && row.optString("photo_version").isNotBlank()
+        val empty=type!="SELF" && row!=null && row.has("photo_version") && !expected
         val cached=empty || (type=="SELF" && s.extras.portraitChecked)
-        val panel=PhotoPanel(a.id,path,title,if(cached && type=="SELF")s.extras.portrait else null,edit,loading=!cached)
+        val panel=PhotoPanel(a.id,path,title,if(cached && type=="SELF")s.extras.portrait else null,edit,loading=!cached,name=if(type=="SELF")a.name else title,expected=expected || (type=="SELF" && s.extras.portrait!=null))
         mutable.update{it.copy(photo=panel)}
         if(!cached)readPhoto(panel)
     }
@@ -1149,7 +1155,7 @@ class CricketViewModel(app:Application):AndroidViewModel(app) {
     }
     private suspend fun readPhoto(panel:PhotoPanel){
         try{
-            val data=api.photo(panel.account,panel.path)
+            val data=if(!panel.expected && panel.path!="users/me/photo")api.preview(panel.account,panel.path) else api.photo(panel.account,panel.path)
             mutable.update{if(it.photo===panel)it.copy(photo=panel.copy(bytes=data,loading=false)) else it}
         }catch(e:CancellationException){throw e}
         catch(e:Exception){
@@ -1158,7 +1164,7 @@ class CricketViewModel(app:Application):AndroidViewModel(app) {
                 throw e
             }
             Diagnostics.failure(Area.MEDIA,e)
-            mutable.update{if(it.photo===panel)it.copy(photo=panel.copy(loading=false,failed=true)) else it}
+            mutable.update{if(it.photo===panel)it.copy(photo=panel.copy(loading=false,failed=panel.expected)) else it}
         }
     }
     fun retryPhoto()=refresh {
@@ -1177,14 +1183,14 @@ class CricketViewModel(app:Application):AndroidViewModel(app) {
         }
         val updated=api.photo(p.account,p.path,"PUT",input.first,input.second) ?: api.photo(p.account,p.path)
         photoChanged(p.path,updated!=null)
-        mutable.update{it.copy(photo=p.copy(bytes=updated,failed=false,loading=false),extras=if(p.path=="users/me/photo")it.extras.copy(portrait=updated,portraitChecked=true) else it.extras,message="Photo saved.")}
+        mutable.update{it.copy(photo=p.copy(bytes=updated,failed=false,loading=false,expected=updated!=null),extras=if(p.path=="users/me/photo")it.extras.copy(portrait=updated,portraitChecked=true) else it.extras,message="Photo saved.")}
     }
     fun removePhoto()=run{
         val p=mutable.value.photo?:return@run
         require(mutable.value.account?.id==p.account && p.canEdit)
         api.photo(p.account,p.path,"DELETE")
         photoChanged(p.path,false)
-        mutable.update{it.copy(photo=p.copy(bytes=null),extras=if(p.path=="users/me/photo")it.extras.copy(portrait=null,portraitChecked=true) else it.extras,message="Photo removed.")}
+        mutable.update{it.copy(photo=p.copy(bytes=null,expected=false,failed=false,loading=false),extras=if(p.path=="users/me/photo")it.extras.copy(portrait=null,portraitChecked=true) else it.extras,message="Photo removed.")}
     }
     fun closePhoto(){cancelRefresh();mutable.update{it.copy(photo=null)}}
     fun dismiss(){mutable.update{it.copy(message=null,error=null)}}
