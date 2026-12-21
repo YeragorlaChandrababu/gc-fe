@@ -229,6 +229,7 @@ internal fun JSONObject.reportRows(key:String):List<JSONObject> {
                             }
                             Column(Modifier.weight(1f)){
                                 Text(player(row.optString("bowlerId"))+" to "+player(row.optString("strikerId")),style=MaterialTheme.typography.bodyMedium)
+                                if(row.optBoolean("retiredAtLimit"))Text("Retired at run limit · No wicket",style=MaterialTheme.typography.labelMedium,color=colors.primary)
                                 Text(if(wicket)"OUT · "+player(row.optString("dismissed"))+" · "+human(row.optString("dismissal"))+(if(row.isNull("fielderId"))"" else " · "+player(row.optString("fielderId")))+if(runs>0)" · $text" else "" else text,style=MaterialTheme.typography.titleSmall,color=if(wicket)colors.error else colors.primary)
                             }
                             Text("${row.optInt("score")}/${row.optInt("wickets")}",style=MaterialTheme.typography.labelLarge)

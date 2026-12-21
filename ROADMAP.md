@@ -83,3 +83,9 @@ Track release readiness and test evidence in [PLAY_RELEASE.md](docs/PLAY_RELEASE
 
 - [x] Account → Privacy and safety → Review club reports for designated moderators. Paginated queue, on-demand preview, confirmation and version-checked removal.
 - [ ] Pilot with two reviewers and verify refresh after a concurrent decision. Keep private operator oversight for escalations.
+
+## Batch 25 · Bowling and retirement
+
+- [x] Set overs per bowler and retirement runs in short pitch, custom, T5 and T10 matches and tournaments. Update the backend to V18 first.
+- [x] Offline scoring, incoming batter choice, returns, commentary and scorecard labels.
+- [ ] Validate on two devices, including an offline over-end retirement, undo and sync. Corrections to confirmed deliveries still require a connection.

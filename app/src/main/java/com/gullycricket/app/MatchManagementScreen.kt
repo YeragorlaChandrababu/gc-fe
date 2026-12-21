@@ -83,7 +83,7 @@ private fun teamName(m:MatchWorkspace,id:String)=m.teams.firstOrNull{it.optStrin
     var end by androidx.compose.runtime.saveable.rememberSaveable{mutableStateOf("")}
     val from=runCatching{matchInstant(start)}.getOrNull()
     val to=runCatching{matchInstant(end)}.getOrNull()
-    val valid=m.homeChoice.isNotBlank() && m.awayChoice.isNotBlank() && m.homeChoice!=m.awayChoice && venue.isNotBlank() &&
+    val valid=pitch.validLimits(format,overs,size) && m.homeChoice.isNotBlank() && m.awayChoice.isNotBlank() && m.homeChoice!=m.awayChoice && venue.isNotBlank() &&
         (overs.toIntOrNull()?.let{it in 1..50}==true) && (size.toIntOrNull()?.let{it in teamSizes(format)}==true) &&
         from!=null && to!=null && to.isAfter(from) && Duration.between(from,to)<=Duration.ofDays(1)
     // Leave form after successful scheduling, not on a rejected request.
@@ -100,6 +100,7 @@ private fun teamName(m:MatchWorkspace,id:String)=m.teams.firstOrNull{it.optStrin
         if(format=="CUSTOM" || format==SHORT_PITCH)CompactField(overs,{overs=it},"Overs") else Text("Overs: "+overs)
         if(format==SHORT_PITCH)PitchEditor(pitch)
         Choice("Players per team",size,teamSizes(format).map{it.toString() to it.toString()}){size=it}
+        LimitEditor(format,overs,size,pitch)
         if(teamSizes(format).first==5)Text("At least 5 players per side. For smaller teams choose Custom or Short pitch.",
             style=MaterialTheme.typography.bodySmall,color=if(size.toInt() !in teamSizes(format))MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant)
         Text("Local time zone: "+ZoneId.systemDefault().id,style=MaterialTheme.typography.labelMedium)

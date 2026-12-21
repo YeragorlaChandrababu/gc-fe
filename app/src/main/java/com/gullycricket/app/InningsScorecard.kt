@@ -106,6 +106,7 @@ private val extraKeys=listOf("wides","noBalls","byes","legByes")
     ids(batting).filter{!live || it==row.optString("striker") || it==row.optString("nonStriker")}.forEach{id->
         val b=batting.getJSONObject(id)
         val status=when{
+            b.optBoolean("retiredAtLimit")->"Retired · run limit"
             !b.isNull("dismissal")->b.optString("dismissal").replace('_',' ').lowercase()
             !complete && id==row.optString("striker")->"On strike"
             !complete && id==row.optString("nonStriker")->"Non-striker"
@@ -116,7 +117,7 @@ private val extraKeys=listOf("wides","noBalls","byes","legByes")
             Column(Modifier.weight(3.1f)){
                 Text(name(id),style=MaterialTheme.typography.bodyMedium)
                 val out=wickets[id]
-                Text(status+if(out!=null)fieldingNote(out,::name) else "",style=MaterialTheme.typography.labelSmall,color=if(!b.isNull("dismissal"))MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.primary)
+                Text(status+if(out!=null)fieldingNote(out,::name) else "",style=MaterialTheme.typography.labelSmall,color=if(!b.isNull("dismissal") && b.optString("dismissal")!="RETIRED_HURT")MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.primary)
             }
             Figure(b.optInt("runs").toString());Figure(b.optInt("balls").toString())
             Figure(b.optInt("fours").toString());Figure(b.optInt("sixes").toString())

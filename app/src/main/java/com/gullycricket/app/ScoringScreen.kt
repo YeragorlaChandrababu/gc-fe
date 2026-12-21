@@ -39,6 +39,7 @@ private fun overs(balls:Int)="${balls/6}.${balls%6}"
     var undoDialog by remember(match){mutableStateOf(false)}
     var showDevice by remember(match){mutableStateOf(false)}
     var sixDialog by remember(match,innings?.number,innings?.legalBalls,innings?.striker){mutableStateOf(false)}
+    var limitBall by remember(match,innings){mutableStateOf<Delivery?>(null)}
     var advanced by remember(match){mutableStateOf(false)}
     var bowler by remember(match,innings?.number,innings?.legalBalls?.div(6),innings?.currentBowler){mutableStateOf(innings?.currentBowler?.toString()?:"")}
     val eligible=innings?.bowlingPlayers?.filter{p->(innings.currentBowler==null && (innings.rules.consecutiveOvers || p!=innings.previousBowler) || p==innings.currentBowler) &&
@@ -51,7 +52,7 @@ private fun overs(balls:Int)="${balls/6}.${balls%6}"
             Text(team(d.getString("home_team_id"))+" vs "+team(d.getString("away_team_id")),Modifier.weight(1f),style=MaterialTheme.typography.titleMedium)
             if(usable)TextButton(onClick={showDevice=!showDevice}){Text(if(showDevice)"Hide" else if(local?.pending?.isNotEmpty()==true)"Sync · "+local.pending.size else "Device")}
         }}
-        if(d.optString("format")==SHORT_PITCH)item{PitchSummary(d)}
+        if(pitchSummary(d)!=null)item{PitchSummary(d)}
         if(!usable || showDevice || local?.pending?.isNotEmpty()==true)item{OutlinedCard(Modifier.fillMaxWidth()){Column(Modifier.padding(10.dp),verticalArrangement=Arrangement.spacedBy(4.dp)){
             Text(when{local?.snapshot?.blocked==true->"Sync conflict — scoring blocked";m.lease?.optBoolean("currentDevice")==false->"Another device is authorized";local==null->"Authorization required";local.pending.isNotEmpty()->"Provisional score · ${local.pending.size} pending";else->"Last confirmed score"},style=MaterialTheme.typography.titleMedium,color=if(local?.snapshot?.blocked==true)MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.primary)
             if(BuildConfig.DEBUG && local!=null)Text("Revision ${local.snapshot.revision} · Device ${local.snapshot.generation}",style=MaterialTheme.typography.labelSmall)
@@ -98,7 +99,7 @@ private fun overs(balls:Int)="${balls/6}.${balls%6}"
                     Row{Text(name(id)+if(i==0)" *" else "",Modifier.weight(1f));Text("${b.runs} (${b.balls})    ${b.fours} / ${b.sixes}    "+rateText(b.runs,b.balls,100))}
                 }
             }}}
-            item{Choice("Bowler",selected?.toString()?:"",eligible.map{it.toString() to name(it)}){bowler=it}}
+            item{Choice("Bowler",selected?.toString()?:"",eligible.map{it.toString() to (name(it)+" · "+overs(innings.bowling[it]?.balls?:0)+"/"+innings.rules.maxBowlerOvers+" ov")}){bowler=it}}
             if(selected!=null)item{val b=innings.bowling[selected]?:Bowling();Text("Bowling: ${overs(b.balls)} overs · ${b.runs} runs · ${b.wickets} wickets · Econ "+rateText(b.runs,b.balls)+"")}
             item{Text("Runs off the bat",style=MaterialTheme.typography.titleMedium)}
             item{Column(verticalArrangement=Arrangement.spacedBy(8.dp)){
@@ -106,7 +107,7 @@ private fun overs(balls:Int)="${balls/6}.${balls%6}"
                     Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.spacedBy(8.dp)){
                         runs.forEach{r->
                             val out=r==6 && innings.rules.sixOut && !innings.freeHit
-                            Button(onClick={if(out)sixDialog=true else selected?.let{vm.recordBall(Delivery(it,runs=r,boundary=r>=4))}},
+                            Button(onClick={if(out)sixDialog=true else selected?.let{val ball=Delivery(it,runs=r,boundary=r>=4);if(innings.needsRetirement(ball))limitBall=ball else vm.recordBall(ball)}},
                                 enabled=canBall,modifier=Modifier.weight(1f).heightIn(min=52.dp),
                                 shape=MaterialTheme.shapes.medium,contentPadding=PaddingValues(8.dp),
                                 colors=if(out)ButtonDefaults.buttonColors(containerColor=MaterialTheme.colorScheme.error,contentColor=MaterialTheme.colorScheme.onError) else if(r>=4)ButtonDefaults.buttonColors() else ButtonDefaults.filledTonalButtonColors()){
@@ -182,6 +183,21 @@ private fun overs(balls:Int)="${balls/6}.${balls%6}"
     if(undoDialog)AlertDialog(onDismissRequest={undoDialog=false},title={Text("Undo confirmed delivery")},text={
         Column{Text("This requires a connection and records an auditable correction.");CompactField(undoReason,{undoReason=it},"Reason")}
     },confirmButton={Button(enabled=!s.busy && undoReason.isNotBlank() && undoReason.length<=500,onClick={vm.scoreCommand("events/undo",JSONObject().put("reason",undoReason));undoDialog=false}){Text("Undo")}},dismissButton={TextButton(onClick={undoDialog=false}){Text("Cancel")}})
+    val pendingLimit=limitBall
+    if(pendingLimit!=null && innings!=null && canBall){
+        val choices=innings.battingPlayers.filter{it !in innings.batting}.map{it.toString() to name(it)}.sortedBy{it.second}
+        var incoming by remember(pendingLimit){mutableStateOf("")}
+        AlertDialog(onDismissRequest={limitBall=null},title={Text("Retirement at "+innings.rules.retireAt+" runs")},
+            text={Column(verticalArrangement=Arrangement.spacedBy(10.dp)){
+                Text(name(innings.striker)+" reaches "+(innings.batting.getValue(innings.striker).runs+pendingLimit.runs)+". No wicket is charged. This batter can return later.")
+                Choice("Incoming batter",incoming,choices){incoming=it}
+            }},
+            confirmButton={Button(enabled=choices.any{it.first==incoming},onClick={
+                limitBall=null
+                vm.recordBall(pendingLimit.copy(nextBatter=UUID.fromString(incoming)))
+            }){Text("Record and retire")}},
+            dismissButton={TextButton(onClick={limitBall=null}){Text("Cancel")}})
+    }
     if(sixDialog && innings!=null && selected!=null && canBall){
         val last=innings.wickets+1>=innings.rules.wicketLimit() || innings.legalBalls+1>=innings.rules.overs*6
         val solo=!last && innings.rules.lastBatter && innings.wickets+1==innings.rules.teamSize-1
@@ -242,10 +258,13 @@ private fun overs(balls:Int)="${balls/6}.${balls%6}"
         how==Dismissal.ONE_TIP->s.rules.oneTip
         else->true
     }}
-    val delivery=Delivery(bowler,DeliveryType.valueOf(type),RunKind.valueOf(kind),runs.toInt(),boundary,
+    val draft=Delivery(bowler,DeliveryType.valueOf(type),RunKind.valueOf(kind),runs.toInt(),boundary,
         wicket.takeIf{it.isNotEmpty()}?.let{Dismissal.valueOf(it)},if(wicket.isEmpty())null else UUID.fromString(out),
         if(wicket.isEmpty() || next.isEmpty())null else UUID.fromString(next),
         if(fielding && fielder.isNotBlank())UUID.fromString(fielder) else null,running && crossed)
+    val retire=s.needsRetirement(draft)
+    val fresh=available.filter{UUID.fromString(it.first) !in s.batting}
+    val delivery=if(retire && fresh.any{it.first==next})draft.copy(nextBatter=UUID.fromString(next)) else draft
     val checked=runCatching{ScoringEngine.apply(s,delivery)}
     AlertDialog(onDismissRequest=dismiss,title={Text(if(offBall)"Record retirement" else "Record delivery")},text={
         LazyColumn(Modifier.heightIn(max=440.dp),verticalArrangement=Arrangement.spacedBy(6.dp)){
@@ -274,6 +293,10 @@ private fun overs(balls:Int)="${balls/6}.${balls%6}"
                     Choice(if(wicket=="STUMPED")"Wicketkeeper" else "Fielder",fielder,listOf("" to "Not recorded")+choices){fielder=it}
                 }
                 if(available.isNotEmpty())item{Choice("Incoming batter",next,listOf("" to "None")+available){next=it}}
+            }
+            if(retire)item{
+                Text("Run limit reached · "+label(s.striker)+" retires without a wicket.")
+                Choice("Incoming batter",next,fresh){next=it}
             }
             checked.getOrNull()?.let{after->item{
                 Text(if(after.complete)"Innings complete · ${after.runs}/${after.wickets}" else "Next on strike · "+label(after.striker),color=MaterialTheme.colorScheme.primary)

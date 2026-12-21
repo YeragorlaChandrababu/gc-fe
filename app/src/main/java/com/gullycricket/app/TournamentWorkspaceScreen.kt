@@ -117,7 +117,7 @@ private fun choices(rows:List<JSONObject>)=rows.map{it.getString("id") to it.opt
     var venue by androidx.compose.runtime.saveable.rememberSaveable(action){mutableStateOf("")};var start by androidx.compose.runtime.saveable.rememberSaveable(action){mutableStateOf("")};var end by androidx.compose.runtime.saveable.rememberSaveable(action){mutableStateOf("")}
     val from=runCatching{matchInstant(start)}.getOrNull();val to=runCatching{matchInstant(end)}.getOrNull()
     val valid=when(action){
-        "Create"->name.isNotBlank() && name.length<=120 && season.length<=80 && overs.toIntOrNull()?.let{it in 1..50}==true &&
+        "Create"->pitch.validLimits(format,overs,size) && name.isNotBlank() && name.length<=120 && season.length<=80 && overs.toIntOrNull()?.let{it in 1..50}==true &&
             size.toIntOrNull()?.let{it in (if(format in setOf("T20","ODI"))5 else 2)..11}==true &&
             win.toIntOrNull()?.let{it in 1..10}==true && tie.toIntOrNull()?.let{it in 0..(win.toIntOrNull()?:0)}==true
         "Register"->t.selectedTeam.isNotBlank() && t.squads.any{it.optString("id")==squad}
@@ -136,6 +136,7 @@ private fun choices(rows:List<JSONObject>)=rows.map{it.getString("id") to it.opt
                     if(format=="CUSTOM" || format==SHORT_PITCH)item{CompactField(overs,{overs=it},"Overs")}
                 if(format==SHORT_PITCH)item{PitchEditor(pitch)}
                     item{Choice("Team size",size,(2..11).map{it.toString() to it.toString()}){size=it}}
+                    item{LimitEditor(format,overs,size,pitch)}
                     item{Choice("Win points",win,(1..10).map{it.toString() to it.toString()}){win=it;if(tie.toInt()>it.toInt())tie=it}}
                     item{Choice("Tie points",tie,(0..win.toInt()).map{it.toString() to it.toString()}){tie=it}}
                 }

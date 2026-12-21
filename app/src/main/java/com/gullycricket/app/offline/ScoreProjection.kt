@@ -14,11 +14,11 @@ fun decodeInnings(o:JSONObject):InningsState {
     return InningsState(o.getInt("number"),o.uuid("battingTeam"),o.uuid("bowlingTeam"),o.ids("battingPlayers"),o.ids("bowlingPlayers"),
         Rules(r.getInt("overs"),r.getInt("teamSize"),r.getInt("maxBowlerOvers"),r.getBoolean("freeHitEnabled"),
             r.optBoolean("sixOut",false),r.optBoolean("wideRun",true),r.optBoolean("noBallRun",true),
-            r.optBoolean("lastBatter"),r.optBoolean("consecutiveOvers"),r.optBoolean("oneTip")),
+            r.optBoolean("lastBatter"),r.optBoolean("consecutiveOvers"),r.optBoolean("oneTip"),r.optInt("retireAt")),
         o.uuid("striker"),o.uuid("nonStriker"),if(o.isNull("target"))null else o.getInt("target"),
         o.getInt("runs"),o.getInt("wickets"),o.getInt("legalBalls"),o.getInt("wides"),o.getInt("noBalls"),o.getInt("byes"),o.getInt("legByes"),
         o.getBoolean("freeHit"),o.optionalUuid("currentBowler"),o.optionalUuid("previousBowler"),
-        batting.keys().asSequence().associate{key->val b=batting.getJSONObject(key);UUID.fromString(key) to Batting(b.getInt("runs"),b.getInt("balls"),b.getInt("fours"),b.getInt("sixes"),b.dismissal("dismissal"))},
+        batting.keys().asSequence().associate{key->val b=batting.getJSONObject(key);UUID.fromString(key) to Batting(b.getInt("runs"),b.getInt("balls"),b.getInt("fours"),b.getInt("sixes"),b.dismissal("dismissal"),b.optBoolean("retiredAtLimit"))},
         bowling.keys().asSequence().associate{key->val b=bowling.getJSONObject(key);UUID.fromString(key) to Bowling(b.getInt("balls"),b.getInt("runs"),b.getInt("wickets"),b.getInt("wides"),b.getInt("noBalls"))},
         o.getBoolean("complete"))
 }
