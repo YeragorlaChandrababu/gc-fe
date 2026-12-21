@@ -46,6 +46,13 @@ internal fun human(value:String)=value.replace('_',' ').lowercase().replaceFirst
     if(w.page==WorkspacePage.MATCHES){MatchManagementScreen(vm,s,scheduling);return}
     if(w.page==WorkspacePage.TOURNAMENTS){TournamentWorkspaceScreen(vm,s);return}
     var report by remember(w.org.id,w.page){mutableStateOf<Pair<String,String>?>(null)}
+    var successor by remember(w.org.id,w.page){mutableStateOf<Pair<String,String>?>(null)}
+    successor?.let{(member,label)->
+        AlertDialog(onDismissRequest={successor=null},title={Text("Transfer ownership?")},
+            text={Text("Make "+label+" the owner of "+w.org.name+"? You will become an admin. Only the new owner can transfer ownership back.")},
+            confirmButton={TextButton(enabled=!s.busy,onClick={successor=null;vm.transferClub(w.org.id,member)}){Text("Transfer ownership",color=MaterialTheme.colorScheme.error)}},
+            dismissButton={TextButton(onClick={successor=null}){Text("Cancel")}})
+    }
     var block by remember(w.org.id,w.page){mutableStateOf<String?>(null)}
     block?.let{sender->BlockInvitationsDialog({block=null},{block=null;vm.invitationBlock(sender,true)})}
     report?.let{(kind,id)->
@@ -172,7 +179,10 @@ internal fun human(value:String)=value.replace('_',' ').lowercase().replaceFirst
                         StatusTag(r.optString("role"))
                         val member=r.getString("user_id")
                         if(member!=s.account?.id)Options("Member options",!s.busy,buildList<Pair<String,()->Unit>>{
-                            if(w.org.role=="OWNER" && r.optString("role")!="OWNER")add("Change role" to {target=r;dialog="Change role"})
+                            if(w.org.role=="OWNER" && r.optString("role")!="OWNER"){
+                                add("Change role" to {target=r;dialog="Change role"})
+                                add("Transfer ownership" to {successor=member to (name+" (@"+r.optString("username")+")")})
+                            }
                             add("Report member" to {report="MEMBER" to member})
                             add("Block invitations" to {block=member})
                         })

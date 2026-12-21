@@ -137,7 +137,43 @@ class CricketViewModel(app:Application):AndroidViewModel(app) {
     private val loadedAt=mutableMapOf<String,Long>()
     private val clubCache=linkedMapOf<String,ClubPage>()
     private data class ClubPage(val workspace:Workspace,val matches:MatchWorkspace?,val events:TournamentWorkspace?,val time:Long)
+    val showCommunityRules=androidx.compose.runtime.mutableStateOf(false)
+    private var deferredContent:(suspend ()->Unit)?=null
+    private var contentOwner:String?=null
+    private var contentKey:String?=null
+    private fun termsKey(id:String)="community.v1."+origin+"."+id
+    private fun content(key:String?=null,action:suspend ()->Unit){
+        val state=mutable.value
+        val id=state.account?.id?:return
+        if(state.busy || state.restoring || showCommunityRules.value)return
+        if(prefs.getBoolean(termsKey(id),false)){execute(false,action,key);return}
+        cancelRefresh()
+        contentOwner=id
+        contentKey=key
+        deferredContent=action
+        showCommunityRules.value=true
+    }
+    fun dismissRules(){
+        deferredContent=null
+        contentOwner=null
+        contentKey=null
+        showCommunityRules.value=false
+    }
+    fun acceptRules(){
+        val id=contentOwner?:return
+        val action=deferredContent?:return
+        val key=contentKey
+        dismissRules()
+        if(mutable.value.account?.id!=id)return
+        execute(false,{
+            api.forAccount(id,"users/me/terms","POST",JSONObject().put("revision",1))
+            prefs.edit().putBoolean(termsKey(id),true).apply()
+            if(mutable.value.account?.id==id)action()
+        },key)
+    }
+
     private fun clearPrivate(){
+        dismissRules()
         reports.evictAll()
         previews.evictAll()
         recentStats.evictAll()
@@ -370,7 +406,7 @@ class CricketViewModel(app:Application):AndroidViewModel(app) {
         mutable.update{it.copy(detail=card)}
     }
     fun closeDetail(){cancelRefresh();mutable.update{it.copy(detail=null)}}
-    fun createOrganization(name:String,kind:String)=save("createOrganization"){
+    fun createOrganization(name:String,kind:String)=content("createOrganization") save@{
         api.authorized("organizations","POST",JSONObject().put("name",name.trim()).put("kind",kind))
         loadOrganizations()
         mutable.update{it.copy(message="Organization created.")}
@@ -380,7 +416,7 @@ class CricketViewModel(app:Application):AndroidViewModel(app) {
         prefs.edit().putString("theme",value).apply()
         mutable.update{it.copy(theme=value)}
     }
-    fun saveProfile(name:String,bio:String)=save("saveProfile"){
+    fun saveProfile(name:String,bio:String)=content("saveProfile") save@{
         api.authorized("users/me/profile","PUT",JSONObject().put("displayName",name.trim()).put("bio",bio).put("theme",mutable.value.theme))
         loadAccount();mutable.update{it.copy(message="Profile saved.")}
     }
@@ -460,7 +496,19 @@ class CricketViewModel(app:Application):AndroidViewModel(app) {
         val w=mutable.value.workspace?:return
         browse(workspacePath(w),manual=true){loadWorkspace(w,more)}
     }
-    fun workspaceWrite(action:String,body:JSONObject,id:String?=null)=run{
+    fun transferClub(org:String,member:String)=run{
+        val state=mutable.value
+        val id=state.account?.id?:return@run
+        val club=state.workspace?.org?:return@run
+        if(club.id!=org || club.role!="OWNER" || member==id)return@run
+        api.forAccount(id,"organizations/"+safeId(org)+"/transfer-owner","POST",JSONObject().put("userId",safeId(member)))
+        loadedAt.clear()
+        mutable.update{it.copy(organizations=it.organizations.map{o->if(o.id==org)o.copy(role="ADMIN") else o},
+            workspace=null,matchWorkspace=MatchWorkspace(),tournamentWorkspace=TournamentWorkspace(),
+            message="Ownership transferred. You are now a club admin.")}
+    }
+
+    fun workspaceWrite(action:String,body:JSONObject,id:String?=null)=content run@{
         val w=mutable.value.workspace?:return@run
         val base="organizations/"+safeId(w.org.id)
         val path=when(action){
@@ -688,7 +736,7 @@ class CricketViewModel(app:Application):AndroidViewModel(app) {
         squadJobs[home]=job
         job.start()
     }
-    fun scheduleMatch(body:JSONObject)=save("schedule"){
+    fun scheduleMatch(body:JSONObject)=content("schedule") save@{
         if(mutable.value.pendingTeams.isNotEmpty())return@save
         clubCache.clear()
         val w=mutable.value.workspace?:return@save
@@ -796,7 +844,7 @@ class CricketViewModel(app:Application):AndroidViewModel(app) {
         }
         mutable.update{it.copy(matchWorkspace=m.copy(lineupTeam=team,roster=eligible))}
     }
-    fun matchWrite(action:String,body:JSONObject=JSONObject(),id:String?=null,role:String?=null)=run{
+    fun matchWrite(action:String,body:JSONObject=JSONObject(),id:String?=null,role:String?=null)=content run@{
         clubCache.clear()
         val w=mutable.value.workspace?:return@run
         val m=mutable.value.matchWorkspace
@@ -1021,7 +1069,7 @@ class CricketViewModel(app:Application):AndroidViewModel(app) {
         val squads=jsonRows(api.authorized(orgBase(w)+"/teams/"+safeId(id)+"/squads"))
         mutable.update{it.copy(tournamentWorkspace=it.tournamentWorkspace.copy(selectedTeam=id,squads=squads))}
     }
-    fun tournamentWrite(action:String,body:JSONObject=JSONObject(),target:String?=null)=run{
+    fun tournamentWrite(action:String,body:JSONObject=JSONObject(),target:String?=null)=content run@{
         clubCache.clear()
         val w=mutable.value.workspace?:return@run
         val p=orgBase(w)+"/tournaments"
@@ -1150,7 +1198,7 @@ class CricketViewModel(app:Application):AndroidViewModel(app) {
         val w=mutable.value.workspace?:return@run
         fetchAwards(w.org.id,kind,id,w.org.role in setOf("OWNER","ADMIN"))
     }
-    fun saveAward(player:String,reason:String,revoke:String?=null)=run{
+    fun saveAward(player:String,reason:String,revoke:String?=null)=content run@{
         val a=mutable.value.awards?:return@run
         val base="organizations/"+safeId(a.org)
         val body=JSONObject().put("reason",reason.trim())
@@ -1229,7 +1277,7 @@ class CricketViewModel(app:Application):AndroidViewModel(app) {
         mutable.update{it.copy(photo=panel)}
         readPhoto(panel)
     }
-    fun uploadPhoto(uri:android.net.Uri)=run{
+    fun uploadPhoto(uri:android.net.Uri)=content run@{
         val p=mutable.value.photo?:return@run
         require(mutable.value.account?.id==p.account && p.canEdit)
         val input=kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO){

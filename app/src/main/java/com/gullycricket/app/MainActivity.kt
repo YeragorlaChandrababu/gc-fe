@@ -96,6 +96,7 @@ class MainActivity:ComponentActivity() {
 private enum class Tab(val label:String) { MATCHES("Matches"),TOURNAMENTS("Events"),CLUBS("Clubs"),ACCOUNT("Account") }
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable private fun CricketApp(vm:CricketViewModel,s:CricketState) {
+    if(vm.showCommunityRules.value && s.account!=null)CommunityDialog(vm::dismissRules,vm::acceptRules)
     var tab by rememberSaveable{mutableStateOf(Tab.MATCHES)}
     LaunchedEffect(s.matchWorkspace.recovered){if(s.matchWorkspace.recovered)tab=Tab.CLUBS}
     val accountPage=rememberSaveable(s.account?.id){mutableStateOf("Home")}

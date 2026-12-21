@@ -72,3 +72,9 @@ Track release readiness and test evidence in [PLAY_RELEASE.md](docs/PLAY_RELEASE
 - [x] Report members, directory records and photos. Block invitations from Members or Invitations.
 - [ ] Test on two devices with backend V14. Verify invite removal, unblock and repeat invite. Submit deletion only with a disposable account.
 - [ ] Operator erasure, public policy and web hosting, moderation follow-through and upload terms remain release gates.
+
+## Batch 23 · Club handoff and community rules
+
+- [x] Owners can transfer a club from Members. Confirmation identifies the successor and explains the loss of owner permissions.
+- [x] Test privacy notice and versioned consent before photo upload, club creation, profile edits, club record writes, scheduling, match and tournament management and awards.
+- [ ] Test with two devices and a disposable club. Confirm publisher contact and retention, cover all remaining content routes and older clients before Play release.

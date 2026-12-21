@@ -154,6 +154,9 @@ import androidx.compose.ui.unit.dp
             }
             "Privacy"->{
                 item{
+                    var policy by remember{mutableStateOf(false)}
+                    if(policy)CommunityDialog({policy=false},null)
+                    TextButton(onClick={policy=true}){Text("Privacy notice and community rules")}
                     Text("Blocked invitations",style=MaterialTheme.typography.titleMedium)
                     Text("Blocking stops invitations from a person across all clubs. Shared club records remain visible.")
                     if(s.extras.blockedSenders.isEmpty())Text("No blocked senders.",color=MaterialTheme.colorScheme.primary)
