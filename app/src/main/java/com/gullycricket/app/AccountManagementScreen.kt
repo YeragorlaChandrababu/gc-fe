@@ -34,6 +34,8 @@ import androidx.compose.ui.unit.dp
     var page by section
     var signOut by remember{mutableStateOf(false)}
     var revoke by remember{mutableStateOf<Pair<String,Boolean>?>(null)}
+    var blockSender by remember(a.id){mutableStateOf<String?>(null)}
+    blockSender?.let{sender->BlockInvitationsDialog({blockSender=null},{blockSender=null;vm.invitationBlock(sender,true)})}
     var decline by remember{mutableStateOf<String?>(null)}
     val owner=LocalLifecycleOwner.current.lifecycle
     LaunchedEffect(owner,a.id,page,s.restoring,s.busy,s.detail!=null){
@@ -100,7 +102,8 @@ import androidx.compose.ui.unit.dp
                         AccountLink("Notifications",Icons.Default.Notifications){page="Notifications"}
                         AccountLink("Devices",Icons.Default.Phone){page="Devices"}
                         AccountLink("Security activity",Icons.Default.List){page="Security activity"}
-                        AccountLink("Change password",Icons.Default.Lock){page="Change password"}
+                        AccountLink("Privacy and safety",Icons.Default.Lock){page="Privacy"}
+                AccountLink("Change password",Icons.Default.Lock){page="Change password"}
                     }
                 }
                 item{
@@ -149,6 +152,38 @@ import androidx.compose.ui.unit.dp
                 }
                 item{Button(onClick={vm.saveNotifications(preferences)},modifier=Modifier.fillMaxWidth(),enabled=!s.busy && preferences!=s.extras.preferences){if(s.saving=="saveNotifications")SmallProgress();Text("Save preferences")}}
             }
+            "Privacy"->{
+                item{
+                    Text("Blocked invitations",style=MaterialTheme.typography.titleMedium)
+                    Text("Blocking stops invitations from a person across all clubs. Shared club records remain visible.")
+                    if(s.extras.blockedSenders.isEmpty())Text("No blocked senders.",color=MaterialTheme.colorScheme.primary)
+                }
+                items(s.extras.blockedSenders,key={it.getString("id")}){person->
+                    Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically){
+                        Text(person.getString("display_name")+" @"+person.getString("username"),Modifier.weight(1f))
+                        TextButton(onClick={vm.invitationBlock(person.getString("id"),false)},enabled=!s.busy){Text("Unblock")}
+                    }
+                }
+                item{
+                    HorizontalDivider()
+                    Text("Delete account",Modifier.padding(top=16.dp),style=MaterialTheme.typography.titleMedium)
+                    Text("The server operator reviews requests to delete your account, profile and personal photos. You keep access during review. Sync scores on every device and arrange handover of clubs you own. Shared cricket records may remain after personal details are removed.")
+                    if(s.extras.deletionPending)Text("Deletion requested · Awaiting review",Modifier.padding(vertical=12.dp),color=MaterialTheme.colorScheme.primary)
+                    else {
+                        var confirming by remember(a.id){mutableStateOf(false)}
+                        OutlinedButton(onClick={confirming=true},enabled=!s.busy){Text("Request account deletion",color=MaterialTheme.colorScheme.error)}
+                        if(confirming){
+                            var password by remember{mutableStateOf("")}
+                            AlertDialog(onDismissRequest={confirming=false},title={Text("Request permanent deletion?")},
+                                text={Column{Text("Confirm with your current password.");PasswordInput("Password",password){password=it}}},
+                                confirmButton={TextButton(enabled=!s.busy && password.length in 1..128,onClick={
+                                    vm.requestDeletion(password);password="";confirming=false
+                                }){Text("Send request",color=MaterialTheme.colorScheme.error)}},
+                                dismissButton={TextButton(onClick={confirming=false}){Text("Cancel")}})
+                        }
+                    }
+                }
+            }
             "Change password"->item{PasswordForm(vm,s.busy,s.saving=="changePassword")}
             "Inbox"->{
                 if(s.extras.notifications.isEmpty() && !s.busy)item{
@@ -185,6 +220,7 @@ import androidx.compose.ui.unit.dp
             }
             "Invitations"->items(s.extras.invitations,key={it.getString("id")}){n->
                 ActivityRow(Icons.Default.Person,n.optString("organization_name"),human(n.optString("role"))){
+                    if(!n.isNull("invited_by"))TextButton(onClick={blockSender=n.getString("invited_by")},enabled=!s.busy){Text("Block")}
                     FilledTonalIconButton(onClick={vm.decideInvitation(n.getString("id"),true)},enabled=!s.busy){
                         Icon(Icons.Default.Check,"Accept invitation")
                     }
@@ -338,4 +374,11 @@ import androidx.compose.ui.unit.dp
                 style=MaterialTheme.typography.headlineSmall,maxLines=1)
         }
     }
+}
+
+@Composable internal fun BlockInvitationsDialog(close:()->Unit,confirm:()->Unit){
+    AlertDialog(onDismissRequest=close,title={Text("Block invitations?")},
+        text={Text("Decline all pending invitations from this sender and stop future ones across clubs. You can unblock in Account → Privacy and safety.")},
+        confirmButton={TextButton(onClick=confirm){Text("Block")}},
+        dismissButton={TextButton(onClick=close){Text("Cancel")}})
 }

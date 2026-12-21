@@ -65,3 +65,10 @@ Track release readiness and test evidence in [PLAY_RELEASE.md](docs/PLAY_RELEASE
 - [x] Retire either batter between balls and select a retired-hurt player as an incoming batter without losing figures.
 - [x] Short pitch switches for last batter, one-tip catches and consecutive overs, including offline replay.
 - [ ] Two-device field test of custom rules. Automatic retirement and user-selected bowling caps remain future work.
+
+## Batch 22 · Privacy and safety
+
+- [x] Request account deletion with password confirmation and a local pending-score guard. Show pending review and unblock senders under Account → Privacy and safety.
+- [x] Report members, directory records and photos. Block invitations from Members or Invitations.
+- [ ] Test on two devices with backend V14. Verify invite removal, unblock and repeat invite. Submit deletion only with a disposable account.
+- [ ] Operator erasure, public policy and web hosting, moderation follow-through and upload terms remain release gates.

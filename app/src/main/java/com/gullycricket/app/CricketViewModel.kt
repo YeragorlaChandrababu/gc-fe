@@ -250,6 +250,34 @@ class CricketViewModel(app:Application):AndroidViewModel(app) {
         api.authAction("reset-password",JSONObject().put("token",token.trim()).put("password",password))
         mutable.update{it.copy(message="Password reset. Sign in again.")}
     }
+    fun requestDeletion(password:String)=run {
+        val account=mutable.value.account?:return@run
+        if(scoring.hasPending(account.id))throw JournalConflict("Sync pending scores before requesting deletion.")
+        api.forAccount(account.id,"users/me/deletion","POST",JSONObject().put("password",password).put("confirm",true))
+        mutable.update{it.copy(extras=it.extras.copy(deletionPending=true),message="Deletion requested. Awaiting operator review.")}
+    }
+
+    fun invitationBlock(sender:String,block:Boolean)=run {
+        val account=mutable.value.account?:return@run
+        val id=safeId(sender)
+        if(block)api.forAccount(account.id,"users/me/blocks","POST",JSONObject().put("sender",id))
+        else api.forAccount(account.id,"users/me/blocks/"+id,"DELETE")
+        loadedAt.remove("Privacy")
+        mutable.update{state->
+            val e=state.extras
+            state.copy(extras=if(block)e.copy(invitations=e.invitations.filterNot{it.optString("invited_by")==id},loadedPages=e.loadedPages-"Privacy")
+                else e.copy(blockedSenders=e.blockedSenders.filterNot{it.optString("id")==id}),
+                message=if(block)"Invitations blocked across all clubs." else "Invitations allowed again.")
+        }
+    }
+
+    fun reportClubRecord(org:String,kind:String,target:String,reason:String)=run {
+        val account=mutable.value.account?:return@run
+        api.forAccount(account.id,"users/me/reports","POST",JSONObject().put("organization",safeId(org))
+            .put("kind",kind).put("target",safeId(target)).put("reason",reason))
+        mutable.update{it.copy(message="Report sent for review.")}
+    }
+
     fun logout()=run {
         val account=mutable.value.account
         val pending=if(account!=null)scoring.hasPending(account.id) else false
@@ -504,6 +532,11 @@ class CricketViewModel(app:Application):AndroidViewModel(app) {
                 val invites=jsonRows(api.authorized("organization-invitations?limit=50"))
                 mutable.update{it.copy(extras=it.extras.copy(unread=unread,invitations=invites))}
                 loadedAt["Invitations"]=System.currentTimeMillis()
+            }
+            "Privacy"->{
+                val response=JSONObject(api.authorized("users/me/privacy"))
+                val blocked=jsonRows(response.getJSONArray("blocks").toString())
+                mutable.update{it.copy(extras=it.extras.copy(deletionPending=response.getBoolean("pending"),blockedSenders=blocked))}
             }
             "Inbox"->accountPage(page,e.inboxOffset)
             "Following"->accountPage(page,e.followingOffset)

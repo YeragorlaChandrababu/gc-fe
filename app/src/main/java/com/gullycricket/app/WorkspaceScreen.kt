@@ -45,6 +45,18 @@ internal fun human(value:String)=value.replace('_',' ').lowercase().replaceFirst
     val w=s.workspace?:return
     if(w.page==WorkspacePage.MATCHES){MatchManagementScreen(vm,s,scheduling);return}
     if(w.page==WorkspacePage.TOURNAMENTS){TournamentWorkspaceScreen(vm,s);return}
+    var report by remember(w.org.id,w.page){mutableStateOf<Pair<String,String>?>(null)}
+    var block by remember(w.org.id,w.page){mutableStateOf<String?>(null)}
+    block?.let{sender->BlockInvitationsDialog({block=null},{block=null;vm.invitationBlock(sender,true)})}
+    report?.let{(kind,id)->
+        AlertDialog(onDismissRequest={report=null},title={Text("Report "+kind.lowercase())},
+            text={Column(Modifier.verticalScroll(rememberScrollState())){
+                Text("Choose a reason to send this record to the server operator for review.")
+                listOf("PHOTO" to "Inappropriate photo","ABUSE" to "Abuse or harassment","PRIVACY" to "Personal information","SPAM" to "Spam","OTHER" to "Other concern").forEach{(reason,label)->
+                    TextButton(onClick={report=null;vm.reportClubRecord(w.org.id,kind,id,reason)},enabled=!s.busy){Text(label)}
+                }
+            }},confirmButton={TextButton(onClick={report=null}){Text("Cancel")}})
+    }
     val admin=w.org.role in setOf("OWNER","ADMIN")
     var filter by remember(w.org.id,w.page){mutableStateOf("")}
     val field=when(w.page){
@@ -153,12 +165,17 @@ internal fun human(value:String)=value.replace('_',' ').lowercase().replaceFirst
                         if(admin)add("Edit "+type.lowercase() to {target=r;dialog="Edit "+type.lowercase()})
                         if(type!="VENUE")add("Statistics" to {vm.openInsights(type,id,name)})
                         add("Photo" to {vm.openPhoto(type,id,name)})
+                        add("Report "+type.lowercase()+" or photo" to {report=type to id})
                         if(type=="PLAYER" && !r.optBoolean("claimed") && !r.optBoolean("account_linked") && r.isNull("pending_claim"))add("Claim profile" to {target=r;dialog="Claim player"})
                     })
                     if(w.page==WorkspacePage.MEMBERS){
                         StatusTag(r.optString("role"))
-                        if(w.org.role=="OWNER" && r.optString("role")!="OWNER")
-                            Options("Member options",!s.busy,listOf("Change role" to {target=r;dialog="Change role"}))
+                        val member=r.getString("user_id")
+                        if(member!=s.account?.id)Options("Member options",!s.busy,buildList<Pair<String,()->Unit>>{
+                            if(w.org.role=="OWNER" && r.optString("role")!="OWNER")add("Change role" to {target=r;dialog="Change role"})
+                            add("Report member" to {report="MEMBER" to member})
+                            add("Block invitations" to {block=member})
+                        })
                     }
                     if(w.page==WorkspacePage.CLAIMS)StatusTag(r.optString("status"))
                     if(w.page==WorkspacePage.STAFF && admin)TextButton(onClick={target=r;dialog="Revoke team role"},enabled=!s.busy){Text("Revoke")}
