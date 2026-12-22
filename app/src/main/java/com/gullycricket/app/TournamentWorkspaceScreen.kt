@@ -105,9 +105,9 @@ private fun choices(rows:List<JSONObject>)=rows.map{it.getString("id") to it.opt
             }
         }
     }
-    action?.let{TournamentDialog(it,t,target,s.busy,vm){action=null;target=null}}
+    action?.let{TournamentDialog(it,t,target,s.busy,vm,s.drafts){action=null;target=null}}
 }
-@Composable private fun TournamentDialog(action:String,t:TournamentWorkspace,target:JSONObject?,busy:Boolean,vm:CricketViewModel,dismiss:()->Unit){
+@Composable private fun TournamentDialog(action:String,t:TournamentWorkspace,target:JSONObject?,busy:Boolean,vm:CricketViewModel,drafts:List<ClubDraft>,dismiss:()->Unit){
     var name by androidx.compose.runtime.saveable.rememberSaveable(action){mutableStateOf("")};var season by androidx.compose.runtime.saveable.rememberSaveable(action){mutableStateOf("")}
     var type by androidx.compose.runtime.saveable.rememberSaveable(action){mutableStateOf("ROUND_ROBIN")};var format by androidx.compose.runtime.saveable.rememberSaveable(action){mutableStateOf("T20")}
     val pitch=rememberPitchOptions()
@@ -120,7 +120,7 @@ private fun choices(rows:List<JSONObject>)=rows.map{it.getString("id") to it.opt
         "Create"->pitch.validLimits(format,overs,size) && name.isNotBlank() && name.length<=120 && season.length<=80 && overs.toIntOrNull()?.let{it in 1..50}==true &&
             size.toIntOrNull()?.let{it in (if(format in setOf("T20","ODI"))5 else 2)..11}==true &&
             win.toIntOrNull()?.let{it in 1..10}==true && tie.toIntOrNull()?.let{it in 0..(win.toIntOrNull()?:0)}==true
-        "Register"->t.selectedTeam.isNotBlank() && t.squads.any{it.optString("id")==squad}
+        "Register"->drafts.none{it.kind=="entry" && it.target==t.detail?.optString("id") && it.team==t.selectedTeam} && t.selectedTeam.isNotBlank() && t.squads.any{it.optString("id")==squad}
         "Schedule"->target!=null && venue.isNotEmpty() && from!=null && to!=null && to.isAfter(from) && java.time.Duration.between(from,to)<=java.time.Duration.ofDays(1)
         "Approve","Reject"->target!=null
         else->true

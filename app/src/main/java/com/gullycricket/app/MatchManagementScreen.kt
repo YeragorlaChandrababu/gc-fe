@@ -123,6 +123,7 @@ private fun teamName(m:MatchWorkspace,id:String)=m.teams.firstOrNull{it.optStrin
     val account=s.account?.id
     val org=s.workspace?.org?.id
     val match=d.getString("id")
+    val drafts=s.drafts.filter{it.kind=="lineup" && it.target==match}
     val reportTab=androidx.compose.runtime.saveable.rememberSaveable(match){mutableStateOf("Scorecard")}
     val reportInning=androidx.compose.runtime.saveable.rememberSaveable(match){mutableStateOf(0)}
     val reportFilter=androidx.compose.runtime.saveable.rememberSaveable(match){mutableStateOf("All")}
@@ -170,12 +171,13 @@ private fun teamName(m:MatchWorkspace,id:String)=m.teams.firstOrNull{it.optStrin
         val readySides=teams.count{(id,_)->m.lineups.count{it.optString("team_id")==id && it.optString("selection")=="PLAYING"}==d.getInt("team_size")}
         val hasScorer=m.officials.any{it.optString("role")=="SCORER"}
         if(status=="SCHEDULED")item{
+            if(drafts.isNotEmpty())Text("Resolve saved lineups before marking ready.",color=MaterialTheme.colorScheme.tertiary)
             Text("$readySides of 2 lineups ready · "+if(hasScorer)"Scorer assigned" else "Assign a scorer",style=MaterialTheme.typography.labelLarge,color=MaterialTheme.colorScheme.primary)
         }
         if(scorer && status in setOf("TOSS_COMPLETED","IN_PROGRESS","INNINGS_BREAK","AWAITING_RESULT_APPROVAL"))item{Button(onClick=vm::enterScoring,enabled=!s.busy){Text("Open scoring")}}
         if(approver && m.scorecard?.optString("status")=="AWAITING_RESULT_APPROVAL")item{Button(onClick={action="Approve result"},enabled=!s.busy){Text("Approve result")}}
         if(status=="SCHEDULED" && d.optInt("team_size") !in teamSizes(d.optString("format")))item{Text("This format requires at least 5 players per side. Cancel and reschedule with Custom or Short pitch.",color=MaterialTheme.colorScheme.error)}
-        else if(admin && status=="SCHEDULED")item{Button(onClick={action="Mark ready"},enabled=!s.busy && readySides==2 && hasScorer){Text("Mark ready")}}
+        else if(admin && status=="SCHEDULED")item{Button(onClick={action="Mark ready"},enabled=!s.busy && readySides==2 && hasScorer && drafts.isEmpty()){Text("Mark ready")}}
         if((admin || isUmpire) && status=="READY")item{Button(onClick={action="Record toss"},enabled=!s.busy){Text("Record toss")}}
 
         val innings=m.scorecard?.optJSONArray("innings")
@@ -204,10 +206,15 @@ private fun teamName(m:MatchWorkspace,id:String)=m.teams.firstOrNull{it.optStrin
         }
         item{HorizontalDivider();Heading("Lineups",emblem=R.drawable.gc_club)}
         teams.forEach{(id,name)->
-            val side=m.lineups.filter{it.optString("team_id")==id}
+            val draft=drafts.firstOrNull{it.team==id}
+            val side=draft?.takeIf{it.problem.isBlank() && status=="SCHEDULED"}?.preview?:m.lineups.filter{it.optString("team_id")==id}
+            if(draft!=null)item{
+                Text(if(draft.problem.isBlank())"Saved lineup · Waiting to sync" else "Lineup rejected · Showing last confirmed selection",
+                    style=MaterialTheme.typography.labelLarge,color=MaterialTheme.colorScheme.tertiary)
+            }
             val starters=side.count{it.optString("selection")=="PLAYING"}
             item{HorizontalDivider();Row(verticalAlignment=Alignment.CenterVertically){Column(Modifier.weight(1f)){Text(name,style=MaterialTheme.typography.titleMedium);Text("$starters playing · ${side.size-starters} substitutes",style=MaterialTheme.typography.labelMedium)}
-                if(status=="SCHEDULED")TextButton(onClick={vm.editLineup(id)},enabled=!s.busy){Text("Edit lineup")}}}
+                if(status=="SCHEDULED")TextButton(onClick={vm.editLineup(id)},enabled=!s.busy && draft==null){Text("Edit lineup")}}}
             if(side.isNotEmpty())item{var show by remember(id){mutableStateOf(false)}
                 TextButton(onClick={show=!show}){Text(if(show)"Hide lineup" else "View lineup")}
                 if(show)side.forEach{p->

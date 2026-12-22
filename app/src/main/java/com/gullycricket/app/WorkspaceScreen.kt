@@ -131,6 +131,7 @@ internal fun human(value:String)=value.replace('_',' ').lowercase().replaceFirst
         items(visibleRows.filter{row->(filter.isEmpty() || row.optString(field.orEmpty())==filter) && listOf("display_name","name","address","player_name","claimant_name","claimant_username","username","jersey_number").any{row.optString(it).contains(search.trim(),true)}}){r->
             val type=when(w.page){WorkspacePage.PLAYERS->"PLAYER";WorkspacePage.TEAMS->"TEAM";WorkspacePage.VENUES->"VENUE";else->""}
             val id=r.optString("id")
+            val claimDraft=s.drafts.firstOrNull{it.target==id && ((it.kind=="claim" && type=="PLAYER") || (it.kind=="withdraw" && w.page==WorkspacePage.CLAIMS))}
             val name=if(w.page==WorkspacePage.STAFF)w.choices.firstOrNull{it.optString("user_id")==r.optString("user_id")}?.optString("display_name")?:"Member"
                 else if(w.page==WorkspacePage.CLAIMS)r.optString("player_name","Player "+r.optString("player_id").take(8))
                 else r.optString("display_name",r.optString("name","Member"))
@@ -143,6 +144,7 @@ internal fun human(value:String)=value.replace('_',' ').lowercase().replaceFirst
                         Text(name,Modifier.clickable(enabled=(type=="PLAYER" || roster || w.page==WorkspacePage.SQUAD_PLAYERS) && !r.optBoolean("localPending") && profileId.isNotBlank()){
                             vm.openInsights("PLAYER",profileId,name)
                         },style=MaterialTheme.typography.titleMedium)
+                        if(claimDraft!=null)Text(if(claimDraft.problem.isNotBlank())"Check saved changes" else if(claimDraft.kind=="claim")"Claim waiting to sync" else "Withdrawal waiting to sync",style=MaterialTheme.typography.labelSmall,color=MaterialTheme.colorScheme.tertiary)
                         if(r.optBoolean("localPending"))Text("Saved on device · Pending sync",color=MaterialTheme.colorScheme.tertiary,style=MaterialTheme.typography.labelSmall)
                         val info=when(w.page){
                             WorkspacePage.PLAYERS->listOf(human(r.optString("playing_role")),if(r.optBoolean("mine"))"Your profile" else if(r.optBoolean("claimed"))"Claimed" else if(!r.isNull("pending_claim"))"Claim pending" else "Unclaimed").joinToString(" · ")
@@ -177,7 +179,7 @@ internal fun human(value:String)=value.replace('_',' ').lowercase().replaceFirst
                         if(type!="VENUE")add("Statistics" to {vm.openInsights(type,id,name)})
                         add("Photo" to {vm.openPhoto(type,id,name)})
                         add("Report "+type.lowercase()+" or photo" to {report=type to id})
-                        if(type=="PLAYER" && !r.optBoolean("claimed") && !r.optBoolean("account_linked") && r.isNull("pending_claim"))add("Claim profile" to {target=r;dialog="Claim player"})
+                        if(type=="PLAYER" && claimDraft==null && !r.optBoolean("claimed") && !r.optBoolean("account_linked") && r.isNull("pending_claim"))add("Claim profile" to {target=r;dialog="Claim player"})
                     })
                     if(w.page==WorkspacePage.MEMBERS){
                         StatusTag(r.optString("role"))
@@ -220,7 +222,7 @@ internal fun human(value:String)=value.replace('_',' ').lowercase().replaceFirst
                     TextButton(onClick={vm.workspaceTeam(id,name,WorkspacePage.SQUADS)},enabled=!s.busy){Text("Squads")}
                 }
                 if(w.page==WorkspacePage.CLAIMS && r.optString("status")=="PENDING" && r.optString("claimant_id")==s.account?.id)Actions{
-                    TextButton(onClick={target=r;dialog="Withdraw claim"},enabled=!s.busy){Text("Withdraw claim")}
+                    TextButton(onClick={target=r;dialog="Withdraw claim"},enabled=!s.busy && claimDraft==null){Text("Withdraw claim")}
                 }
                 if(w.page==WorkspacePage.CLAIMS && admin && r.optString("status")=="PENDING" && r.optString("claimant_id")!=s.account?.id)Actions{
                     TextButton(onClick={target=r;dialog="Reject claim"},enabled=!s.busy){Text("Reject")}

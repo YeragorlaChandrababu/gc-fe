@@ -97,3 +97,7 @@ Track release readiness and test evidence in [PLAY_RELEASE.md](docs/PLAY_RELEASE
 - [x] Avoid terms prompts for routine edits. Record consent during registration and check it before photo uploads.
 - [x] Keep same-revision scores, merge reports into match details, add captain labels, player figures and per-ball over chips.
 - [ ] Security and destructive actions, claims, roster removals, lineup changes, media and tournament progression still require live authorization. Exercise offline replay against the deployed server on two devices.
+
+## Batch 27 · Offline team submissions
+
+Open a scheduled match online to cache eligible players before travelling. Lineup changes, profile claims, withdrawal of submitted claims and tournament entries can be queued for a server advertising clubChangeVersion 2. Pending lineups include captain, vice-captain and substitutes. Resolve conflicts in saved changes before marking ready. Approval decisions, tournament progression and media transfers still require connectivity.

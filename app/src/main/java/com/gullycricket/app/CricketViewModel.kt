@@ -100,6 +100,7 @@ class CricketViewModel(app:Application):AndroidViewModel(app) {
     private val clubStore by lazy{ClubStore(getApplication<Application>(),api,origin)}
     private var lastFallback=0L
     private var supportsChanges=false
+    private var changeVersion=1
     private var syncingClubs=false
     private var lastClubRetry=0L
     private suspend fun clubRead(path:String,force:Boolean=false):String{
@@ -115,11 +116,11 @@ class CricketViewModel(app:Application):AndroidViewModel(app) {
         val queue=clubStore.pending(id)
         mutable.update{if(it.account?.id==id)it.copy(drafts=queue) else it}
     }
-    private suspend fun submitClub(w:Workspace,kind:String,body:JSONObject,target:String?=null):String?{
+    private suspend fun submitClub(w:Workspace,kind:String,body:JSONObject,target:String?=null,match:MatchWorkspace?=null,title:String?=null):String?{
         val account=mutable.value.account?.id?:throw AccountChanged()
-        val key=clubStore.enqueue(account,w,kind,body,target)
+        val key=clubStore.enqueue(account,w,kind,body,target,match,title)
         updateDrafts(account)
-        val result=if(connected() && supportsChanges)clubStore.flush(account)[key] else null
+        val result=if(connected() && supportsChanges)clubStore.flush(account,changeVersion)[key] else null
         updateDrafts(account)
         clubCache.clear()
         recentStats.evictAll()
@@ -139,7 +140,7 @@ class CricketViewModel(app:Application):AndroidViewModel(app) {
             try{
                 if(discard!=null)clubStore.discardRejected(id,discard)
                 if(connected() && supportsChanges){
-                    val saved=clubStore.flush(id)
+                    val saved=clubStore.flush(id,changeVersion)
                     if(saved.isNotEmpty() && mutable.value.account?.id==id){
                         mutable.update{it.copy(message="Club changes synced · "+saved.size)}
                         clubCache.clear()
@@ -148,8 +149,20 @@ class CricketViewModel(app:Application):AndroidViewModel(app) {
                 }
                 updateDrafts(id)
                 val now=mutable.value
-                if(now.account?.id==id && now.workspace!=null && now.matchWorkspace.detail==null && now.tournamentWorkspace.detail==null && !now.busy && !now.refreshing)
-                    browse(workspacePath(now.workspace),quiet=true){loadWorkspace(now.workspace)}
+                val w=now.workspace
+                val match=now.matchWorkspace
+                val tournament=now.tournamentWorkspace.detail
+                if(now.account?.id==id && w!=null && !now.busy && !now.refreshing){
+                    clubCache.clear()
+                    when{
+                        match.detail!=null && !match.scoringOpen && !match.recovered && match.lineupTeam==null &&
+                            state.drafts.any{it.kind=="lineup" && it.target==match.detail.optString("id")} ->
+                            browse("lineup-sync",quiet=true){loadMatchDetail(w,match.detail.getString("id"))}
+                        tournament!=null && state.drafts.any{it.kind=="entry" && it.target==tournament.optString("id")} ->
+                            browse("entry-sync",quiet=true){loadTournament(w,tournament.getString("id"))}
+                        match.detail==null && tournament==null ->browse(workspacePath(w),quiet=true){loadWorkspace(w)}
+                    }
+                }
             }catch(e:CancellationException){throw e}
             catch(e:Exception){Diagnostics.failure(Area.ACTION,e)}
             finally{syncingClubs=false}
@@ -304,6 +317,7 @@ class CricketViewModel(app:Application):AndroidViewModel(app) {
         val changed=mutable.value.account?.id!=a.id
         if(changed)clearPrivate()
         supportsChanges=o.optBoolean("clubChanges")
+        changeVersion=o.optInt("clubChangeVersion",1)
         if(o.optInt("termsRevision")>=1)prefs.edit().putBoolean(termsKey(a.id),true).apply()
         prefs.edit().putString("theme",a.theme).apply()
         mutable.update{it.copy(account=a,theme=a.theme,offlineIdentity=offline,drafts=if(changed)emptyList() else it.drafts)}
@@ -445,7 +459,7 @@ class CricketViewModel(app:Application):AndroidViewModel(app) {
     fun visible(tab:String){
         val s=mutable.value
         if(s.drafts.any{it.problem.isEmpty()} && connected() && System.currentTimeMillis()-lastClubRetry>30000L){
-            if(supportsChanges)syncClubs()
+            if(supportsChanges && (changeVersion>=2 || s.drafts.none{it.kind in expandedChanges}))syncClubs()
             else if(!s.busy && !s.refreshing && !s.restoring){
                 lastClubRetry=System.currentTimeMillis()
                 browse("clubs",quiet=true){loadAccount();loadOrganizations()}
@@ -675,6 +689,16 @@ class CricketViewModel(app:Application):AndroidViewModel(app) {
             "withdraw"->base+"/player-claims/"+safeId(requireNotNull(id))
             "jersey","edit","remove"->workspacePath(w)+"/"+safeId(requireNotNull(id))
             else->workspacePath(w)
+        }
+        if(action in setOf("claim","withdraw") && (changeVersion>=2 || !connected())){
+            val row=w.rows.firstOrNull{it.optString("id")==id}?:throw JournalConflict("Refresh the player or claim before submitting.")
+            val label=if(action=="claim")"Claim · "+row.optString("display_name") else "Withdraw · "+row.optString("player_name")
+            val result=submitClub(w,action,body,requireNotNull(id),title=label)
+            if(result!=null){
+                loadWorkspace(w)
+                mutable.update{it.copy(message=if(action=="claim")"Claim sent for review." else "Claim withdrawn.")}
+            }
+            return@run
         }
         val directory=w.page in setOf(WorkspacePage.PLAYERS,WorkspacePage.TEAMS,WorkspacePage.VENUES)
         if((supportsChanges || !connected()) && ((directory && action in setOf("create","edit")) ||
@@ -924,6 +948,24 @@ class CricketViewModel(app:Application):AndroidViewModel(app) {
             state.copy(matchWorkspace=old.copy(detail=if(newer)old.detail else detail,lineups=lineups,officials=officials,
                 scorecard=if(newer)old.scorecard else card,lineupTeam=null,roster=emptyList(),report=if(newer)old.report else report))
         }
+        warmLineups(w,detail)
+    }
+    private fun warmLineups(w:Workspace,detail:JSONObject){
+        if(!connected() || detail.optString("status")!="SCHEDULED")return
+        val account=mutable.value.account?.id?:return
+        viewModelScope.launch{
+            delay(800)
+            for(side in listOf("home","away")){
+                val state=mutable.value
+                if(state.account?.id!=account || state.matchWorkspace.detail?.optString("id")!=detail.optString("id") || !connected())return@launch
+                val base=orgBase(w)+"/teams/"+safeId(detail.getString(side+"_team_id"))
+                try{
+                    allRows(base+"/roster")
+                    if(!detail.isNull(side+"_squad_id"))clubRead(base+"/squads/"+safeId(detail.getString(side+"_squad_id"))+"/players")
+                }catch(e:CancellationException){throw e}
+                catch(e:Exception){Diagnostics.failure(Area.REFRESH,e)}
+            }
+        }
     }
     fun openMemberMatch(org:String,id:String,showClub:()->Unit)=run{
         val account=mutable.value.account?.id?:return@run
@@ -1009,7 +1051,9 @@ class CricketViewModel(app:Application):AndroidViewModel(app) {
         val d=m.detail?:return@run
         val squad=if(team==d.getString("home_team_id"))"home_squad_id" else "away_squad_id"
         val base=orgBase(w)+"/teams/"+safeId(team)
-        val opposition=m.lineups.filter{it.optString("team_id")!=team}.map{it.optString("player_id")}.toSet()
+        val pending=mutable.value.drafts.filter{it.kind=="lineup" && it.target==d.optString("id") && it.problem.isBlank()}
+        val selected=m.lineups.filter{row->pending.none{it.team==row.optString("team_id")}}+pending.flatMap{it.preview}
+        val opposition=selected.filter{it.optString("team_id")!=team}.map{it.optString("player_id")}.toSet()
         val active=allRows(base+"/roster").filter{it.isNull("left_at") && it.optString("player_id") !in opposition}
         val eligible=if(d.isNull(squad))active else {
             val ids=jsonRows(clubRead(base+"/squads/"+safeId(d.getString(squad))+"/players")).map{it.getString("id")}.toSet()
@@ -1022,6 +1066,19 @@ class CricketViewModel(app:Application):AndroidViewModel(app) {
         val w=mutable.value.workspace?:return@run
         val m=mutable.value.matchWorkspace
         val matchId=m.detail?.getString("id")?:return@run
+        if(action=="ready" && mutable.value.drafts.any{it.kind=="lineup" && it.target==matchId})
+            throw JournalConflict("Resolve the saved lineups before marking this match ready.")
+        if(action=="lineup" && (changeVersion>=2 || !connected())){
+            val team=m.teams.firstOrNull{it.optString("id")==m.lineupTeam}?.optString("name")?:"Team"
+            val result=submitClub(w,"lineup",body,matchId,m,"Lineup · "+team+" · "+matchId.take(8))
+            if(result==null){
+                mutable.update{it.copy(matchWorkspace=it.matchWorkspace.copy(lineupTeam=null,roster=emptyList()))}
+            }else{
+                loadMatchDetail(w,matchId)
+                mutable.update{it.copy(message="Lineup saved.")}
+            }
+            return@run
+        }
         val path=orgBase(w)+"/matches/"+safeId(matchId)+when(action){
             "lineup"->"/lineups/"+safeId(requireNotNull(m.lineupTeam))
             "removeOfficial"->"/officials/"+safeId(requireNotNull(id))+"/"+requireNotNull(role).also{require(it in setOf("SCORER","UMPIRE","REFEREE","COMMENTATOR"))}
@@ -1256,6 +1313,15 @@ class CricketViewModel(app:Application):AndroidViewModel(app) {
             loadTournamentList(w);loadTournament(w,id)
         }else{
             val id=mutable.value.tournamentWorkspace.detail?.getString("id")?:return@run
+            if(action=="entries" && (changeVersion>=2 || !connected())){
+                val t=mutable.value.tournamentWorkspace
+                val name=t.teams.firstOrNull{it.optString("id")==body.optString("teamId")}?.optString("name")?:"Team"
+                if(submitClub(w,"entry",body,id,title=name+" · "+t.detail?.optString("name"))!=null){
+                    loadTournament(w,id)
+                    mutable.update{it.copy(message="Team submitted for review.")}
+                }
+                return@run
+            }
             val suffix=when(action){
                 "review"->"entries/"+safeId(requireNotNull(target))+"/review"
                 "schedule"->"fixtures/"+safeId(requireNotNull(target))+"/schedule"

@@ -373,6 +373,14 @@ internal fun MatchWorkspace.playerLabels()=lineups.associate{row->
                 HorizontalDivider()
                 Text(row.club+" · "+human(row.kind),style=MaterialTheme.typography.labelMedium)
                 Text(row.title)
+                if(row.preview.isNotEmpty())Text(row.preview.joinToString(", "){player->
+                    player.optString("display_name")+when{
+                        player.optBoolean("captain")->" (C)"
+                        player.optBoolean("vice_captain")->" (VC)"
+                        player.optString("selection")=="SUBSTITUTE"->" (sub)"
+                        else->""
+                    }
+                },style=MaterialTheme.typography.bodySmall)
                 if(row.problem.isNotEmpty()){
                     Text(row.problem,color=MaterialTheme.colorScheme.error)
                     TextButton(onClick={if(discard==row.id){vm.syncClubs(row.id);discard=null}else discard=row.id}){

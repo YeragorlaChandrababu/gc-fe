@@ -4,6 +4,7 @@ import android.content.Context
 import android.database.sqlite.SQLiteDatabase
 import android.database.sqlite.SQLiteOpenHelper
 import com.gullycricket.app.data.*
+import com.gullycricket.app.offline.JournalConflict
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.sync.Mutex
@@ -12,7 +13,7 @@ import org.json.JSONObject
 import java.io.IOException
 import java.util.UUID
 
-data class ClubDraft(val id:String,val club:String,val kind:String,val title:String,val problem:String="")
+data class ClubDraft(val id:String,val club:String,val kind:String,val title:String,val problem:String="",val target:String="",val team:String="",val preview:List<JSONObject> = emptyList())
 class MissingClubPage:IOException()
 
 // Private database, excluded from Android backups. Never share pages or receipts between origins or accounts.
@@ -95,23 +96,53 @@ internal class ClubStore(context:Context,private val api:ApiClient,private val o
     }
 
     suspend fun pending(account:String)=withContext(Dispatchers.IO){
-        readableDatabase.rawQuery("SELECT id,club,kind,title,problem FROM changes WHERE owner=? ORDER BY rowid",arrayOf(owner(account))).use{
-            buildList{while(it.moveToNext())add(ClubDraft(it.getString(0),it.getString(1),it.getString(2),it.getString(3),it.getString(4)))}
+        readableDatabase.rawQuery("SELECT id,club,kind,title,problem,body FROM changes WHERE owner=? ORDER BY rowid",arrayOf(owner(account))).use{
+            buildList{
+                while(it.moveToNext()){
+                    val payload=JSONObject(it.getString(5))
+                    add(ClubDraft(it.getString(0),it.getString(1),it.getString(2),it.getString(3),it.getString(4),
+                        payload.optString("target"),payload.optString("team"),payload.reportRows("_preview")))
+                }
+            }
         }
     }
 
-    suspend fun enqueue(account:String,w:Workspace,kind:String,body:JSONObject,id:String?):String=withContext(Dispatchers.IO){
+    suspend fun enqueue(account:String,w:Workspace,kind:String,body:JSONObject,id:String?,match:MatchWorkspace?=null,title:String?=null):String=withContext(Dispatchers.IO){
         val key=UUID.randomUUID().toString()
         val command=JSONObject().put("commandId",key).put("kind",kind).put("body",body)
         if(kind=="roster" || kind=="squads")command.put("team",requireNotNull(w.teamId))
-        if(id!=null){
+        if(kind in expandedChanges){
+            val target=safeId(requireNotNull(id))
+            command.put("target",target)
+            if(kind=="lineup"){
+                val current=requireNotNull(match)
+                val team=safeId(requireNotNull(current.lineupTeam))
+                val prior=current.lineups.filter{it.getString("team_id")==team}
+                val names=current.roster.associate{it.getString("player_id") to it.optString("display_name")}
+                val preview=org.json.JSONArray()
+                for(field in listOf("playing","substitutes")){
+                    val players=body.getJSONArray(field)
+                    for(i in 0 until players.length()){
+                        val player=players.getString(i)
+                        preview.put(JSONObject().put("team_id",team).put("player_id",player)
+                            .put("selection",if(field=="playing")"PLAYING" else "SUBSTITUTE")
+                            .put("display_name",names.getValue(player)).put("captain",body.optString("captainId")==player)
+                            .put("vice_captain",body.optString("viceCaptainId")==player))
+                    }
+                }
+                command.put("team",team).put("before",org.json.JSONArray(prior)).put("_preview",preview)
+            }
+            if(kind=="entry")command.put("team",body.getString("teamId"))
+            val existing=pending(account).firstOrNull{it.kind==kind && it.target==target && it.team==command.optString("team")}
+            if(existing!=null)throw JournalConflict("Review the existing saved change before submitting another.")
+        }else if(id!=null){
             val row=w.rows.first{it.getString("id")==id}
             val before=JSONObject()
             for(field in listOf("display_name","batting_style","bowling_style","playing_role","name","address","surface","description"))
                 if(row.has(field))before.put(field,row.get(field))
             command.put("target",safeId(id)).put("before",before)
         }
-        val label=body.optString("displayName",body.optString("name",body.optString("scheduledStart","Roster addition")))
+        val label=title?:body.optString("displayName",body.optString("name",body.optString("scheduledStart","Roster addition")))
         writableDatabase.execSQL("INSERT INTO changes(owner,id,org,club,kind,title,body) VALUES(?,?,?,?,?,?,?)",
             arrayOf(owner(account),key,w.org.id,w.org.name,kind,label,command.toString()))
         key
@@ -142,24 +173,37 @@ internal class ClubStore(context:Context,private val api:ApiClient,private val o
         syncLock.withLock{writableDatabase.delete("changes","owner=? AND id=? AND problem<>''",arrayOf(owner(account),key))}
     }
 
-    suspend fun flush(account:String):Map<String,String> = withContext(Dispatchers.IO){
+    private fun expireAffected(user:String,org:String,kind:String){
+        val areas=when(kind){
+            "lineup"->listOf("matches")
+            "claim","withdraw"->listOf("players","player-claims")
+            "entry"->listOf("tournaments")
+            "roster","squads"->listOf("teams","players")
+            else->listOf(kind)
+        }
+        for(area in areas)writableDatabase.execSQL("UPDATE pages SET stamp=0 WHERE owner=? AND path LIKE ?",arrayOf(user,"organizations/$org/$area%"))
+    }
+
+    suspend fun flush(account:String,version:Int=1):Map<String,String> = withContext(Dispatchers.IO){
         syncLock.withLock{
             val results=mutableMapOf<String,String>()
             for(draft in pending(account)){
-                if(draft.problem.isNotEmpty())continue
+                if(draft.problem.isNotEmpty() || (version<2 && draft.kind in expandedChanges))continue
                 val entry=readableDatabase.rawQuery("SELECT org,body FROM changes WHERE owner=? AND id=?",arrayOf(owner(account),draft.id)).use{
                     if(it.moveToFirst())it.getString(0) to it.getString(1) else null
                 }?:continue
                 val response=try{
-                    api.forAccount(account,"organizations/"+safeId(entry.first)+"/changes","POST",JSONObject(entry.second))
+                    api.forAccount(account,"organizations/"+safeId(entry.first)+"/changes","POST",JSONObject(entry.second).apply{remove("_preview")})
                 }catch(e:ApiError){
                     Diagnostics.record(Area.ACTION,Outcome.RESPONSE,e.status,code=e.code)
                     val error=when(e.status){
+                        404->if(version>=2)"Record no longer available. Refresh the club." else break
                         400,422->"Check the entered details."
                         403->"Permission changed. Contact the club owner."
                         409->"The record changed or conflicts with another entry. Review the latest club data."
                         else->break
                     }
+                    expireAffected(owner(account),entry.first,draft.kind)
                     writableDatabase.execSQL("UPDATE changes SET problem=? WHERE owner=? AND id=?",arrayOf(error,owner(account),draft.id))
                     continue
                 }catch(e:IOException){Diagnostics.failure(Area.ACTION,e);break}
@@ -167,7 +211,7 @@ internal class ClubStore(context:Context,private val api:ApiClient,private val o
                 val db=writableDatabase
                 db.beginTransaction()
                 try{
-                    db.execSQL("UPDATE pages SET stamp=0 WHERE owner=? AND path LIKE ?",arrayOf(owner(account),"organizations/"+entry.first+"/"+(if(draft.kind in setOf("roster","squads"))"teams" else draft.kind)+"%"))
+                    expireAffected(owner(account),entry.first,draft.kind)
                     db.delete("changes","owner=? AND id=?",arrayOf(owner(account),draft.id))
                     db.setTransactionSuccessful()
                 }finally{db.endTransaction()}
@@ -177,6 +221,8 @@ internal class ClubStore(context:Context,private val api:ApiClient,private val o
         }
     }
 }
+
+internal val expandedChanges=setOf("lineup","claim","withdraw","entry")
 
 internal fun mergeClubMatch(fresh:JSONObject,prior:JSONObject?):JSONObject{
     if(prior==null || prior.optString("id")!=fresh.optString("id"))return fresh

@@ -21,6 +21,33 @@ import java.util.UUID
 
 @RunWith(AndroidJUnit4::class)
 class ScoringJournalTest{
+    @Test fun pendingLineupSurvivesRestartAndWaitsForCompatibleServer()=runBlocking{
+        val ctx=InstrumentationRegistry.getInstrumentation().targetContext
+        val api=ApiClient(origin,SessionStore(ctx,origin))
+        val w=Workspace(Organization(org,"Club","OWNER","CLUB"))
+        val team=UUID.randomUUID().toString()
+        val ids=List(3){UUID.randomUUID().toString()}
+        val roster=ids.mapIndexed{i,id->JSONObject().put("player_id",id).put("display_name","Player $i")}
+        val m=com.gullycricket.app.MatchWorkspace(lineupTeam=team,roster=roster)
+        val body=JSONObject().put("playing",JSONArray(ids.take(2))).put("substitutes",JSONArray(ids.drop(2)))
+            .put("captainId",ids.first()).put("viceCaptainId",ids[1])
+        val first=ClubStore(ctx,api,origin)
+        first.enqueue(account,w,"lineup",body,match,m,"Home")
+        first.close()
+        val reopened=ClubStore(ctx,api,origin)
+        try{
+            assertTrue(reopened.flush(account,1).isEmpty())
+            val draft=reopened.pending(account).single()
+            assertEquals(team,draft.team)
+            assertEquals(match,draft.target)
+            assertTrue(draft.preview[0].getBoolean("captain"))
+            assertTrue(draft.preview[1].getBoolean("vice_captain"))
+            assertEquals("SUBSTITUTE",draft.preview[2].getString("selection"))
+            assertEquals("Player 2",draft.preview[2].getString("display_name"))
+            assertTrue(runCatching{reopened.enqueue(account,w,"lineup",body,match,m)}.exceptionOrNull() is JournalConflict)
+        }finally{reopened.close()}
+    }
+
     @Test fun clubDraftSurvivesRestartAndIsScopedToItsAccount()=runBlocking{
         val ctx=InstrumentationRegistry.getInstrumentation().targetContext
         val api=ApiClient(origin,SessionStore(ctx,origin))
