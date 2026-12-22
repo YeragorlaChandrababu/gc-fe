@@ -139,7 +139,11 @@ internal fun human(value:String)=value.replace('_',' ').lowercase().replaceFirst
                     if(type.isNotEmpty())DirectoryPhoto(vm,s.account?.id.orEmpty(),w.org.id,type,r,name)
                     if(w.page in setOf(WorkspacePage.ROSTER,WorkspacePage.SQUAD_PLAYERS))DirectoryPhoto(vm,s.account?.id.orEmpty(),w.org.id,"PLAYER",r,name)
                     Column(Modifier.weight(1f).clickable(enabled=type.isNotEmpty()){expanded=if(expanded==id)"" else id},verticalArrangement=Arrangement.spacedBy(2.dp)){
-                        Text(name,style=MaterialTheme.typography.titleMedium)
+                        val profileId=if(roster)r.optString("player_id") else id
+                        Text(name,Modifier.clickable(enabled=(type=="PLAYER" || roster || w.page==WorkspacePage.SQUAD_PLAYERS) && !r.optBoolean("localPending") && profileId.isNotBlank()){
+                            vm.openInsights("PLAYER",profileId,name)
+                        },style=MaterialTheme.typography.titleMedium)
+                        if(r.optBoolean("localPending"))Text("Saved on device · Pending sync",color=MaterialTheme.colorScheme.tertiary,style=MaterialTheme.typography.labelSmall)
                         val info=when(w.page){
                             WorkspacePage.PLAYERS->listOf(human(r.optString("playing_role")),if(r.optBoolean("mine"))"Your profile" else if(r.optBoolean("claimed"))"Claimed" else if(!r.isNull("pending_claim"))"Claim pending" else "Unclaimed").joinToString(" · ")
                             WorkspacePage.TEAMS->if(r.has("roster_count"))r.optInt("roster_count").toString()+" active players"+(if(r.has("squads"))" · "+r.optInt("squads")+" squads" else "") else "Team"
@@ -167,7 +171,7 @@ internal fun human(value:String)=value.replace('_',' ').lowercase().replaceFirst
                             Text(detail,style=MaterialTheme.typography.bodySmall,color=MaterialTheme.colorScheme.onSurfaceVariant)
                         }
                     }
-                    if(type.isNotEmpty())Options("Options for "+name,!s.busy,buildList<Pair<String,()->Unit>>{
+                    if(type.isNotEmpty() && !r.optBoolean("localPending"))Options("Options for "+name,!s.busy,buildList<Pair<String,()->Unit>>{
                         add("Details" to {expanded=if(expanded==id)"" else id})
                         if(admin)add("Edit "+type.lowercase() to {target=r;dialog="Edit "+type.lowercase()})
                         if(type!="VENUE")add("Statistics" to {vm.openInsights(type,id,name)})

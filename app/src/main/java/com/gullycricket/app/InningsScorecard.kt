@@ -2,6 +2,7 @@ package com.gullycricket.app
 
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -16,7 +17,7 @@ private val extraKeys=listOf("wides","noBalls","byes","legByes")
 /** Uses the last coherent scorecard snapshot. Public responses have aggregates only. */
 @Composable internal fun InningsScorecard(
     row:JSONObject,team:String,scheduledOvers:Int,
-    playerNames:Map<String,String>?=null
+    playerNames:Map<String,String>?=null,onPlayer:((String)->Unit)?=null
 ) {
     val runs=row.optInt("runs")
     val wickets=row.optInt("wickets")
@@ -25,7 +26,7 @@ private val extraKeys=listOf("wides","noBalls","byes","legByes")
     val target=if(row.isNull("target"))null else row.optInt("target")
     val overs=row.optJSONObject("rules")?.optInt("overs")?.takeIf{it>0}?:scheduledOvers
     val chase=chaseProgress(target,runs,balls,overs,complete)
-    var expanded by rememberSaveable(row.optInt("number"),team,complete){mutableStateOf(false)}
+    var expanded by rememberSaveable(row.optInt("number"),team,complete){mutableStateOf(true)}
     Card(Modifier.fillMaxWidth(),colors=CardDefaults.cardColors(containerColor=MaterialTheme.colorScheme.surfaceContainerLow)){
         Column(Modifier.padding(12.dp),verticalArrangement=Arrangement.spacedBy(8.dp)){
             Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically){
@@ -72,7 +73,7 @@ private val extraKeys=listOf("wides","noBalls","byes","legByes")
             if(playerNames!=null && row.optJSONObject("batting")!=null){
                 HorizontalDivider()
                 TextButton(onClick={expanded=!expanded}){Text(if(expanded)"Show summary" else "Full scorecard")}
-                if(expanded)PlayerFigures(row,playerNames)
+                if(expanded)PlayerFigures(row,playerNames,onPlayer=onPlayer)
             }
         }
     }
@@ -82,7 +83,7 @@ private val extraKeys=listOf("wides","noBalls","byes","legByes")
     Text(text,Modifier.weight(width),style=if(header)MaterialTheme.typography.labelSmall else MaterialTheme.typography.bodySmall,textAlign=TextAlign.End)
 }
 
-@Composable internal fun PlayerFigures(row:JSONObject,names:Map<String,String>,live:Boolean=false,report:JSONObject?=null){
+@Composable internal fun PlayerFigures(row:JSONObject,names:Map<String,String>,live:Boolean=false,report:JSONObject?=null,onPlayer:((String)->Unit)?=null){
     val batting=row.optJSONObject("batting")?:return
     val bowling=row.optJSONObject("bowling")?:JSONObject()
     val complete=row.optBoolean("complete")
@@ -115,7 +116,7 @@ private val extraKeys=listOf("wides","noBalls","byes","legByes")
         HorizontalDivider(color=MaterialTheme.colorScheme.outlineVariant.copy(alpha=.55f))
         Row(Modifier.fillMaxWidth().padding(vertical=3.dp),verticalAlignment=Alignment.CenterVertically){
             Column(Modifier.weight(3.1f)){
-                Text(name(id),style=MaterialTheme.typography.bodyMedium)
+                Text(name(id),Modifier.clickable(enabled=onPlayer!=null){onPlayer?.invoke(id)},style=MaterialTheme.typography.bodyMedium,color=MaterialTheme.colorScheme.primary)
                 val out=wickets[id]
                 Text(status+if(out!=null)fieldingNote(out,::name) else "",style=MaterialTheme.typography.labelSmall,color=if(!b.isNull("dismissal") && b.optString("dismissal")!="RETIRED_HURT")MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.primary)
             }
@@ -146,7 +147,7 @@ private val extraKeys=listOf("wides","noBalls","byes","legByes")
             HorizontalDivider()
             Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically){
                 Column(Modifier.weight(3.1f)){
-                    Text(name(id),style=MaterialTheme.typography.bodyMedium)
+                    Text(name(id),Modifier.clickable(enabled=onPlayer!=null){onPlayer?.invoke(id)},style=MaterialTheme.typography.bodyMedium,color=MaterialTheme.colorScheme.primary)
                     if(!complete && id==row.optString("currentBowler"))Text("Bowling",style=MaterialTheme.typography.labelSmall,color=MaterialTheme.colorScheme.primary)
                     Text("WD ${b.optInt("wides")} · NB ${b.optInt("noBalls")}",style=MaterialTheme.typography.labelSmall,color=MaterialTheme.colorScheme.onSurfaceVariant)
                 }

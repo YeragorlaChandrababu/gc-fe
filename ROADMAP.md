@@ -89,3 +89,11 @@ Track release readiness and test evidence in [PLAY_RELEASE.md](docs/PLAY_RELEASE
 - [x] Set overs per bowler and retirement runs in short pitch, custom, T5 and T10 matches and tournaments. Update the backend to V18 first.
 - [x] Offline scoring, incoming batter choice, returns, commentary and scorecard labels.
 - [ ] Validate on two devices, including an offline over-end retirement, undo and sync. Corrections to confirmed deliveries still require a connection.
+
+## Batch 26 · Club cache, queued changes and scorecards
+
+- [x] Persist account and server scoped pages in private device storage. Warm club directories and lists. Previously opened pages can be read during lost connectivity while the cached identity remains valid.
+- [x] Retry player, team and venue creation and edits, roster additions, squad creation, match scheduling and tournament creation on the V19 backend. Review rejected changes before discarding them. New records must sync before dependent actions.
+- [x] Avoid terms prompts for routine edits. Record consent during registration and check it before photo uploads.
+- [x] Keep same-revision scores, merge reports into match details, add captain labels, player figures and per-ball over chips.
+- [ ] Security and destructive actions, claims, roster removals, lineup changes, media and tournament progression still require live authorization. Exercise offline replay against the deployed server on two devices.

@@ -2,6 +2,7 @@ package com.gullycricket.app
 
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.verticalScroll
@@ -33,7 +34,7 @@ private fun teamName(m:MatchWorkspace,id:String)=m.teams.firstOrNull{it.optStrin
     if(create){
         ScheduleMatchForm(vm,s){create=false};return
     }
-    if(m.report!=null && d!=null){MatchReportScreen(vm,s);return}
+
     if(m.scoringOpen && d!=null){ScoringScreen(vm,s);return}
     if(m.lineupTeam!=null && d!=null){
         LineupForm(vm,s);return
@@ -122,7 +123,11 @@ private fun teamName(m:MatchWorkspace,id:String)=m.teams.firstOrNull{it.optStrin
     val account=s.account?.id
     val org=s.workspace?.org?.id
     val match=d.getString("id")
-    LaunchedEffect(lifecycle,account,org,match){if(account!=null && org!=null && !m.recovered)lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED){vm.watchPrivateScore(account,org,match)}}
+    val reportTab=androidx.compose.runtime.saveable.rememberSaveable(match){mutableStateOf("Scorecard")}
+    val reportInning=androidx.compose.runtime.saveable.rememberSaveable(match){mutableStateOf(0)}
+    val reportFilter=androidx.compose.runtime.saveable.rememberSaveable(match){mutableStateOf("All")}
+    val palette=MaterialTheme.colorScheme
+    LaunchedEffect(lifecycle,account,org,match,d.optString("status")){if(account!=null && org!=null && !m.recovered && d.optString("status") in setOf("IN_PROGRESS","INNINGS_BREAK","TOSS_COMPLETED","AWAITING_RESULT_APPROVAL"))lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED){vm.watchPrivateScore(account,org,match)}}
     val status=d.getString("status");val home=d.getString("home_team_id");val away=d.getString("away_team_id")
     val teams=listOf(home to teamName(m,home),away to teamName(m,away))
     val scorer=m.officials.any{it.optString("user_id")==s.account?.id && it.optString("role")=="SCORER"}
@@ -174,15 +179,18 @@ private fun teamName(m:MatchWorkspace,id:String)=m.teams.firstOrNull{it.optStrin
         if((admin || isUmpire) && status=="READY")item{Button(onClick={action="Record toss"},enabled=!s.busy){Text("Record toss")}}
 
         val innings=m.scorecard?.optJSONArray("innings")
-        if(innings!=null && innings.length()>0)item{
-            HorizontalDivider();Heading("Scorecard",m.liveStatus){
-                if(!m.recovered && !s.offlineIdentity)TextButton(onClick=vm::openMatchReport,enabled=!s.busy){Mark(R.drawable.gc_chart);Text(" Report")}
+        if(innings!=null && innings.length()>0){
+            item{HorizontalDivider();Heading("Scorecard",m.liveStatus){}}
+            if(m.report!=null && m.report.optLong("revision")==m.scorecard?.optLong("revision")){
+                matchReportItems(vm,s,reportInning,reportTab,reportFilter,palette)
+            }else{
+                items(innings.length()){i->
+                    val row=innings.getJSONObject(innings.length()-1-i)
+                    InningsScorecard(row,teamName(m,row.optString("battingTeam")),d.optInt("overs"),m.playerLabels(),
+                        onPlayer={id->vm.openInsights("PLAYER",id,playerLabel(m.playerLabels(),id))})
+                }
+                if(!m.recovered)item{TextButton(onClick=vm::openMatchReport,enabled=!s.busy){Text("Load overs, wickets and partnerships")}}
             }
-        }
-        items(innings?.length()?:0){i->
-            val row=innings!!.getJSONObject(innings.length()-1-i)
-            val names=m.lineups.associate{it.optString("player_id") to it.optString("display_name")}
-            InningsScorecard(row,teamName(m,row.optString("battingTeam")),d.optInt("overs"),names)
         }
         item{HorizontalDivider();Heading("Match officials"){
             if(admin && status=="SCHEDULED")TextButton(onClick={action="Assign official"},enabled=!s.busy){Text("Assign")}
@@ -204,7 +212,7 @@ private fun teamName(m:MatchWorkspace,id:String)=m.teams.firstOrNull{it.optStrin
                 TextButton(onClick={show=!show}){Text(if(show)"Hide lineup" else "View lineup")}
                 if(show)side.forEach{p->
                 Row(Modifier.fillMaxWidth().padding(vertical=5.dp),verticalAlignment=Alignment.CenterVertically){
-                    Text(p.optString("display_name"),Modifier.weight(1f),style=MaterialTheme.typography.bodyMedium)
+                    Text(p.optString("display_name"),Modifier.weight(1f).clickable{vm.openInsights("PLAYER",p.getString("player_id"),p.optString("display_name"))},style=MaterialTheme.typography.bodyMedium)
                     Text(when{p.optBoolean("captain")->"Captain";p.optBoolean("vice_captain")->"Vice-captain";else->human(p.optString("selection"))},style=MaterialTheme.typography.labelMedium,color=MaterialTheme.colorScheme.primary)
                 }
                 }

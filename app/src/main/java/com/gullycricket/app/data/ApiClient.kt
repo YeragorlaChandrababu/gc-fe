@@ -174,6 +174,10 @@ class ApiClient(private val origin:String,private val sessions:SessionStorage) {
             send(fresh.access)
         }
     }
+    suspend fun clubRead(account:String,path:String):String=withContext(Dispatchers.IO){lock.withLock{
+        if(sessions.read()?.profile?.let{JSONObject(it).optString("id")}!=account)throw AccountChanged()
+        authorizedLocked(path)
+    }}
     suspend fun authorized(path:String,method:String="GET",body:JSONObject?=null):String=withContext(Dispatchers.IO){lock.withLock{authorizedLocked(path,method,body)}}
     suspend fun forAccount(account:String,path:String,method:String="GET",body:JSONObject?=null):String=withContext(Dispatchers.IO){lock.withLock{
         // Check identity and issue the command under the same session mutex.

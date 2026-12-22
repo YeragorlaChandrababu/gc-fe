@@ -135,7 +135,6 @@ private enum class Tab(val label:String) { MATCHES("Matches"),TOURNAMENTS("Event
         w==null->if(creating.value)"Create organization" else "My organizations"
         w.page==WorkspacePage.MATCHES->when{
             scheduling.value->"Schedule match"
-            m.report!=null->"Match report"
             m.scoringOpen->"Score match"
             m.lineupTeam!=null->"Playing lineup"
             m.detail!=null->"Match details"
@@ -164,7 +163,7 @@ private enum class Tab(val label:String) { MATCHES("Matches"),TOURNAMENTS("Event
     val lifecycle=LocalLifecycleOwner.current.lifecycle
     LaunchedEffect(lifecycle,s.account?.id,s.restoring){
         if(s.account!=null && !s.restoring)lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED){
-            while(true){vm.notificationCount();kotlinx.coroutines.delay(60000)}
+            while(true){vm.notificationCount();kotlinx.coroutines.delay(180000)}
         }
     }
     LaunchedEffect(lifecycle,tab,s.restoring,s.account?.id,s.busy){
@@ -220,6 +219,7 @@ private enum class Tab(val label:String) { MATCHES("Matches"),TOURNAMENTS("Event
                 overflow=androidx.compose.ui.text.style.TextOverflow.Ellipsis)})
     },snackbarHost={SnackbarHost(snack)},bottomBar={
         Column(Modifier.fillMaxWidth(),horizontalAlignment=Alignment.CenterHorizontally){
+            if(tab==Tab.CLUBS && s.account!=null && s.drafts.isNotEmpty())PendingClubs(vm,s)
             androidx.compose.animation.AnimatedVisibility(visible=s.offline || (s.offlineIdentity && !s.restoring)){
                 Surface(Modifier.padding(vertical=6.dp),shape=androidx.compose.foundation.shape.CircleShape,
                     color=MaterialTheme.colorScheme.tertiaryContainer){
@@ -343,7 +343,10 @@ private enum class Tab(val label:String) { MATCHES("Matches"),TOURNAMENTS("Event
         if(innings==null || innings.length()==0)item{Text("Waiting for the first innings.")}
         items(innings?.length()?:0){i->
             val a=innings!!.getJSONObject(innings.length()-1-i)
-            InningsScorecard(a,a.optString("battingTeam"),match?.optInt("overs")?:0,emptyMap())
+            Column(verticalArrangement=Arrangement.spacedBy(6.dp)){
+                InningsScorecard(a,a.optString("battingTeam"),match?.optInt("overs")?:0,emptyMap())
+                o.reportRows("breakdown").firstOrNull{it.optInt("number")==a.optInt("number")}?.let{PublicBreakdown(it)}
+            }
         }
 
     }
@@ -423,6 +426,9 @@ private enum class Tab(val label:String) { MATCHES("Matches"),TOURNAMENTS("Event
 private enum class AuthMode(val label:String){LOGIN("Sign in"),REGISTER("Register"),VERIFY("Verify email"),RESEND("Resend verification"),FORGOT("Forgot password"),RESET("Reset password")}
 @Composable private fun AuthScreen(vm:CricketViewModel,busy:Boolean,saving:Boolean,authMode:MutableState<AuthMode>){
     var mode by authMode
+    var terms by rememberSaveable{mutableStateOf(false)}
+    var readTerms by remember{mutableStateOf(false)}
+    if(readTerms)CommunityDialog({readTerms=false},{terms=true;readTerms=false})
     var identifier by remember{mutableStateOf("")};var name by remember{mutableStateOf("")}
     var email by remember{mutableStateOf("")};var password by remember{mutableStateOf("")}
     var token by remember{mutableStateOf("")}
@@ -434,6 +440,12 @@ private enum class AuthMode(val label:String){LOGIN("Sign in"),REGISTER("Registe
         if(mode in setOf(AuthMode.REGISTER,AuthMode.RESEND,AuthMode.FORGOT))item{OutlinedTextField(email,{email=it},label={Text("Email address")},singleLine=true,keyboardOptions=KeyboardOptions(keyboardType=KeyboardType.Email),modifier=Modifier.fillMaxWidth())}
         if(mode in setOf(AuthMode.VERIFY,AuthMode.RESET))item{OutlinedTextField(token,{token=it},label={Text("Email code")},singleLine=true,modifier=Modifier.fillMaxWidth())}
         if(mode in setOf(AuthMode.LOGIN,AuthMode.REGISTER,AuthMode.RESET))item{OutlinedTextField(password,{password=it},label={Text("Password")},visualTransformation=PasswordVisualTransformation(),keyboardOptions=KeyboardOptions(keyboardType=KeyboardType.Password),singleLine=true,modifier=Modifier.fillMaxWidth(),supportingText={if(mode!=AuthMode.LOGIN)Text("12–128 characters")})}
+        if(mode==AuthMode.REGISTER)item{
+            Row(verticalAlignment=Alignment.CenterVertically){
+                Checkbox(terms,{if(it)readTerms=true else terms=false})
+                TextButton(onClick={readTerms=true}){Text("I agree to the community rules and privacy notice")}
+            }
+        }
         item{
             val hint=when {
                 mode==AuthMode.REGISTER && !identifier.matches(Regex("[A-Za-z0-9_]{3,64}")) -> "Use 3–64 letters, numbers or underscores for your username."
@@ -446,7 +458,7 @@ private enum class AuthMode(val label:String){LOGIN("Sign in"),REGISTER("Registe
             if(hint!=null)Text(hint,style=MaterialTheme.typography.bodySmall)
             val valid=hint==null && when(mode){
                 AuthMode.LOGIN->identifier.isNotBlank() && password.isNotEmpty()
-                AuthMode.REGISTER->identifier.matches(Regex("[A-Za-z0-9_]{3,64}")) && email.isNotBlank() && name.isNotBlank() && password.length in 12..128
+                AuthMode.REGISTER->terms && identifier.matches(Regex("[A-Za-z0-9_]{3,64}")) && email.isNotBlank() && name.isNotBlank() && password.length in 12..128
                 AuthMode.VERIFY->token.trim().length==43
                 AuthMode.RESEND,AuthMode.FORGOT->email.isNotBlank()
                 AuthMode.RESET->token.trim().length==43 && password.length in 12..128

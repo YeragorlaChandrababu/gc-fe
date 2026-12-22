@@ -1,6 +1,12 @@
 package com.gullycricket.app.offline
 
 import androidx.room.Room
+import com.gullycricket.app.ClubStore
+import com.gullycricket.app.Workspace
+import com.gullycricket.app.Organization
+import com.gullycricket.app.mergeClubMatch
+import com.gullycricket.app.data.ApiClient
+import com.gullycricket.app.data.SessionStore
 import androidx.test.platform.app.InstrumentationRegistry
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import kotlinx.coroutines.runBlocking
@@ -15,6 +21,29 @@ import java.util.UUID
 
 @RunWith(AndroidJUnit4::class)
 class ScoringJournalTest{
+    @Test fun clubDraftSurvivesRestartAndIsScopedToItsAccount()=runBlocking{
+        val ctx=InstrumentationRegistry.getInstrumentation().targetContext
+        val api=ApiClient(origin,SessionStore(ctx,origin))
+        val w=Workspace(Organization(org,"Club","OWNER","CLUB"))
+        val first=ClubStore(ctx,api,origin)
+        val key=first.enqueue(account,w,"players",JSONObject().put("displayName","New batter"),null)
+        first.close()
+        val reopened=ClubStore(ctx,api,origin)
+        assertEquals(key,reopened.pending(account).single().id)
+        assertTrue(reopened.pending(UUID.randomUUID().toString()).isEmpty())
+        val player=reopened.overlay(account,w,emptyList()).single()
+        assertEquals("New batter",player.getString("display_name"))
+        assertTrue(player.getBoolean("localPending"))
+        reopened.close()
+    }
+    @Test fun equalRevisionCannotEraseResults(){
+        val fresh=JSONObject().put("id",match).put("status","COMPLETED").put("revision",9)
+        val old=JSONObject(fresh.toString()).put("winner","XI").put("home_score","40/2 (5.0)")
+        val merged=mergeClubMatch(fresh,old)
+        assertEquals("XI",merged.getString("winner"))
+        assertEquals("40/2 (5.0)",merged.getString("home_score"))
+        assertFalse(mergeClubMatch(fresh.put("revision",10),old).has("winner"))
+    }
     private lateinit var db:ScoringDatabase
     private val origin="https://example.test"
     private val account=UUID.randomUUID().toString()

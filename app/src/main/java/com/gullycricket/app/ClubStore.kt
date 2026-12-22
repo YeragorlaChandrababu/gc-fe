@@ -1,0 +1,179 @@
+package com.gullycricket.app
+
+import android.content.Context
+import android.database.sqlite.SQLiteDatabase
+import android.database.sqlite.SQLiteOpenHelper
+import com.gullycricket.app.data.*
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+import org.json.JSONObject
+import java.io.IOException
+import java.util.UUID
+
+data class ClubDraft(val id:String,val club:String,val kind:String,val title:String,val problem:String="")
+class MissingClubPage:IOException()
+
+// Private database, excluded from Android backups. Never share pages or receipts between origins or accounts.
+internal class ClubStore(context:Context,private val api:ApiClient,private val origin:String):
+    SQLiteOpenHelper(context,java.io.File(context.noBackupFilesDir,"clubs.db").absolutePath,null,1){
+    private val syncLock=Mutex()
+    override fun onCreate(db:SQLiteDatabase){
+        db.execSQL("CREATE TABLE pages(owner TEXT,path TEXT,body TEXT,stamp INTEGER,PRIMARY KEY(owner,path))")
+        db.execSQL("CREATE TABLE changes(owner TEXT,id TEXT PRIMARY KEY,org TEXT,club TEXT,kind TEXT,title TEXT,body TEXT,problem TEXT DEFAULT '')")
+    }
+    override fun onUpgrade(db:SQLiteDatabase,oldVersion:Int,newVersion:Int)=Unit
+    private fun owner(account:String)=origin+"#"+safeId(account)
+    private fun cached(account:String,path:String)=readableDatabase.rawQuery("SELECT body,stamp FROM pages WHERE owner=? AND path=?",arrayOf(owner(account),path)).use{
+        if(it.moveToFirst())it.getString(0) to it.getLong(1) else null
+    }
+    private fun save(account:String,path:String,raw:String){
+        if(raw.toByteArray().size>1400000)return
+        writableDatabase.execSQL("INSERT OR REPLACE INTO pages VALUES(?,?,?,?)",arrayOf(owner(account),path,raw,System.currentTimeMillis()))
+    }
+    suspend fun expire(account:String)=withContext(Dispatchers.IO){
+        writableDatabase.execSQL("UPDATE pages SET stamp=0 WHERE owner=?",arrayOf(owner(account)))
+    }
+    suspend fun wipe(account:String)=withContext(Dispatchers.IO){
+        writableDatabase.delete("pages","owner=?",arrayOf(owner(account)))
+    }
+    suspend fun read(account:String,path:String,online:Boolean,force:Boolean=false,fallback:()->Unit={}):String=withContext(Dispatchers.IO){
+        require(path=="organizations" || path.startsWith("organizations/"))
+        val old=cached(account,path)
+        val ttl=when{
+            path.contains("/matches") || path.contains("/tournaments")->45000L
+            path.contains("/statistics")->120000L
+            else->300000L
+        }
+        if(!online || (!force && old!=null && System.currentTimeMillis()-old.second in 0 until ttl)){
+            if(!online)fallback()
+            return@withContext old?.first?:throw MissingClubPage()
+        }
+        val raw=try{api.clubRead(account,path)}
+        catch(e:ApiError){
+            if(e.status==403 || e.status==404){
+                writableDatabase.delete("pages","owner=? AND path=?",arrayOf(owner(account),path))
+            }
+            if(e.status<500 || old==null)throw e
+            fallback()
+            return@withContext old.first
+        }catch(e:IOException){
+            if(e is AccountChanged || old==null)throw e
+            fallback()
+            return@withContext old.first
+        }
+        val body=if(path.contains("/matches?") && old!=null){
+            val previous=jsonRows(old.first).associateBy{it.optString("id")}
+            org.json.JSONArray(jsonRows(raw).map{mergeClubMatch(it,previous[it.optString("id")])}).toString()
+        }else raw
+        if(path=="organizations"){
+            val allowed=jsonRows(body).map{it.getString("id")}.toSet()
+            val invalid=readableDatabase.rawQuery("SELECT DISTINCT substr(path,15,36) FROM pages WHERE owner=? AND path LIKE 'organizations/%'",arrayOf(owner(account))).use{
+                buildList{while(it.moveToNext())if(it.getString(0) !in allowed)add(it.getString(0))}
+            }
+            invalid.forEach{writableDatabase.delete("pages","owner=? AND path LIKE ?",arrayOf(owner(account),"organizations/$it/%"))}
+        }
+        save(account,path,body)
+        body
+    }
+
+    suspend fun rememberMatch(account:String,path:String,row:JSONObject)=withContext(Dispatchers.IO){
+        val old=cached(account,path)?:return@withContext
+        val rows=jsonRows(old.first).map{if(it.optString("id")==row.optString("id"))mergeClubMatch(row,it) else it}
+        save(account,path,org.json.JSONArray(rows).toString())
+    }
+
+    suspend fun pending(account:String)=withContext(Dispatchers.IO){
+        readableDatabase.rawQuery("SELECT id,club,kind,title,problem FROM changes WHERE owner=? ORDER BY rowid",arrayOf(owner(account))).use{
+            buildList{while(it.moveToNext())add(ClubDraft(it.getString(0),it.getString(1),it.getString(2),it.getString(3),it.getString(4)))}
+        }
+    }
+
+    suspend fun enqueue(account:String,w:Workspace,kind:String,body:JSONObject,id:String?):String=withContext(Dispatchers.IO){
+        val key=UUID.randomUUID().toString()
+        val command=JSONObject().put("commandId",key).put("kind",kind).put("body",body)
+        if(kind=="roster" || kind=="squads")command.put("team",requireNotNull(w.teamId))
+        if(id!=null){
+            val row=w.rows.first{it.getString("id")==id}
+            val before=JSONObject()
+            for(field in listOf("display_name","batting_style","bowling_style","playing_role","name","address","surface","description"))
+                if(row.has(field))before.put(field,row.get(field))
+            command.put("target",safeId(id)).put("before",before)
+        }
+        val label=body.optString("displayName",body.optString("name",body.optString("scheduledStart","Roster addition")))
+        writableDatabase.execSQL("INSERT INTO changes(owner,id,org,club,kind,title,body) VALUES(?,?,?,?,?,?,?)",
+            arrayOf(owner(account),key,w.org.id,w.org.name,kind,label,command.toString()))
+        key
+    }
+
+    suspend fun overlay(account:String,w:Workspace,rows:List<JSONObject>):List<JSONObject> = withContext(Dispatchers.IO){
+        val result=rows.toMutableList()
+        readableDatabase.rawQuery("SELECT body FROM changes WHERE owner=? AND org=? AND kind=? ORDER BY rowid",arrayOf(owner(account),w.org.id,w.page.path)).use{c->
+            while(c.moveToNext()){
+                val command=JSONObject(c.getString(0))
+                val body=command.getJSONObject("body")
+                val key=command.optString("target",command.getString("commandId"))
+                val index=result.indexOfFirst{it.optString("id")==key}
+                if(index<0 && command.has("target"))continue
+                val item=if(index<0)JSONObject().put("id",key) else JSONObject(result[index].toString())
+                for(field in body.keys()){
+                    val dbKey=field.replace(Regex("[A-Z]")){"_"+it.value.lowercase()}
+                    item.put(dbKey,body.get(field))
+                }
+                item.put("localPending",true)
+                if(index<0)result.add(0,item) else result[index]=item
+            }
+        }
+        result
+    }
+
+    suspend fun discardRejected(account:String,key:String)=withContext(Dispatchers.IO){
+        syncLock.withLock{writableDatabase.delete("changes","owner=? AND id=? AND problem<>''",arrayOf(owner(account),key))}
+    }
+
+    suspend fun flush(account:String):Map<String,String> = withContext(Dispatchers.IO){
+        syncLock.withLock{
+            val results=mutableMapOf<String,String>()
+            for(draft in pending(account)){
+                if(draft.problem.isNotEmpty())continue
+                val entry=readableDatabase.rawQuery("SELECT org,body FROM changes WHERE owner=? AND id=?",arrayOf(owner(account),draft.id)).use{
+                    if(it.moveToFirst())it.getString(0) to it.getString(1) else null
+                }?:continue
+                val response=try{
+                    api.forAccount(account,"organizations/"+safeId(entry.first)+"/changes","POST",JSONObject(entry.second))
+                }catch(e:ApiError){
+                    Diagnostics.record(Area.ACTION,Outcome.RESPONSE,e.status,code=e.code)
+                    val error=when(e.status){
+                        400,422->"Check the entered details."
+                        403->"Permission changed. Contact the club owner."
+                        409->"The record changed or conflicts with another entry. Review the latest club data."
+                        else->break
+                    }
+                    writableDatabase.execSQL("UPDATE changes SET problem=? WHERE owner=? AND id=?",arrayOf(error,owner(account),draft.id))
+                    continue
+                }catch(e:IOException){Diagnostics.failure(Area.ACTION,e);break}
+                val id=JSONObject(response).getString("id")
+                val db=writableDatabase
+                db.beginTransaction()
+                try{
+                    db.execSQL("UPDATE pages SET stamp=0 WHERE owner=? AND path LIKE ?",arrayOf(owner(account),"organizations/"+entry.first+"/"+draft.kind+"%"))
+                    db.delete("changes","owner=? AND id=?",arrayOf(owner(account),draft.id))
+                    db.setTransactionSuccessful()
+                }finally{db.endTransaction()}
+                results[draft.id]=id
+            }
+            results
+        }
+    }
+}
+
+internal fun mergeClubMatch(fresh:JSONObject,prior:JSONObject?):JSONObject{
+    if(prior==null || prior.optString("id")!=fresh.optString("id"))return fresh
+    if(prior.optLong("revision")>fresh.optLong("revision"))return prior
+    if(prior.optLong("revision")!=fresh.optLong("revision") || prior.optString("status")!=fresh.optString("status"))return fresh
+    val out=JSONObject(fresh.toString())
+    for(key in listOf("home_score","away_score","outcome","margin","margin_unit","winner_team_id","winner","winnerTeamId","marginUnit"))
+        if((out.isNull(key) || out.optString(key).isBlank()) && !prior.isNull(key))out.put(key,prior.get(key))
+    return out
+}

@@ -28,6 +28,23 @@ private fun JSONObject.value(key:String)=if(isNull(key))"—" else optString(key
     var compareSearch by remember(i.kind,i.org,i.id){mutableStateOf(i.comparisonQuery)}
     BackHandler(enabled=!s.busy){vm.closeInsights()}
     RefreshList(s.refreshing,{vm.filterInsights()},Modifier.fillMaxSize(),contentPadding=PaddingValues(12.dp),verticalArrangement=Arrangement.spacedBy(8.dp)){
+        if(i.kind=="PLAYER" && i.id!=null){
+            val id=i.id
+            item{Text(i.title,style=MaterialTheme.typography.titleLarge)}
+            val card=s.matchWorkspace.scorecard
+            card?.reportRows("innings")?.forEach{inning->
+                val bat=inning.optJSONObject("batting")?.optJSONObject(id)
+                val bowl=inning.optJSONObject("bowling")?.optJSONObject(id)
+                if(bat!=null || bowl!=null)item{
+                    OutlinedCard(Modifier.fillMaxWidth()){Column(Modifier.padding(12.dp),verticalArrangement=Arrangement.spacedBy(6.dp)){
+                        Text("This match · Innings "+inning.optInt("number"),style=MaterialTheme.typography.titleSmall)
+                        if(bat!=null)Text("Batting  ${bat.optInt("runs")} (${bat.optInt("balls")}) · ${bat.optInt("fours")} fours · ${bat.optInt("sixes")} sixes")
+                        if(bowl!=null)Text("Bowling  ${bowl.optInt("wickets")}/${bowl.optInt("runs")} · "+oversText(bowl.optInt("balls"))+" overs")
+                    }}
+                }
+            }
+            item{Text("Club career",style=MaterialTheme.typography.titleMedium)}
+        }
         item{Text(if(i.kind=="AUDIT")s.workspace?.org?.name.orEmpty() else "Approved match results",style=MaterialTheme.typography.labelLarge)}
         if(i.kind !in setOf("SEARCH","AUDIT"))item{Choice("Format",i.format,listOf("" to "All formats")+listOf("T5","T10","T20","ODI","CUSTOM").map{it to it}){if(!s.busy)vm.filterInsights(format=it)}}
         if(i.kind in setOf("PLAYER","TEAM") && i.stats==null){
