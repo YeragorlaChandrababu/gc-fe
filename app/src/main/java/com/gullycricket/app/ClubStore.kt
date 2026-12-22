@@ -111,9 +111,16 @@ internal class ClubStore(context:Context,private val api:ApiClient,private val o
         val key=UUID.randomUUID().toString()
         val command=JSONObject().put("commandId",key).put("kind",kind).put("body",body)
         if(kind=="roster" || kind=="squads")command.put("team",requireNotNull(w.teamId))
-        if(kind in expandedChanges){
+        if(changeLevel(kind)>1){
             val target=safeId(requireNotNull(id))
             command.put("target",target)
+            if(kind in rosterChanges){
+                val row=w.rows.firstOrNull{it.optString("id")==target && it.isNull("left_at")}
+                    ?:throw JournalConflict("Refresh the roster before editing this membership.")
+                command.put("team",safeId(requireNotNull(w.teamId)))
+                    .put("before",JSONObject().put("player_id",row.getString("player_id"))
+                        .put("jersey_number",row.opt("jersey_number")?:JSONObject.NULL))
+            }
             if(kind=="lineup"){
                 val current=requireNotNull(match)
                 val team=safeId(requireNotNull(current.lineupTeam))
@@ -133,7 +140,7 @@ internal class ClubStore(context:Context,private val api:ApiClient,private val o
                 command.put("team",team).put("before",org.json.JSONArray(prior)).put("_preview",preview)
             }
             if(kind=="entry")command.put("team",body.getString("teamId"))
-            val existing=pending(account).firstOrNull{it.kind==kind && it.target==target && it.team==command.optString("team")}
+            val existing=pending(account).firstOrNull{(it.kind==kind || (kind in rosterChanges && it.kind in rosterChanges)) && it.target==target && it.team==command.optString("team")}
             if(existing!=null)throw JournalConflict("Review the existing saved change before submitting another.")
         }else if(id!=null){
             val row=w.rows.first{it.getString("id")==id}
@@ -178,7 +185,7 @@ internal class ClubStore(context:Context,private val api:ApiClient,private val o
             "lineup"->listOf("matches")
             "claim","withdraw"->listOf("players","player-claims")
             "entry"->listOf("tournaments")
-            "roster","squads"->listOf("teams","players")
+            "roster","squads","jersey","endRoster"->listOf("teams","players")
             else->listOf(kind)
         }
         for(area in areas)writableDatabase.execSQL("UPDATE pages SET stamp=0 WHERE owner=? AND path LIKE ?",arrayOf(user,"organizations/$org/$area%"))
@@ -188,7 +195,7 @@ internal class ClubStore(context:Context,private val api:ApiClient,private val o
         syncLock.withLock{
             val results=mutableMapOf<String,String>()
             for(draft in pending(account)){
-                if(draft.problem.isNotEmpty() || (version<2 && draft.kind in expandedChanges))continue
+                if(draft.problem.isNotEmpty() || version<changeLevel(draft.kind))continue
                 val entry=readableDatabase.rawQuery("SELECT org,body FROM changes WHERE owner=? AND id=?",arrayOf(owner(account),draft.id)).use{
                     if(it.moveToFirst())it.getString(0) to it.getString(1) else null
                 }?:continue
@@ -232,4 +239,11 @@ internal fun mergeClubMatch(fresh:JSONObject,prior:JSONObject?):JSONObject{
     for(key in listOf("home_score","away_score","outcome","margin","margin_unit","winner_team_id","winner","winnerTeamId","marginUnit"))
         if((out.isNull(key) || out.optString(key).isBlank()) && !prior.isNull(key))out.put(key,prior.get(key))
     return out
+}
+
+internal val rosterChanges=setOf("endRoster","jersey")
+internal fun changeLevel(kind:String)=when(kind){
+    in rosterChanges->3
+    in expandedChanges->2
+    else->1
 }

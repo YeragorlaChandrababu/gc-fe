@@ -459,7 +459,7 @@ class CricketViewModel(app:Application):AndroidViewModel(app) {
     fun visible(tab:String){
         val s=mutable.value
         if(s.drafts.any{it.problem.isEmpty()} && connected() && System.currentTimeMillis()-lastClubRetry>30000L){
-            if(supportsChanges && (changeVersion>=2 || s.drafts.none{it.kind in expandedChanges}))syncClubs()
+            if(supportsChanges && s.drafts.any{it.problem.isEmpty() && changeLevel(it.kind)<=changeVersion})syncClubs()
             else if(!s.busy && !s.refreshing && !s.restoring){
                 lastClubRetry=System.currentTimeMillis()
                 browse("clubs",quiet=true){loadAccount();loadOrganizations()}
@@ -689,6 +689,21 @@ class CricketViewModel(app:Application):AndroidViewModel(app) {
             "withdraw"->base+"/player-claims/"+safeId(requireNotNull(id))
             "jersey","edit","remove"->workspacePath(w)+"/"+safeId(requireNotNull(id))
             else->workspacePath(w)
+        }
+        if(w.page==WorkspacePage.ROSTER && action in setOf("jersey","remove") && (changeVersion>=3 || !connected())){
+            val row=w.rows.firstOrNull{it.optString("id")==id}?:throw JournalConflict("Refresh the roster and try again.")
+            val kind=if(action=="remove")"endRoster" else "jersey"
+            val change=when{
+                kind=="endRoster"->"End membership"
+                body.isNull("jerseyNumber")->"Clear jersey number"
+                else->"Jersey #"+body.getInt("jerseyNumber")
+            }
+            val label=change+" · "+row.optString("display_name")+" · "+w.teamName.orEmpty()
+            if(submitClub(w,kind,body,requireNotNull(id),title=label)!=null){
+                loadWorkspace(w)
+                mutable.update{it.copy(message=if(kind=="endRoster")"Membership ended." else "Jersey updated.")}
+            }
+            return@run
         }
         if(action in setOf("claim","withdraw") && (changeVersion>=2 || !connected())){
             val row=w.rows.firstOrNull{it.optString("id")==id}?:throw JournalConflict("Refresh the player or claim before submitting.")
@@ -1054,7 +1069,8 @@ class CricketViewModel(app:Application):AndroidViewModel(app) {
         val pending=mutable.value.drafts.filter{it.kind=="lineup" && it.target==d.optString("id") && it.problem.isBlank()}
         val selected=m.lineups.filter{row->pending.none{it.team==row.optString("team_id")}}+pending.flatMap{it.preview}
         val opposition=selected.filter{it.optString("team_id")!=team}.map{it.optString("player_id")}.toSet()
-        val active=allRows(base+"/roster").filter{it.isNull("left_at") && it.optString("player_id") !in opposition}
+        val leaving=mutable.value.drafts.filter{it.kind=="endRoster" && it.team==team && it.problem.isEmpty()}.map{it.target}.toSet()
+        val active=allRows(base+"/roster").filter{it.optString("id") !in leaving && it.isNull("left_at") && it.optString("player_id") !in opposition}
         val eligible=if(d.isNull(squad))active else {
             val ids=jsonRows(clubRead(base+"/squads/"+safeId(d.getString(squad))+"/players")).map{it.getString("id")}.toSet()
             active.filter{it.getString("player_id") in ids}

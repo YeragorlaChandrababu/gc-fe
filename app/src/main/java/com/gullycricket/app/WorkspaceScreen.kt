@@ -131,6 +131,7 @@ internal fun human(value:String)=value.replace('_',' ').lowercase().replaceFirst
         items(visibleRows.filter{row->(filter.isEmpty() || row.optString(field.orEmpty())==filter) && listOf("display_name","name","address","player_name","claimant_name","claimant_username","username","jersey_number").any{row.optString(it).contains(search.trim(),true)}}){r->
             val type=when(w.page){WorkspacePage.PLAYERS->"PLAYER";WorkspacePage.TEAMS->"TEAM";WorkspacePage.VENUES->"VENUE";else->""}
             val id=r.optString("id")
+            val rosterDraft=if(roster)s.drafts.firstOrNull{it.target==id && it.team==w.teamId && it.kind in rosterChanges} else null
             val claimDraft=s.drafts.firstOrNull{it.target==id && ((it.kind=="claim" && type=="PLAYER") || (it.kind=="withdraw" && w.page==WorkspacePage.CLAIMS))}
             val name=if(w.page==WorkspacePage.STAFF)w.choices.firstOrNull{it.optString("user_id")==r.optString("user_id")}?.optString("display_name")?:"Member"
                 else if(w.page==WorkspacePage.CLAIMS)r.optString("player_name","Player "+r.optString("player_id").take(8))
@@ -159,6 +160,11 @@ internal fun human(value:String)=value.replace('_',' ').lowercase().replaceFirst
                             else->"Selected"
                         }
                         Text(info,style=MaterialTheme.typography.labelMedium,color=MaterialTheme.colorScheme.primary)
+                        if(rosterDraft!=null)Text(when{
+                            rosterDraft.problem.isNotEmpty()->"Check saved changes"
+                            rosterDraft.kind=="endRoster"->"Departure waiting to sync"
+                            else->rosterDraft.title.substringBefore(" · ")+" · Waiting to sync"
+                        },style=MaterialTheme.typography.labelMedium,color=MaterialTheme.colorScheme.tertiary)
                         val detail=if(roster){
                             if(former)"Left "+activityTime(r.optString("left_at")) else "Joined "+activityTime(r.optString("joined_at"))
                         }else if(w.page==WorkspacePage.CLAIMS && r.optString("status")=="PENDING" && r.optString("claimant_id")==s.account?.id)
@@ -196,7 +202,7 @@ internal fun human(value:String)=value.replace('_',' ').lowercase().replaceFirst
                     if(w.page==WorkspacePage.CLAIMS)StatusTag(r.optString("status"))
                     if(w.page==WorkspacePage.STAFF && admin)TextButton(onClick={target=r;dialog="Revoke team role"},enabled=!s.busy){Text("Revoke")}
                     if(w.page==WorkspacePage.ROSTER && r.isNull("left_at") && admin)
-                        Options("Roster options",!s.busy,listOf("Change jersey" to {target=r;dialog="Change jersey"},"End membership" to {target=r;dialog="Remove player"}))
+                        Options("Roster options",!s.busy && rosterDraft==null,listOf("Change jersey" to {target=r;dialog="Change jersey"},"End membership" to {target=r;dialog="Remove player"}))
                     if(w.page==WorkspacePage.SQUADS)Options("Squad actions",!s.busy,listOf("Edit squad" to {target=r;dialog="Edit squad"}))
                     if(w.page==WorkspacePage.SQUADS)TextButton(onClick={vm.workspaceSquad(id,name)},enabled=!s.busy){Text("Players")}
                 }
@@ -302,7 +308,7 @@ internal fun human(value:String)=value.replace('_',' ').lowercase().replaceFirst
                     CompactField(desc,{desc=it},"Review reason (required)")
                 }
                 "Claim player"->Text("Claim "+target?.optString("display_name").orEmpty()+" as your profile? A different owner or admin must approve. Each account can link to one player across all clubs.")
-                "Remove player"->Text("End this player's membership? History is retained.")
+                "Remove player"->Text("End membership for "+target?.optString("display_name").orEmpty()+"? History is retained. Offline changes apply when synced.")
             }
             if(w.choices.size>=500)Text("Selection limited to first 500 records.")
         }

@@ -21,6 +21,26 @@ import java.util.UUID
 
 @RunWith(AndroidJUnit4::class)
 class ScoringJournalTest{
+    @Test fun rosterExitSurvivesRestartAndBlocksCompetingJerseyChange()=runBlocking{
+        val ctx=InstrumentationRegistry.getInstrumentation().targetContext
+        val api=ApiClient(origin,SessionStore(ctx,origin))
+        val team=UUID.randomUUID().toString()
+        val membership=UUID.randomUUID().toString()
+        val row=JSONObject().put("id",membership).put("player_id",UUID.randomUUID().toString())
+        val w=Workspace(Organization(org,"Club","OWNER","CLUB"),com.gullycricket.app.WorkspacePage.ROSTER,rows=listOf(row),teamId=team)
+        val first=ClubStore(ctx,api,origin)
+        first.enqueue(account,w,"endRoster",JSONObject(),membership,title="End membership")
+        first.close()
+        val reopened=ClubStore(ctx,api,origin)
+        try{
+            assertTrue(reopened.flush(account,2).isEmpty())
+            val draft=reopened.pending(account).single()
+            assertEquals(team,draft.team)
+            assertEquals(membership,draft.target)
+            assertTrue(runCatching{reopened.enqueue(account,w,"jersey",JSONObject(),membership)}.exceptionOrNull() is JournalConflict)
+        }finally{reopened.close()}
+    }
+
     @Test fun pendingLineupSurvivesRestartAndWaitsForCompatibleServer()=runBlocking{
         val ctx=InstrumentationRegistry.getInstrumentation().targetContext
         val api=ApiClient(origin,SessionStore(ctx,origin))
