@@ -203,7 +203,7 @@ internal class ClubStore(context:Context,private val api:ApiClient,private val o
 
     suspend fun overlay(account:String,w:Workspace,rows:List<JSONObject>):List<JSONObject> = withContext(Dispatchers.IO){
         val result=rows.toMutableList()
-        readableDatabase.rawQuery("SELECT body FROM changes WHERE owner=? AND org=? AND kind=? ORDER BY rowid",arrayOf(owner(account),w.org.id,w.page.path)).use{c->
+        readableDatabase.rawQuery("SELECT body FROM changes WHERE owner=? AND org=? AND kind=? AND problem='' ORDER BY rowid",arrayOf(owner(account),w.org.id,w.page.path)).use{c->
             while(c.moveToNext()){
                 val command=JSONObject(c.getString(0))
                 val body=command.getJSONObject("body")
@@ -305,3 +305,22 @@ internal fun changeLevel(kind:String)=when(kind){
 
 internal val progressChanges=setOf("generate","advance","finish")
 internal val tournamentChanges=progressChanges+setOf("schedule","review")
+
+internal fun withClubScore(row:JSONObject,card:JSONObject):JSONObject {
+    if(card.optLong("revision")<row.optLong("revision"))return row
+    if(card.has("matchId") && card.optString("matchId")!=row.optString("id"))return row
+    val out=JSONObject(row.toString()).put("status",card.optString("status",row.optString("status")))
+        .put("revision",card.optLong("revision",row.optLong("revision")))
+    for(side in listOf("home","away")){
+        val team=row.optString(side+"_team_id")
+        val inn=card.reportRows("innings").lastOrNull{it.optString("battingTeam")==team}?:continue
+        out.put(side+"_score",inn.optInt("runs").toString()+"/"+inn.optInt("wickets")+" ("+oversText(inn.optInt("legalBalls"))+")")
+    }
+    card.optJSONObject("result")?.let{result->
+        for(key in listOf("winner","winner_team_id","winnerTeamId","outcome","margin","margin_unit","marginUnit")){
+            out.remove(key)
+            if(!result.isNull(key))out.put(key,result.get(key))
+        }
+    }
+    return out
+}

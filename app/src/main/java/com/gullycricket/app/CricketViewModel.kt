@@ -96,6 +96,7 @@ class CricketViewModel(app:Application):AndroidViewModel(app) {
     private val clubStore by lazy{ClubStore(getApplication<Application>(),api,origin)}
     private var lastFallback=0L
     private var supportsChanges=false
+    fun serverSupport()=if(!supportsChanges)"Legacy server · Edits require an update" else "Club sync v"+changeVersion
     private var changeVersion=1
     private var serverHasPhoto=false
     private var syncingClubs=false
@@ -189,6 +190,63 @@ class CricketViewModel(app:Application):AndroidViewModel(app) {
     private val pages by lazy { BrowseDatabase.get(app).pages() }
     private val scores=android.util.LruCache<String,Pair<PublicPage,JSONObject>>(12)
     private val reports=android.util.LruCache<String,JSONObject>(4)
+    private val recoveringScores=mutableSetOf<String>()
+    private val scoreAttempts=android.util.LruCache<String,Long>(128)
+    private suspend fun recoverOnce(key:String,block:suspend ()->Unit){
+        if(!connected() || key in recoveringScores)return
+        val now=android.os.SystemClock.elapsedRealtime()
+        if(scoreAttempts.get(key)?.let{now-it<30000}==true)return
+        recoveringScores.add(key)
+        try{
+            delay(180)
+            block()
+            scoreAttempts.put(key,now)
+        }catch(e:CancellationException){throw e}
+        catch(e:Exception){Diagnostics.failure(Area.REFRESH,e);scoreAttempts.put(key,now)}
+        finally{recoveringScores.remove(key)}
+    }
+    suspend fun recoverPublicScore(row:PublicMatch){
+        val id=safeId(row.id)
+        recoverOnce("public/$id/"+row.revision){
+            val cached=scores.get("matches/$id/scorecard?full=true")?.second
+            val card=if(cached!=null && row.status=="COMPLETED" && cached.getJSONObject("match").optLong("revision")==row.revision)cached else readScore(id)
+            val detail=card.getJSONObject("match")
+            val filter=mutable.value.filter
+            val page=publicLists[filter]?:return@recoverOnce
+            val list=JSONArray(page.body)
+            for(index in 0 until list.length()){
+                val prior=list.getJSONObject(index)
+                if(prior.optString("id")!=id || prior.optString("status")!=detail.optString("status") ||
+                    prior.optLong("revision")>detail.optLong("revision"))continue
+                for(field in listOf("homeScore","awayScore","result","revision"))if(!detail.isNull(field))prior.put(field,detail.get(field))
+                val repaired=page.copy(body=list.toString())
+                val recovered=parseMatches(JSONArray().put(prior).toString()).single()
+                mutable.update{state->state.copy(matches=state.matches.map{if(it.id==id && it.revision<=recovered.revision)recovered else it})}
+                publicLists[filter]=repaired
+                pages.save(repaired)
+                break
+            }
+        }
+    }
+    suspend fun recoverClubScore(w:Workspace,row:JSONObject){
+        val account=mutable.value.account?.id?:return
+        val id=safeId(row.getString("id"))
+        val base=orgBase(w)+"/matches"
+        recoverOnce(account+base+id+row.optLong("revision")){
+            val card=JSONObject(clubRead("$base/$id/scorecard"))
+            val now=mutable.value
+            if(now.account?.id!=account || now.workspace?.org?.id!=w.org.id)return@recoverOnce
+            val m=now.matchWorkspace
+            val pos=m.matches.indexOfFirst{it.optString("id")==id}
+            if(pos<0)return@recoverOnce
+            val updated=withClubScore(m.matches[pos],card)
+            val next=m.copy(matches=m.matches.toMutableList().apply{set(pos,updated)})
+            mutable.update{it.copy(matchWorkspace=next)}
+            val key=workspacePath(w)
+            clubCache[key]?.let{clubCache[key]=it.copy(matches=it.matches?.copy(matches=next.matches))}
+            clubStore.rememberMatch(account,base+"?limit=50&offset="+(pos/50*50),updated)
+        }
+    }
     private suspend fun readScore(id:String):JSONObject{
         val path="matches/$id/scorecard?full=true"
         val prior=scores.get(path)
@@ -198,7 +256,7 @@ class CricketViewModel(app:Application):AndroidViewModel(app) {
         }
         if(prior!=null && prior.first.body==page.body){
             scores.put(path,page to prior.second)
-            return prior.second
+            if(mutable.value.matches.none{it.id==id && (it.homeScore.isNullOrBlank() || it.awayScore.isNullOrBlank() || it.result==null)})return prior.second
         }
         val card=JSONObject(page.body)
         val match=card.getJSONObject("match")
@@ -767,7 +825,10 @@ class CricketViewModel(app:Application):AndroidViewModel(app) {
                 catch(fallback:ApiError){
                     if(fallback.status !in setOf(404,405))throw fallback
                     Diagnostics.record(Area.ACTION,Outcome.RESPONSE,fallback.status,code=fallback.code)
-                    mutable.update{it.copy(error="Changes weren’t saved. Refresh the list and try again.")};return@run
+                    submitClub(w,w.page.path,body,requireNotNull(id))
+                    loadWorkspace(w)
+                    mutable.update{it.copy(message="Edit saved on this device. Sync needs a server update.")}
+                    return@run
                 }
             }else throw error
         }
@@ -919,7 +980,8 @@ class CricketViewModel(app:Application):AndroidViewModel(app) {
         val base=orgBase(w)
         val old=mutable.value.matchWorkspace
         val offset=if(append)old.offset+50 else 0
-        val rows=jsonRows(clubRead(base+"/matches?limit=50&offset="+offset))
+        val byId=old.matches.associateBy{it.optString("id")}
+        val rows=jsonRows(clubRead(base+"/matches?limit=50&offset="+offset)).map{mergeClubMatch(it,byId[it.optString("id")])}
         val teams=if(append)old.teams else try{allRows(base+"/teams")}catch(_:MissingClubPage){old.teams}
         val venues=if(append)old.venues else try{allRows(base+"/venues")}catch(_:MissingClubPage){old.venues}
         val members=if(append)old.members else try{allRows(base+"/members")}catch(_:MissingClubPage){old.members}

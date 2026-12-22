@@ -21,6 +21,21 @@ import java.util.UUID
 
 @RunWith(AndroidJUnit4::class)
 class ScoringJournalTest{
+    @Test fun completedMatchRecoversByBattingTeamAndSurvivesSparseRefresh(){
+        val row=JSONObject("""{"id":"m","home_team_id":"r","away_team_id":"s","revision":9,"status":"COMPLETED"}""")
+        val card=JSONObject("""{"matchId":"m","revision":9,"status":"COMPLETED","innings":[
+            {"battingTeam":"s","runs":35,"wickets":0,"legalBalls":12},
+            {"battingTeam":"r","runs":49,"wickets":0,"legalBalls":12}],
+            "result":{"winnerTeamId":"r","outcome":"WIN","margin":14,"marginUnit":"RUNS"}}""")
+        val recovered=com.gullycricket.app.withClubScore(row,card)
+        val merged=mergeClubMatch(row,recovered)
+        assertEquals("49/0 (2.0)",merged.getString("home_score"))
+        assertEquals("35/0 (2.0)",merged.getString("away_score"))
+        assertEquals("r",merged.getString("winnerTeamId"))
+        assertEquals(14,merged.getInt("margin"))
+        assertFalse(com.gullycricket.app.withClubScore(row,card.put("revision",8)).has("outcome"))
+    }
+
     @Test fun portraitSurvivesRestartWithoutClubOrNetworkAndStaysAccountScoped()=runBlocking{
         val ctx=InstrumentationRegistry.getInstrumentation().targetContext
         val storage=SessionStore(ctx,origin)

@@ -1,5 +1,10 @@
 package com.gullycricket.app
 
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.Alignment
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
@@ -30,7 +35,50 @@ private fun JSONObject.value(key:String)=if(isNull(key))"—" else optString(key
     RefreshList(s.refreshing,{vm.filterInsights()},Modifier.fillMaxSize(),contentPadding=PaddingValues(12.dp),verticalArrangement=Arrangement.spacedBy(8.dp)){
         if(i.kind=="PLAYER" && i.id!=null){
             val id=i.id
-            item{Text(i.title,style=MaterialTheme.typography.titleLarge)}
+            item{
+                val account=s.account?.id.orEmpty()
+                val profile=s.workspace?.rows?.firstOrNull{it.optString("id")==id || it.optString("player_id")==id}
+                val stats=i.stats
+                val version=when{
+                    stats!=null && stats.has("photoVersion")->if(stats.isNull("photoVersion"))"" else stats.optString("photoVersion")
+                    profile!=null && profile.has("photo_version")->if(profile.isNull("photo_version"))"" else profile.optString("photo_version")
+                    else->"legacy"
+                }
+                val bitmap by produceState<android.graphics.Bitmap?>(null,account,id,version){
+                    value=if(account.isEmpty() || version.isBlank())null else vm.thumbnail(account,"organizations/"+i.org+"/photos/PLAYER/"+id,version)
+                }
+                Surface(shape=MaterialTheme.shapes.large,color=MaterialTheme.colorScheme.surfaceContainerHigh){
+                    Column(Modifier.fillMaxWidth().padding(14.dp),verticalArrangement=Arrangement.spacedBy(10.dp)){
+                        Row(verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(12.dp)){
+                            Surface(Modifier.size(74.dp),shape=CircleShape,color=MaterialTheme.colorScheme.primaryContainer){
+                                Box(contentAlignment=Alignment.Center){
+                                    val picture=bitmap
+                                    if(picture!=null)Image(picture.asImageBitmap(),i.title,Modifier.fillMaxSize(),contentScale=ContentScale.Crop)
+                                    else Text(photoInitials(i.title),style=MaterialTheme.typography.headlineSmall)
+                                }
+                            }
+                            Column(Modifier.weight(1f)){
+                                Text(stats?.optString("name",i.title)?:i.title,style=MaterialTheme.typography.titleLarge)
+                                val traits=listOf("playingRole" to "playing_role","battingStyle" to "batting_style","bowlingStyle" to "bowling_style").mapNotNull{(a,b)->
+                                    (stats?.optString(a)?.takeIf{it.isNotBlank() && it!="null"}?:profile?.optString(b))?.takeUnless{it.isBlank() || it=="UNSPECIFIED" || it=="null"}?.let{human(it)}
+                                }
+                                Text(traits.joinToString(" · ").ifBlank{s.workspace?.org?.name.orEmpty()},style=MaterialTheme.typography.bodySmall)
+                            }
+                        }
+                        if(stats!=null && (stats.has("runsRank") || stats.has("wicketsRank"))){
+                            Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.SpaceBetween){
+                                for((label,key) in listOf("Matches" to "matches","Runs rank" to "runsRank","Wickets rank" to "wicketsRank")){
+                                    Column{
+                                        Text(label,style=MaterialTheme.typography.labelMedium)
+                                        Text(if(stats.isNull(key))"—" else (if(key=="matches")"" else "#")+stats.optString(key),style=MaterialTheme.typography.titleLarge,color=MaterialTheme.colorScheme.primary)
+                                    }
+                                }
+                            }
+                            Text("Club ranks use total runs and wickets in the selected format. Equal totals share a rank. Zero is unranked.",style=MaterialTheme.typography.bodySmall)
+                        }
+                    }
+                }
+            }
             val card=s.matchWorkspace.scorecard
             card?.reportRows("innings")?.forEach{inning->
                 val bat=inning.optJSONObject("batting")?.optJSONObject(id)
@@ -46,7 +94,7 @@ private fun JSONObject.value(key:String)=if(isNull(key))"—" else optString(key
             item{Text("Club career",style=MaterialTheme.typography.titleMedium)}
         }
         item{Text(if(i.kind=="AUDIT")s.workspace?.org?.name.orEmpty() else "Approved match results",style=MaterialTheme.typography.labelLarge)}
-        if(i.kind !in setOf("SEARCH","AUDIT"))item{Choice("Format",i.format,listOf("" to "All formats")+listOf("T5","T10","T20","ODI","CUSTOM").map{it to it}){if(!s.busy)vm.filterInsights(format=it)}}
+        if(i.kind !in setOf("SEARCH","AUDIT"))item{Choice("Format",i.format,listOf("" to "All formats")+(listOf("T5","T10","T20","ODI","CUSTOM")+if(i.stats?.has("runsRank")==true)listOf("SHORT_PITCH") else emptyList()).map{it to it}){if(!s.busy)vm.filterInsights(format=it)}}
         if(i.kind in setOf("PLAYER","TEAM") && i.stats==null){
             item{if(s.refreshing)ListPlaceholder() else OutlinedButton(onClick={vm.filterInsights()}){Text("Retry statistics")}}
             return@RefreshList
@@ -92,7 +140,7 @@ private fun JSONObject.value(key:String)=if(isNull(key))"—" else optString(key
                 }
                 item{Text("Recent match history (all formats)",style=MaterialTheme.typography.titleMedium)}
                 items(i.history){r->OutlinedCard(Modifier.fillMaxWidth()){Column(Modifier.padding(10.dp)){
-                    Text(r.optString("scheduled_start"),style=MaterialTheme.typography.labelMedium)
+                    Text(activityTime(r.optString("scheduled_start")),style=MaterialTheme.typography.labelMedium)
                     Text(r.optString("format")+" · "+human(r.optString("outcome")))
                     Text("Bat: "+r.value("runs")+" ("+r.value("balls_faced")+") · Bowl: "+r.value("wickets")+" wickets")
                 }}}

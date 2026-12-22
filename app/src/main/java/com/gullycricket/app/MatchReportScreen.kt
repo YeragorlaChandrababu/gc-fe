@@ -80,7 +80,7 @@ internal fun androidx.compose.foundation.lazy.LazyListScope.matchReportItems(vm:
                     }
                 }
                 item{
-                    if(line!=null)Column(verticalArrangement=Arrangement.spacedBy(4.dp)){PlayerFigures(line,names,report=selected,onPlayer=::open)}
+                    if(line!=null)Column(verticalArrangement=Arrangement.spacedBy(4.dp)){InningsLeaders(line,names);PlayerFigures(line,names,report=selected,onPlayer=::open)}
                     else Text("Pull down to update the player figures.")
                 }
                 val outs=selected.reportRows("fallOfWickets")
@@ -96,6 +96,7 @@ internal fun androidx.compose.foundation.lazy.LazyListScope.matchReportItems(vm:
             }
             "Overs"->{
                 val rows=selected.reportRows("overs")
+                val grouped=selected.reportRows("recentDeliveries").filterNot{it.optString("dismissal").startsWith("RETIRED_")}.groupBy{it.optInt("over")}
                 val peak=(rows.maxOfOrNull{it.optInt("runs")}?:0).coerceAtLeast(1)
                 item{SectionLabel("Over by over",R.drawable.gc_chart)}
                 if(rows.isEmpty())item{Text("No deliveries yet.")}
@@ -103,14 +104,16 @@ internal fun androidx.compose.foundation.lazy.LazyListScope.matchReportItems(vm:
                     val runs=row.optInt("runs")
                     val outs=row.optInt("wickets")
                     val balls=row.optJSONArray("balls")
+                    val plays=row.reportRows("plays").ifEmpty{grouped[row.optInt("number")].orEmpty()}
+                    val bowler=if(!row.isNull("bowlerId"))row.optString("bowlerId") else plays.firstOrNull()?.optString("bowlerId").orEmpty()
                     Card(Modifier.fillMaxWidth(),colors=CardDefaults.cardColors(containerColor=colors.surfaceContainerLow)){
                         Column(Modifier.padding(10.dp),verticalArrangement=Arrangement.spacedBy(6.dp)){
                             Row(verticalAlignment=Alignment.CenterVertically){
                                 Text("Over "+row.optInt("number"),style=MaterialTheme.typography.titleSmall)
-                                Text(if(row.isNull("bowlerId"))"" else player(row.optString("bowlerId")),Modifier.weight(1f).clickable(enabled=!row.isNull("bowlerId")){open(row.optString("bowlerId"))}.padding(horizontal=8.dp),style=MaterialTheme.typography.bodySmall)
+                                Text(if(bowler.isBlank())"" else player(bowler),Modifier.weight(1f).clickable(enabled=bowler.isNotBlank()){open(bowler)}.padding(horizontal=8.dp),style=MaterialTheme.typography.bodySmall)
                                 Text(row.optString("cumulativeRuns")+if(row.has("cumulativeWickets"))"/"+row.optInt("cumulativeWickets") else "",style=MaterialTheme.typography.titleMedium)
                             }
-                            if(balls!=null)Row(Modifier.horizontalScroll(rememberScrollState()),horizontalArrangement=Arrangement.spacedBy(5.dp)){
+                            if(balls!=null && plays.isEmpty())Row(Modifier.horizontalScroll(rememberScrollState()),horizontalArrangement=Arrangement.spacedBy(5.dp)){
                                 var legal=0
                                 repeat(balls.length()){index->
                                     val token=balls.optString(index)
@@ -121,6 +124,7 @@ internal fun androidx.compose.foundation.lazy.LazyListScope.matchReportItems(vm:
                                     if("wd" !in token && "nb" !in token)legal++
                                 }
                             }
+                            DeliveryRows(row,plays,::player,::open)
                             Row(verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(8.dp)){
                                 LinearProgressIndicator(progress={runs.toFloat()/peak},modifier=Modifier.weight(1f),color=if(outs>0)colors.error else colors.primary)
                                 Text((if(runs==1)"1 run" else "$runs runs")+(if(outs>0)" · $outs W" else "")+if(row.optInt("legalBalls")<6)" · Partial" else "",style=MaterialTheme.typography.labelLarge)
@@ -340,7 +344,10 @@ internal fun MatchWorkspace.playerLabels()=lineups.associate{row->
                             Text(row.optString("total"),color=MaterialTheme.colorScheme.primary)
                         }
                         val balls=row.optJSONArray("balls")
-                        Row(Modifier.horizontalScroll(rememberScrollState()),horizontalArrangement=Arrangement.spacedBy(6.dp)){
+                        val plays=row.reportRows("plays")
+                        Text("${row.optInt("runs")} runs · ${row.optInt("wickets")} wickets",style=MaterialTheme.typography.labelMedium)
+                        DeliveryRows(row,plays)
+                        if(plays.isEmpty())Row(Modifier.horizontalScroll(rememberScrollState()),horizontalArrangement=Arrangement.spacedBy(6.dp)){
                             var legal=0
                             repeat(balls?.length()?:0){index->
                                 val token=balls!!.optString(index)
@@ -391,4 +398,70 @@ internal fun MatchWorkspace.playerLabels()=lineups.associate{row->
         }},
         confirmButton={TextButton(onClick={vm.syncClubs();show=false},enabled=!s.busy){Text("Sync now")}},
         dismissButton={TextButton(onClick={show=false}){Text("Close")}})
+}
+
+@Composable private fun DeliveryRows(over:JSONObject,plays:List<JSONObject>,name:((String)->String)?=null,open:((String)->Unit)?=null){
+    if(plays.isEmpty())return
+    var expanded by rememberSaveable(over.optInt("number")){mutableStateOf(false)}
+    if(plays.size<over.optInt("deliveries"))Text("Latest deliveries in this over",style=MaterialTheme.typography.labelSmall)
+    Row(Modifier.horizontalScroll(rememberScrollState()),horizontalArrangement=Arrangement.spacedBy(6.dp)){
+        plays.forEach{p->
+            val n=p.optInt("runsAdded")
+            val chip=when{
+                !p.isNull("dismissal")->"W"
+                p.optString("type")=="WIDE"->"${n}wd"
+                p.optString("type")=="NO_BALL"->"${n}nb"
+                n==0->"·"
+                else->n.toString()
+            }
+            BallChip(chip)
+        }
+    }
+    TextButton(onClick={expanded=!expanded}){Text(if(expanded)"Hide deliveries" else "Ball by ball · "+plays.size)}
+    if(expanded)for(p in plays){
+        fun label(key:String,alias:String)=if(!p.isNull(key) && name!=null)name(p.optString(key)) else p.optString(alias,"")
+        val n=p.optInt("runsAdded")
+        val wicket=!p.isNull("dismissal")
+        val call=when{
+            p.optString("type")=="WIDE"->"Wide · $n total"
+            p.optString("type")=="NO_BALL"->"No ball · $n total"
+            p.optString("runKind")=="LEG_BYE"->"$n leg bye"+if(n==1)"" else "s"
+            p.optString("runKind")=="BYE"->"$n bye"+if(n==1)"" else "s"
+            p.optBoolean("boundary") && n==4->"FOUR"
+            p.optBoolean("boundary") && n==6->"SIX"
+            n==0 && wicket->""
+            n==0->"Dot ball"
+            n==1->"1 run"
+            else->"$n runs"
+        }
+        HorizontalDivider()
+        Row(Modifier.fillMaxWidth().padding(vertical=4.dp),horizontalArrangement=Arrangement.spacedBy(8.dp)){
+            Text("${over.optInt("number")-1}.${p.optInt("ball")}",style=MaterialTheme.typography.labelLarge)
+            Column(Modifier.weight(1f)){
+                Text(label("bowlerId","bowler")+" to "+label("strikerId","striker"),Modifier.clickable(enabled=open!=null){open?.invoke(p.optString("strikerId"))},style=MaterialTheme.typography.bodySmall)
+                val out=if(wicket)listOf("OUT",label("dismissed","out"),human(p.optString("dismissal")),label("fielderId","fielder")).filter{it.isNotBlank() && it!="null"}.joinToString(" · ") else ""
+                Text(listOf(call,out,if(p.optBoolean("retiredAtLimit"))"Retired at limit" else "").filter{it.isNotBlank()}.joinToString(" · "),style=MaterialTheme.typography.labelLarge,color=if(wicket)MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.primary)
+            }
+            Text("${p.optInt("score")}/${p.optInt("wickets")}",style=MaterialTheme.typography.labelLarge)
+        }
+    }
+}
+
+@Composable internal fun InningsLeaders(row:JSONObject,names:Map<String,String>){
+    val bat=row.optJSONObject("batting")?:return
+    val bowl=row.optJSONObject("bowling")?:JSONObject()
+    val best=bat.keys().asSequence().maxByOrNull{bat.getJSONObject(it).optInt("runs")}
+    val lead=bowl.keys().asSequence().sortedWith(compareByDescending<String>{bowl.getJSONObject(it).optInt("wickets")}.thenBy{bowl.getJSONObject(it).optInt("runs")}).firstOrNull()
+    if(best!=null || lead!=null)Surface(shape=MaterialTheme.shapes.medium,color=MaterialTheme.colorScheme.primaryContainer){
+        Column(Modifier.fillMaxWidth().padding(10.dp),verticalArrangement=Arrangement.spacedBy(4.dp)){
+            if(best!=null){
+                val b=bat.getJSONObject(best)
+                Text("Top scorer · "+(names[best]?:best.takeIf{it.startsWith("Batter ")}?:"Batter")+"   ${b.optInt("runs")} (${b.optInt("balls")})",style=MaterialTheme.typography.labelLarge)
+            }
+            if(lead!=null){
+                val b=bowl.getJSONObject(lead)
+                Text("Bowling · "+(names[lead]?:lead.takeIf{it.startsWith("Bowler ")}?:"Bowler")+"   ${b.optInt("wickets")}/${b.optInt("runs")} in "+oversText(b.optInt("balls"))+" ov",style=MaterialTheme.typography.labelLarge)
+            }
+        }
+    }
 }

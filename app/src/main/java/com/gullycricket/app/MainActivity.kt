@@ -315,7 +315,13 @@ private enum class Tab(val label:String) { MATCHES("Matches"),TOURNAMENTS("Event
         }}
         if(s.filter !in s.loadedLists && (s.restoring || s.refreshing))item{ListPlaceholder()}
         else if(s.matches.isEmpty())item{EmptyNotice(when(s.filter){"LIVE"->"No live matches right now.";"UPCOMING"->"No upcoming matches." ;else->"No results yet."},R.drawable.gc_cricket)}
-        items(s.matches,key={it.id}){m->MatchCard(m,!s.busy){vm.match(m.id)}}
+        items(s.matches,key={it.id}){m->
+            val finished=m.status in setOf("COMPLETED","CORRECTED_FINALIZED","AWAITING_RESULT_APPROVAL")
+            if((finished && (m.result==null || m.homeScore.isNullOrBlank() || m.awayScore.isNullOrBlank())) ||
+                (m.status in setOf("IN_PROGRESS","INNINGS_BREAK","SUSPENDED") && m.homeScore.isNullOrBlank() && m.awayScore.isNullOrBlank()))
+                LaunchedEffect(m.id,m.revision,s.offline){vm.recoverPublicScore(m)}
+            MatchCard(m,!s.busy){vm.match(m.id)}
+        }
     }
 }
 @Composable internal fun ScoreDetail(o:JSONObject,back:()->Unit,follow:(()->Unit)?=null) {
@@ -339,6 +345,20 @@ private enum class Tab(val label:String) { MATCHES("Matches"),TOURNAMENTS("Event
                     Text(activityTime(match.optString("scheduledStart")),style=MaterialTheme.typography.bodySmall)
                 }
             }
+        }
+        if(innings!=null && innings.length()>1)item{
+            val first=innings.getJSONObject(0)
+            val chase=innings.getJSONObject(1)
+            val target=chase.optInt("target",first.optInt("runs")+1)
+            val runs=chase.optInt("runs")
+            val left=((match?.optInt("overs")?:0)*6-chase.optInt("legalBalls")).coerceAtLeast(0)
+            Text(chase.optString("battingTeam")+" · Target "+target,style=MaterialTheme.typography.titleMedium)
+            LinearProgressIndicator(progress={ (runs.toFloat()/target.coerceAtLeast(1)).coerceIn(0f,1f) },modifier=Modifier.fillMaxWidth())
+            Text(when{
+                runs>=target->"Target reached in "+oversText(chase.optInt("legalBalls"))+" overs"
+                chase.optBoolean("complete")->"$runs scored · "+(target-1-runs)+" behind "+first.optString("battingTeam")
+                else->"${target-runs} needed from $left balls"
+            },style=MaterialTheme.typography.bodySmall)
         }
         if(innings==null || innings.length()==0)item{Text("Waiting for the first innings.")}
         items(innings?.length()?:0){i->

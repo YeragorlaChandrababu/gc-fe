@@ -94,6 +94,9 @@ internal fun human(value:String)=value.replace('_',' ').lowercase().replaceFirst
             }
         }
         if(w.page in rootPages)item{ClubTabs(vm,w,s.busy)}
+        if(BuildConfig.DEBUG && w.page in setOf(WorkspacePage.VENUES,WorkspacePage.PLAYERS,WorkspacePage.TEAMS) && vm.serverSupport().startsWith("Legacy"))item{
+            Text(vm.serverSupport(),style=MaterialTheme.typography.labelMedium,color=MaterialTheme.colorScheme.tertiary)
+        }
         if(squadChange!=null)item{Text(if(squadChange.problem.isEmpty())"Saved selection · Waiting to sync" else "Selection needs review · Showing confirmed players",color=MaterialTheme.colorScheme.tertiary)}
         if(roster)item{
             val active=w.rows.count{it.isNull("left_at")}
@@ -122,7 +125,7 @@ internal fun human(value:String)=value.replace('_',' ').lowercase().replaceFirst
             if(field!=null && w.rows.map{it.optString(field)}.distinct().size>1 || filter.isNotBlank()){
                 Box(Modifier.weight(1f)){DirectoryFilter(w.rows,field.orEmpty(),filter){filter=it}}
             }else if(roster)Text(if(former)"Membership history" else "Current players",Modifier.weight(1f),style=MaterialTheme.typography.titleSmall)
-            else Text(visibleRows.size.toString()+(if(w.more)"+" else "")+" "+w.page.title.lowercase(),Modifier.weight(1f),style=MaterialTheme.typography.labelLarge)
+            else Text(if(w.page==WorkspacePage.VENUES && visibleRows.size==1)"1 venue" else visibleRows.size.toString()+(if(w.more)"+" else "")+" "+w.page.title.lowercase(),Modifier.weight(1f),style=MaterialTheme.typography.labelLarge)
             if(action!=null)FilledTonalButton(onClick={target=null;dialog=action},enabled=!s.busy && w.loaded && squadChange==null){
                 Icon(androidx.compose.material.icons.Icons.Default.Add,null,Modifier.size(18.dp));Text(action)
             }
@@ -152,7 +155,7 @@ internal fun human(value:String)=value.replace('_',' ').lowercase().replaceFirst
                         val info=when(w.page){
                             WorkspacePage.PLAYERS->listOf(human(r.optString("playing_role")),if(r.optBoolean("mine"))"Your profile" else if(r.optBoolean("claimed"))"Claimed" else if(!r.isNull("pending_claim"))"Claim pending" else "Unclaimed").joinToString(" · ")
                             WorkspacePage.TEAMS->if(r.has("roster_count"))r.optInt("roster_count").toString()+" active players"+(if(r.has("squads"))" · "+r.optInt("squads")+" squads" else "") else "Team"
-                            WorkspacePage.VENUES->human(r.optString("surface"))+" surface"
+                            WorkspacePage.VENUES->human(r.optString("surface"))+" pitch"+(if(!r.isNull("match_count"))" · "+r.optInt("match_count")+(if(r.optInt("match_count")==1)" match" else " matches") else "")
                             WorkspacePage.MEMBERS->listOfNotNull(r.optString("username").takeIf{it.isNotBlank()}?.let{"@"+it},"Joined "+activityTime(r.optString("joined_at"))).joinToString(" · ")
                             WorkspacePage.CLAIMS->"Requested by "+r.optString("claimant_name","Member")+(if(r.isNull("claimant_username"))"" else " @"+r.optString("claimant_username"))+" · "+activityTime(r.optString("requested_at"))
                             WorkspacePage.STAFF->human(r.optString("role"))
@@ -218,9 +221,15 @@ internal fun human(value:String)=value.replace('_',' ').lowercase().replaceFirst
                     val details=when(type){
                         "PLAYER"->listOf("Playing role" to human(fieldValue("playing_role")),"Batting" to human(fieldValue("batting_style")),"Bowling" to human(fieldValue("bowling_style")),"Active teams" to fieldValue("active_teams"))
                         "TEAM"->listOf("Active roster" to fieldValue("roster_count"),"Squads" to fieldValue("squads"),"Organization" to w.org.name)
-                        else->listOf("Surface" to human(fieldValue("surface")),"Matches" to fieldValue("match_count"),"Next match" to if(r.isNull("next_match"))"—" else activityTime(r.optString("next_match")))
+                        else->buildList{
+                            add("Club" to w.org.name)
+                            if(!r.isNull("completed_count"))add("Completed" to fieldValue("completed_count"))
+                            if(!r.isNull("last_match"))add("Last match" to activityTime(r.optString("last_match")))
+                            if(r.has("next_match"))add("Next match" to if(r.isNull("next_match"))"None scheduled" else activityTime(r.optString("next_match")))
+                        }
                     }
-                    for((label,value) in details+("Created" to if(r.isNull("created_at"))"Unavailable" else activityTime(r.optString("created_at")))){
+                    val created=if(r.isNull("created_at"))emptyList() else listOf("Created" to activityTime(r.optString("created_at")))
+                    for((label,value) in (details+created).filter{it.second!="Unavailable"}){
                         Row(Modifier.fillMaxWidth()){Text(label,Modifier.weight(1f),style=MaterialTheme.typography.bodySmall);Text(value,Modifier.weight(1.3f),style=MaterialTheme.typography.labelLarge,textAlign=androidx.compose.ui.text.style.TextAlign.End)}
                     }
                 }

@@ -24,7 +24,7 @@ import org.json.JSONObject
             if(version.isNotEmpty())value=vm.thumbnail(account,path,version)
         }
         Surface(onClick={vm.openPhoto(type,id,name)},shape=MaterialTheme.shapes.medium,
-            modifier=Modifier.size(52.dp),color=MaterialTheme.colorScheme.primaryContainer){
+            modifier=if(type=="VENUE")Modifier.size(98.dp,76.dp) else Modifier.size(52.dp),color=MaterialTheme.colorScheme.primaryContainer){
             Box(contentAlignment=Alignment.Center){
                 val bitmap=image
                 if(bitmap!=null)Image(bitmap.asImageBitmap(),"Photo of $name",Modifier.fillMaxSize(),contentScale=ContentScale.Crop)

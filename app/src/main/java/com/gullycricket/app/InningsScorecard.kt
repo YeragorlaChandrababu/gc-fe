@@ -73,7 +73,7 @@ private val extraKeys=listOf("wides","noBalls","byes","legByes")
             if(playerNames!=null && row.optJSONObject("batting")!=null){
                 HorizontalDivider()
                 TextButton(onClick={expanded=!expanded}){Text(if(expanded)"Show summary" else "Full scorecard")}
-                if(expanded)PlayerFigures(row,playerNames,onPlayer=onPlayer)
+                if(expanded){InningsLeaders(row,playerNames);PlayerFigures(row,playerNames,onPlayer=onPlayer)}
             }
         }
     }

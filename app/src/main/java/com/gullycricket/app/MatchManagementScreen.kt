@@ -48,6 +48,10 @@ private fun teamName(m:MatchWorkspace,id:String)=m.teams.firstOrNull{it.optStrin
         item{DirectoryFilter(m.matches,"status",filter){filter=it}}
         if(m.matches.isEmpty())item{if(!w.loaded && s.refreshing)ListPlaceholder() else if(w.loaded)Text("No scheduled matches.")}
         items(m.matches.filter{filter.isEmpty() || it.optString("status")==filter},key={it.getString("id")}){row->
+            val finished=row.optString("status") in setOf("COMPLETED","CORRECTED_FINALIZED","AWAITING_RESULT_APPROVAL")
+            if((finished && (row.isNull("outcome") || row.isNull("home_score") || row.isNull("away_score"))) ||
+                (row.optString("status") in setOf("IN_PROGRESS","INNINGS_BREAK","SUSPENDED") && row.isNull("home_score") && row.isNull("away_score")))
+                LaunchedEffect(row.optString("id"),row.optLong("revision"),s.offline){vm.recoverClubScore(w,row)}
             Card(onClick={vm.openMatch(row.getString("id"))},enabled=!s.busy,modifier=Modifier.fillMaxWidth(),colors=CardDefaults.cardColors(containerColor=MaterialTheme.colorScheme.surfaceContainerLow)){
                 Column(Modifier.padding(12.dp),verticalArrangement=Arrangement.spacedBy(4.dp)){
                     Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically){
