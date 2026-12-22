@@ -536,7 +536,7 @@ class CricketViewModel(app:Application):AndroidViewModel(app) {
     fun refreshAccount()=browse("clubs",manual=true){if(api.hasSession()){loadAccount();loadOrganizations()}}
     fun visible(tab:String){
         val s=mutable.value
-        if(s.drafts.any{it.problem.isEmpty()} && connected() && System.currentTimeMillis()-lastClubRetry>30000L){
+        if(s.drafts.any{it.problem.isEmpty()} && connected() && System.currentTimeMillis()-lastClubRetry>(if(supportsChanges)30000L else 300000L)){
             if(supportsChanges && s.drafts.any{it.problem.isEmpty() && changeLevel(it.kind)<=changeVersion})syncClubs()
             else if(!s.busy && !s.refreshing && !s.restoring){
                 lastClubRetry=System.currentTimeMillis()
@@ -1076,6 +1076,16 @@ class CricketViewModel(app:Application):AndroidViewModel(app) {
             }
         }
     }
+    suspend fun linkedClub(id:String):String?{
+        val s=mutable.value
+        val account=s.account?.id?:return null
+        for(club in s.organizations){
+            val path="organizations/"+safeId(club.id)+"/matches?limit=50&offset=0"
+            val rows=try{jsonRows(clubStore.read(account,path,false))}catch(_:MissingClubPage){continue}
+            if(rows.any{it.optString("id")==id} && mutable.value.account?.id==account)return club.id
+        }
+        return null
+    }
     fun openMemberMatch(org:String,id:String,showClub:()->Unit)=run{
         val account=mutable.value.account?.id?:return@run
         loadOrganizations()
@@ -1498,7 +1508,7 @@ class CricketViewModel(app:Application):AndroidViewModel(app) {
     private suspend fun fetchInsights(i:Insights,append:Boolean=false){
         val base="organizations/"+safeId(i.org)
         val offset=if(append)i.offset+50 else 0
-        val filters=(if(i.format.isNotBlank())"&format="+i.format.also{require(it in setOf("T5","T10","T20","ODI","CUSTOM"))}else "")+
+        val filters=(if(i.format.isNotBlank())"&format="+i.format.also{require(it in setOf("T5","T10","T20","ODI","CUSTOM","SHORT_PITCH"))}else "")+
             (i.tournament?.let{"&tournament="+safeId(it)}?:"")
         val next=when(i.kind){
             "PLAYER","TEAM"->{
@@ -1566,7 +1576,7 @@ class CricketViewModel(app:Application):AndroidViewModel(app) {
     fun comparePlayer(id:String)=refresh run@{
         val i=mutable.value.insights?.takeIf{it.kind=="PLAYER"}?:return@run
         require(id!=i.id && i.comparisonCandidates.any{it.optString("id")==id})
-        val filters=listOfNotNull(i.format.takeIf{it.isNotBlank()}?.let{"format="+it.also{f->require(f in setOf("T5","T10","T20","ODI","CUSTOM"))}},
+        val filters=listOfNotNull(i.format.takeIf{it.isNotBlank()}?.let{"format="+it.also{f->require(f in setOf("T5","T10","T20","ODI","CUSTOM","SHORT_PITCH"))}},
             i.tournament?.let{"tournament="+safeId(it)}).joinToString("&")
         val stats=JSONObject(clubRead("organizations/"+safeId(i.org)+"/players/"+safeId(id)+"/statistics?"+filters))
         mutable.update{state->if(state.insights==i)state.copy(insights=i.copy(comparisonId=id,comparison=stats))else state}

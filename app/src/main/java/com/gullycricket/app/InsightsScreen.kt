@@ -149,10 +149,15 @@ private fun JSONObject.value(key:String)=if(isNull(key))"—" else optString(key
             "LEADERS"->{
                 item{Choice("Leaderboard",i.metric,listOf("RUNS" to "Most runs","WICKETS" to "Most wickets","FOURS" to "Most fours","SIXES" to "Most sixes")){if(!s.busy)vm.filterInsights(metric=it)}}
                 val key=i.metric.lowercase();val max=i.rows.maxOfOrNull{it.optDouble(key,0.0)}?.coerceAtLeast(1.0)?:1.0
+                val ranks=i.rows.map{it.optLong(key)}.withIndex().groupBy{it.value}.mapValues{it.value.first().index+1}
                 items(i.rows,key={it.getString("playerId")}){r->
                     OutlinedCard(onClick={vm.openInsights("PLAYER",r.getString("playerId"),r.optString("name"),i.tournament)},enabled=!s.busy,modifier=Modifier.fillMaxWidth()){
                         Column(Modifier.padding(10.dp),verticalArrangement=Arrangement.spacedBy(4.dp)){
-                            Row{Text(r.optString("name"),Modifier.weight(1f),style=MaterialTheme.typography.titleMedium);Text(r.value(key))}
+                            Row(horizontalArrangement=Arrangement.spacedBy(8.dp)){
+                                Text(if(r.optLong(key)>0)"#"+ranks[r.optLong(key)] else "—",color=MaterialTheme.colorScheme.primary)
+                                Text(r.optString("name"),Modifier.weight(1f),style=MaterialTheme.typography.titleMedium)
+                                Text(r.value(key))
+                            }
                             LinearProgressIndicator(progress={(r.optDouble(key,0.0)/max).toFloat().coerceIn(0f,1f)},modifier=Modifier.fillMaxWidth())
                             Text(r.optLong("matches").toString()+" matches",style=MaterialTheme.typography.labelSmall)
                         }
