@@ -20,7 +20,7 @@ import android.graphics.BitmapFactory
 internal fun photoInitials(name:String)=name.trim().split(Regex("\\s+")).filter{it.isNotBlank()}
     .take(2).joinToString(""){it.take(1)}.uppercase().ifBlank{"?"}
 
-data class PhotoPanel(val account:String,val path:String,val title:String,val bytes:ByteArray?,val canEdit:Boolean,val loading:Boolean=false,val failed:Boolean=false,val name:String=title,val expected:Boolean=false)
+data class PhotoPanel(val account:String,val path:String,val title:String,val bytes:ByteArray?,val canEdit:Boolean,val loading:Boolean=false,val failed:Boolean=false,val name:String=title,val expected:Boolean=false,val revision:Long=-1)
 @Composable internal fun PhotoScreen(vm:CricketViewModel,s:CricketState){
     val photo=s.photo?:return
     var remove by remember(photo.path){mutableStateOf(false)}
@@ -51,13 +51,20 @@ data class PhotoPanel(val account:String,val path:String,val title:String,val by
             },Modifier.align(Alignment.CenterHorizontally),style=MaterialTheme.typography.bodyMedium,color=MaterialTheme.colorScheme.onSurfaceVariant)
             if(retry)TextButton(onClick=vm::retryPhoto,enabled=!s.busy,modifier=Modifier.align(Alignment.CenterHorizontally)){Text("Retry")}
         }
-        val draft=s.drafts.firstOrNull{it.kind=="photo" && it.target==photo.path.substringAfterLast("/")}
+        val draft=s.drafts.firstOrNull{if(photo.path=="users/me/photo")it.kind=="portrait" else it.kind=="photo" && it.target==photo.path.substringAfterLast("/")}
         if(draft!=null)Text(if(draft.problem.isBlank())"Photo change waiting to sync" else "Check saved changes before trying again.",color=MaterialTheme.colorScheme.tertiary)
+        if(draft?.kind=="portrait"){
+            if(draft.problem.isEmpty())TextButton(onClick={vm.syncClubs()},enabled=!s.busy){Text("Sync now")}
+            else {
+                Text(draft.problem,color=MaterialTheme.colorScheme.error)
+                TextButton(onClick={vm.syncClubs(draft.id)},enabled=!s.busy){Text("Discard local change and reload")}
+            }
+        }
         if(photo.canEdit && !photo.loading && draft==null){
             Actions{Button(onClick={pick.launch("image/*")},enabled=!s.busy){Text(if(image==null && !photo.failed)"Choose photo" else "Replace photo")}
             if(image!=null)OutlinedButton(onClick={remove=true},enabled=!s.busy){Text("Remove photo")}
             }
         }
     }
-    if(remove)AlertDialog(onDismissRequest={remove=false},title={Text("Remove photo?")},text={Text("This removes the stored photo from the server.")},confirmButton={Button(onClick={vm.removePhoto();remove=false},enabled=!s.busy){Text("Remove")}},dismissButton={TextButton(onClick={remove=false}){Text("Cancel")}})
+    if(remove)AlertDialog(onDismissRequest={remove=false},title={Text("Remove photo?")},text={Text("The photo will be removed when the change syncs.")},confirmButton={Button(onClick={vm.removePhoto();remove=false},enabled=!s.busy){Text("Remove")}},dismissButton={TextButton(onClick={remove=false}){Text("Cancel")}})
 }

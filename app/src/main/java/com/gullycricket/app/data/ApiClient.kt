@@ -193,13 +193,35 @@ class ApiClient(private val origin:String,private val sessions:SessionStorage) {
     // SessionStore synchronizes reads and writes. The marker survives token rotation.
     // Local ball entry must not wait for a network call holding the API mutex.
     suspend fun sessionMarker():String?=withContext(Dispatchers.IO){sessions.read()?.marker?.takeIf{it.isNotBlank()}}
+    private fun portraitKey(tokens:Tokens):String {
+        val rev=tokens.profile?.let{JSONObject(it).optLong("portraitRevision",-1)}?:-1
+        return if(rev<0)tokens.marker else tokens.marker+":"+rev
+    }
+    suspend fun changePortrait(account:String,request:JSONObject,bytes:ByteArray?):String=withContext(Dispatchers.IO){lock.withLock{
+        val session=sessions.read()?:throw AccountChanged()
+        val profile=JSONObject(session.profile?:throw AccountChanged())
+        if(profile.getString("id")!=account || request.getString("account")!=account)throw AccountChanged()
+        if(bytes!=null)request.put("image",android.util.Base64.encodeToString(bytes,android.util.Base64.NO_WRAP))
+        val reply=authorizedLocked("users/me/photo/changes","POST",request)
+        val receipt=JSONObject(reply)
+        check(receipt.getString("id")==account)
+        val current=sessions.read()?:throw AccountChanged()
+        profile.put("portraitRevision",receipt.getLong("revision")).put("hasPhoto",bytes!=null)
+        sessions.write(current.copy(profile=profile.toString()))
+        rememberPhoto(bytes)
+        reply
+    }}
+    suspend fun portraitRevision(id:String):Long=withContext(Dispatchers.IO){
+        val metadata=sessions.read()?.profile?.let{JSONObject(it)}
+        if(metadata?.optString("id")==id)metadata.optLong("portraitRevision",-1) else -1L
+    }
     suspend fun cachedPortrait(id:String):ByteArray?=withContext(Dispatchers.IO){
         val current=sessions.read()?:return@withContext null
         if(current.profile?.let{JSONObject(it).optString("id")}!=id)return@withContext null
-        sessions.portrait(current.marker)
+        sessions.portrait(portraitKey(current))
     }
     private fun rememberPhoto(bytes:ByteArray?):ByteArray? {
-        try{sessions.read()?.let{sessions.savePortrait(it.marker,bytes)}}
+        try{sessions.read()?.let{sessions.savePortrait(portraitKey(it),bytes)}}
         catch(e:Exception){Diagnostics.failure(Area.MEDIA,e)}
         return bytes
     }
@@ -265,6 +287,11 @@ class ApiClient(private val origin:String,private val sessions:SessionStorage) {
         val profile=JSONObject(authorizedLocked(if(portrait)"users/me/profile?includePhoto=true" else "users/me/profile"))
         if(profile.getString("id")!=account)throw AccountChanged()
         if(portrait){
+            if(profile.has("portraitRevision")){
+                val current=sessions.read()?:throw AccountChanged()
+                val metadata=JSONObject(profile.toString()).apply{remove("portrait")}
+                sessions.write(current.copy(profile=metadata.toString()))
+            }
             if(!profile.isNull("portrait")){
                 val encoded=profile.getString("portrait")
                 require(encoded.length<=2796204)

@@ -48,10 +48,6 @@ class CricketViewModel(app:Application):AndroidViewModel(app) {
                     api.cachedProfile()?.let { cached ->
                         applyProfile(cached,true)
                         restoreClubs(cached.getString("id"))
-                        val id=cached.getString("id")
-                        api.cachedPortrait(id)?.let { bytes ->
-                            mutable.update{it.copy(extras=it.extras.copy(portrait=bytes))}
-                        }
                     }
                     if(connected()){
                         loadAccount()
@@ -101,6 +97,7 @@ class CricketViewModel(app:Application):AndroidViewModel(app) {
     private var lastFallback=0L
     private var supportsChanges=false
     private var changeVersion=1
+    private var serverHasPhoto=false
     private var syncingClubs=false
     private var lastClubRetry=0L
     private suspend fun clubRead(path:String,force:Boolean=false):String{
@@ -114,7 +111,22 @@ class CricketViewModel(app:Application):AndroidViewModel(app) {
     }
     private suspend fun updateDrafts(id:String){
         val queue=clubStore.pending(id)
+        val before=mutable.value.drafts.firstOrNull{it.kind=="portrait"}
+        val draft=queue.firstOrNull{it.kind=="portrait"}
         mutable.update{if(it.account?.id==id)it.copy(drafts=queue) else it}
+        if(before!=draft && (before!=null || draft!=null))restorePortrait(id,draft)
+    }
+    private suspend fun restorePortrait(id:String,draft:ClubDraft?=mutable.value.drafts.firstOrNull{it.kind=="portrait"}){
+        val pending=draft!=null && draft.problem.isEmpty()
+        val revision=api.portraitRevision(id)
+        val bytes=if(pending)clubStore.portraitPreview(id,requireNotNull(draft).id) else api.cachedPortrait(id)
+        val checked=pending || bytes!=null || (revision>=0 && !serverHasPhoto)
+        mutable.update{state->
+            if(state.account?.id!=id)state else state.copy(
+                extras=state.extras.copy(portrait=bytes,portraitChecked=checked),
+                photo=state.photo?.let{panel->if(panel.path!="users/me/photo")panel else
+                    panel.copy(bytes=bytes,expected=bytes!=null,loading=false,failed=false,revision=revision)})
+        }
     }
     private suspend fun submitClub(w:Workspace,kind:String,body:JSONObject,target:String?=null,match:MatchWorkspace?=null,title:String?=null):String?{
         val account=mutable.value.account?.id?:throw AccountChanged()
@@ -142,12 +154,17 @@ class CricketViewModel(app:Application):AndroidViewModel(app) {
                 if(connected() && supportsChanges){
                     val saved=clubStore.flush(id,changeVersion)
                     if(saved.isNotEmpty() && mutable.value.account?.id==id){
-                        mutable.update{it.copy(message="Club changes synced · "+saved.size)}
+                        mutable.update{it.copy(message="Changes synced · "+saved.size)}
                         clubCache.clear()
                         recentStats.evictAll()
                     }
                 }
                 updateDrafts(id)
+                if(state.drafts.any{it.kind=="portrait" && it.id==discard} && connected()){
+                    loadAccount()
+                    loadPortrait(false)
+                }
+                if(state.drafts.isNotEmpty() && state.drafts.all{it.kind=="portrait"})return@launch
                 val now=mutable.value
                 val w=now.workspace
                 val match=now.matchWorkspace
@@ -310,6 +327,7 @@ class CricketViewModel(app:Application):AndroidViewModel(app) {
         val o=api.profile()
         applyProfile(o,false)
         updateDrafts(o.getString("id"))
+        restorePortrait(o.getString("id"))
         refreshRecovery()
     }
     private fun applyProfile(o:JSONObject,offline:Boolean){
@@ -317,6 +335,7 @@ class CricketViewModel(app:Application):AndroidViewModel(app) {
         val changed=mutable.value.account?.id!=a.id
         if(changed)clearPrivate()
         supportsChanges=o.optBoolean("clubChanges")
+        serverHasPhoto=o.optBoolean("hasPhoto")
         changeVersion=o.optInt("clubChangeVersion",1)
         if(o.optInt("termsRevision")>=1)prefs.edit().putBoolean(termsKey(a.id),true).apply()
         prefs.edit().putString("theme",a.theme).apply()
@@ -348,6 +367,7 @@ class CricketViewModel(app:Application):AndroidViewModel(app) {
     }
     private suspend fun restoreClubs(id:String){
         updateDrafts(id)
+        restorePortrait(id)
         try{showClubs(JSONArray(clubStore.read(id,"organizations",false)))}catch(_:MissingClubPage){}
     }
     private suspend fun loadOrganizations() {
@@ -760,7 +780,8 @@ class CricketViewModel(app:Application):AndroidViewModel(app) {
     private suspend fun loadPortrait(force:Boolean){
         val state=mutable.value
         val id=state.account?.id?:return
-        if(state.offlineIdentity || (state.extras.portraitChecked && !force))return
+        if(state.drafts.any{it.kind=="portrait" && it.problem.isEmpty()})return
+        if(state.offlineIdentity || (state.extras.portraitChecked && (!force || changeVersion>=5)))return
         val bytes=try{api.photo(id,"users/me/photo")}
         catch(e:CancellationException){throw e}
         catch(e:Exception){
@@ -768,7 +789,9 @@ class CricketViewModel(app:Application):AndroidViewModel(app) {
             Diagnostics.failure(Area.MEDIA,e)
             return
         }
-        mutable.update{if(it.account?.id==id)it.copy(extras=it.extras.copy(portrait=bytes,portraitChecked=true)) else it}
+        val revision=api.portraitRevision(id)
+        mutable.update{if(it.account?.id==id)it.copy(extras=it.extras.copy(portrait=bytes,portraitChecked=true),
+            photo=it.photo?.let{panel->if(panel.path=="users/me/photo")panel.copy(bytes=bytes,revision=revision,failed=false,expected=bytes!=null) else panel}) else it}
     }
 
     suspend fun notificationCount(){
@@ -1520,8 +1543,8 @@ class CricketViewModel(app:Application):AndroidViewModel(app) {
         val row=s.workspace?.rows?.firstOrNull{it.optString("id")==id || it.optString("player_id")==id}
         val expected=row!=null && !row.isNull("photo_version") && row.optString("photo_version").isNotBlank()
         val empty=type!="SELF" && row!=null && row.has("photo_version") && !expected
-        val cached=empty || (type=="SELF" && s.extras.portraitChecked)
-        val panel=PhotoPanel(a.id,path,title,if(cached && type=="SELF")s.extras.portrait else null,edit,loading=!cached,name=if(type=="SELF")a.name else title,expected=expected || (type=="SELF" && s.extras.portrait!=null))
+        val cached=empty || (type=="SELF" && (s.extras.portraitChecked || !connected()))
+        val panel=PhotoPanel(a.id,path,title,if(cached && type=="SELF")s.extras.portrait else null,edit,loading=!cached,revision=if(type=="SELF")api.portraitRevision(a.id) else -1L,name=if(type=="SELF")a.name else title,expected=expected || (type=="SELF" && s.extras.portrait!=null))
         val waiting=if(type!="SELF" && id!=null && s.drafts.any{it.kind=="photo" && it.target==id})clubStore.savedPhoto(a.id,id) else null
         if(waiting!=null){
             val bytes=if(waiting.has("image"))android.util.Base64.decode(waiting.getString("image"),android.util.Base64.NO_WRAP) else null
@@ -1567,7 +1590,8 @@ class CricketViewModel(app:Application):AndroidViewModel(app) {
     private suspend fun readPhoto(panel:PhotoPanel){
         try{
             val data=if(!panel.expected && panel.path!="users/me/photo")api.preview(panel.account,panel.path) else api.photo(panel.account,panel.path)
-            mutable.update{if(it.photo===panel)it.copy(photo=panel.copy(bytes=data,loading=false)) else it}
+            val revision=if(panel.path=="users/me/photo")api.portraitRevision(panel.account) else -1L
+            mutable.update{if(it.photo===panel)it.copy(photo=panel.copy(bytes=data,loading=false,revision=revision)) else it}
         }catch(e:CancellationException){throw e}
         catch(e:Exception){
             if(e is AccountChanged || (e is ApiError && e.status in setOf(401,403,404))){
@@ -1586,7 +1610,26 @@ class CricketViewModel(app:Application):AndroidViewModel(app) {
         readPhoto(panel)
     }
     private suspend fun queueClubPhoto(panel:PhotoPanel,bytes:ByteArray?):Boolean {
-        if(panel.path=="users/me/photo" || (connected() && changeVersion<4))return false
+        if(panel.path=="users/me/photo"){
+            if(panel.revision<0){
+                if(!connected())throw JournalConflict("Refresh Account online once to enable offline photo changes.")
+                return false
+            }
+            val key=clubStore.queuePortrait(panel.account,panel.revision,bytes)
+            updateDrafts(panel.account)
+            val saved=if(connected() && changeVersion>=5)clubStore.flush(panel.account,changeVersion)[key] else null
+            if(saved!=null)serverHasPhoto=bytes!=null
+            updateDrafts(panel.account)
+            val problem=mutable.value.drafts.firstOrNull{it.id==key}?.problem
+            mutable.update{it.copy(message=when{
+                !problem.isNullOrEmpty()->problem
+                saved==null->"Profile photo change saved on this device"
+                bytes==null->"Photo removed."
+                else->"Photo saved."
+            })}
+            return true
+        }
+        if(connected() && changeVersion<4)return false
         val w=mutable.value.workspace?:throw AccountChanged()
         val target=panel.path.substringAfterLast("/")
         val type=panel.path.substringBeforeLast("/").substringAfterLast("/")

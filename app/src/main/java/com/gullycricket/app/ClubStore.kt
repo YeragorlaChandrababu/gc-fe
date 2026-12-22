@@ -19,6 +19,7 @@ class MissingClubPage:IOException()
 // Private database, excluded from Android backups. Never share pages or receipts between origins or accounts.
 internal class ClubStore(context:Context,private val api:ApiClient,private val origin:String):
     SQLiteOpenHelper(context,java.io.File(context.noBackupFilesDir,"clubs.db").absolutePath,null,1){
+    private val vault=SessionStore(context,origin)
     private val syncLock=Mutex()
     override fun onCreate(db:SQLiteDatabase){
         db.execSQL("CREATE TABLE pages(owner TEXT,path TEXT,body TEXT,stamp INTEGER,PRIMARY KEY(owner,path))")
@@ -107,6 +108,26 @@ internal class ClubStore(context:Context,private val api:ApiClient,private val o
         }
     }
 
+    suspend fun queuePortrait(account:String,revision:Long,bytes:ByteArray?)=withContext(Dispatchers.IO){
+        require(revision>=0)
+        syncLock.withLock{
+            if(pending(account).any{it.kind=="portrait"})throw JournalConflict("Review the saved profile photo change first.")
+            val id=UUID.randomUUID().toString()
+            val data=JSONObject().put("account",account).put("target",account).put("commandId",id)
+                .put("expectedRevision",revision).put("remove",bytes==null)
+            if(bytes!=null)data.put("encrypted",vault.sealPortrait(account,id,bytes))
+            writableDatabase.execSQL("INSERT INTO changes(owner,id,org,club,kind,title,body) VALUES(?,?,?,?,?,?,?)",
+                arrayOf(owner(account),id,account,"Account","portrait",if(bytes==null)"Remove profile photo" else "Update profile photo",data.toString()))
+            id
+        }
+    }
+    suspend fun portraitPreview(account:String,id:String):ByteArray?=withContext(Dispatchers.IO){
+        readableDatabase.rawQuery("SELECT body FROM changes WHERE owner=? AND id=? AND kind='portrait'",arrayOf(owner(account),id)).use{
+            if(!it.moveToFirst())return@withContext null
+            val data=JSONObject(it.getString(0))
+            if(data.getBoolean("remove"))null else vault.openPortrait(account,id,data.getString("encrypted"))
+        }
+    }
     suspend fun enqueue(account:String,w:Workspace,kind:String,body:JSONObject,id:String?,match:MatchWorkspace?=null,title:String?=null):String=withContext(Dispatchers.IO){
         val key=UUID.randomUUID().toString()
         val command=JSONObject().put("commandId",key).put("kind",kind).put("body",body)
@@ -227,14 +248,19 @@ internal class ClubStore(context:Context,private val api:ApiClient,private val o
                     if(it.moveToFirst())it.getString(0) to it.getString(1) else null
                 }?:continue
                 val response=try{
-                    api.forAccount(account,"organizations/"+safeId(entry.first)+"/changes","POST",JSONObject(entry.second).apply{remove("_preview")})
+                    if(draft.kind=="portrait"){
+                        val request=JSONObject(entry.second)
+                        request.remove("target")
+                        val bytes=if(request.getBoolean("remove"))null else vault.openPortrait(account,draft.id,request.remove("encrypted") as String)
+                        api.changePortrait(account,request,bytes)
+                    }else api.forAccount(account,"organizations/"+safeId(entry.first)+"/changes","POST",JSONObject(entry.second).apply{remove("_preview")})
                 }catch(e:ApiError){
                     Diagnostics.record(Area.ACTION,Outcome.RESPONSE,e.status,code=e.code)
                     val error=when(e.status){
                         404->if(version>=2)"Record no longer available. Refresh the club." else break
                         400,413,422->"Check the entered details."
                         403->"Permission changed. Contact the club owner."
-                        409->"The record changed or conflicts with another entry. Review the latest club data."
+                        409->if(draft.kind=="portrait")"Your profile photo changed on another device. Review it before trying again." else "The record changed or conflicts with another entry. Review the latest club data."
                         else->break
                     }
                     expireAffected(owner(account),entry.first,draft.kind)
@@ -270,6 +296,7 @@ internal fun mergeClubMatch(fresh:JSONObject,prior:JSONObject?):JSONObject{
 
 internal val rosterChanges=setOf("endRoster","jersey")
 internal fun changeLevel(kind:String)=when(kind){
+    "portrait"->5
     "photo","selection",in tournamentChanges->4
     in rosterChanges->3
     in expandedChanges->2

@@ -57,3 +57,9 @@ Record build, device, scenario, result and issue link for each test. Collect rea
 - [ ] Submit after testing eligibility and approval. Monitor crashes, ANRs, service errors and failed scoring sync. Prepare a higher-version fix for a bad Play build.
 
 [Testing rules](https://support.google.com/googleplay/android-developer/answer/14151465) · [Signing](https://developer.android.com/studio/publish/app-signing) · [Deletion](https://support.google.com/googleplay/android-developer/answer/13327111)
+
+## Offline photo release checks
+
+Use two signed-in devices on a test account with the V21 database update. Open Account online on both devices, then take device A offline. Save a new photo on A, restart A and confirm the preview survives. Replace the photo on B, reconnect A and verify the conflict. Discard A's draft and check that both devices display B's photo. Repeat with a removal. Check that a different account cannot see the queued preview. Verify a routine Account refresh with an unchanged revision skips the portrait download.
+
+The CI bundle uses a disposable signing key and an invalid test endpoint. Use the production signing script and a verified public service for a Play upload.

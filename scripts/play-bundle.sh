@@ -15,7 +15,13 @@ if [[ "${GC_SMOKE_TEST:-0}" == 1 ]]; then
     name=smoke-only
 else
     [[ "$GC_API_URL" =~ ^https://([A-Za-z0-9-]+\.)+[A-Za-z]{2,}(:[0-9]+)?/?$ ]]
-    case "${GC_API_URL,,}" in *.invalid*|*.localhost*|*.local/*|*.example*|*.test/*) echo 'Choose a production origin' >&2; exit 1;; esac
+    host=${GC_API_URL#https://}
+    host=${host%%[:/]*}
+    case "${host,,}" in
+        *.invalid|*.localhost|*.local|*.example|*.test|example.com|*.example.com|example.net|*.example.net|example.org|*.example.org)
+            echo 'Choose a production origin' >&2
+            exit 1;;
+    esac
     name=GullyCricket
 fi
 # Keep passwords out of arguments, Gradle, and files. A missing password prompts locally.

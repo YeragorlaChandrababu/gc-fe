@@ -83,6 +83,12 @@ jobs:
           trap 'rm -f "$GC_UPLOAD_STORE"' EXIT
           export GC_UPLOAD_PASSWORD="$(openssl rand -hex 24)"
           keytool -genkeypair -keystore "$GC_UPLOAD_STORE" -storetype PKCS12 -storepass:env GC_UPLOAD_PASSWORD -alias smoke -keyalg RSA -keysize 2048 -validity 365 -dname "CN=Disposable CI" -noprompt
+          for host in api.test api.local:8443 api.example.com/ ci.invalid; do
+            if GC_SMOKE_TEST=0 GC_API_URL="https://$host" bash scripts/play-bundle.sh > "$RUNNER_TEMP/origin-check" 2>&1; then
+              exit 1
+            fi
+            grep -q 'Choose a production origin' "$RUNNER_TEMP/origin-check"
+          done
           bash scripts/play-bundle.sh
 
   scoring-journal:

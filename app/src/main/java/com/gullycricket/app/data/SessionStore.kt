@@ -46,6 +46,21 @@ class SessionStore(context:Context,private val origin:String):SessionStorage {
         try{stream.write(encrypted);image.finishWrite(stream)}
         catch(e:Exception){image.failWrite(stream);throw e}
     }
+    internal fun sealPortrait(account:String,id:String,data:ByteArray):String {
+        require(data.size in 1..700000)
+        val cipher=Cipher.getInstance("AES/GCM/NoPadding")
+        cipher.init(Cipher.ENCRYPT_MODE,key())
+        cipher.updateAAD(binding("draft:$account:$id"))
+        return Base64.encodeToString(cipher.iv+cipher.doFinal(data),Base64.NO_WRAP)
+    }
+    internal fun openPortrait(account:String,id:String,value:String):ByteArray {
+        val packed=Base64.decode(value,Base64.NO_WRAP)
+        require(packed.size in 29..700028)
+        val cipher=Cipher.getInstance("AES/GCM/NoPadding")
+        cipher.init(Cipher.DECRYPT_MODE,key(),GCMParameterSpec(128,packed.copyOfRange(0,12)))
+        cipher.updateAAD(binding("draft:$account:$id"))
+        return cipher.doFinal(packed,12,packed.size-12)
+    }
     private val alias="gc_session_v1"
     private fun key():SecretKey {
         val ks=KeyStore.getInstance("AndroidKeyStore").apply{load(null)}

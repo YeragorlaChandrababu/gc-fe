@@ -21,6 +21,29 @@ import java.util.UUID
 
 @RunWith(AndroidJUnit4::class)
 class ScoringJournalTest{
+    @Test fun portraitSurvivesRestartWithoutClubOrNetworkAndStaysAccountScoped()=runBlocking{
+        val ctx=InstrumentationRegistry.getInstrumentation().targetContext
+        val storage=SessionStore(ctx,origin)
+        val api=ApiClient(origin,storage)
+        val other=UUID.randomUUID().toString()
+        val bytes=ByteArray(700000){(it%221).toByte()}
+        val first=ClubStore(ctx,api,origin)
+        val id=first.queuePortrait(account,3,bytes)
+        first.close()
+        val reopened=ClubStore(ctx,api,origin)
+        try{
+            assertTrue(reopened.flush(account,4).isEmpty())
+            assertEquals("portrait",reopened.pending(account).single().kind)
+            assertArrayEquals(bytes,reopened.portraitPreview(account,id))
+            assertNull(reopened.portraitPreview(other,id))
+            assertTrue(runCatching{reopened.queuePortrait(account,3,null)}.exceptionOrNull() is JournalConflict)
+            val deletion=reopened.queuePortrait(other,8,null)
+            assertNull(reopened.portraitPreview(other,deletion))
+            val sealedImage=storage.sealPortrait(account,id,byteArrayOf(1,2,3))
+            assertTrue(runCatching{storage.openPortrait(other,id,sealedImage)}.isFailure)
+        }finally{reopened.close()}
+    }
+
     @Test fun pendingClubSelectionPhotoAndFixtureStayPrivateUntilUpgrade()=runBlocking{
         val ctx=InstrumentationRegistry.getInstrumentation().targetContext
         val api=ApiClient(origin,SessionStore(ctx,origin))
