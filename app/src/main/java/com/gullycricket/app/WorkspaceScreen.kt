@@ -136,6 +136,8 @@ internal fun human(value:String)=value.replace('_',' ').lowercase().replaceFirst
         items(visibleRows.filter{row->(filter.isEmpty() || row.optString(field.orEmpty())==filter) && listOf("display_name","name","address","player_name","claimant_name","claimant_username","username","jersey_number").any{row.optString(it).contains(search.trim(),true)}}){r->
             val type=when(w.page){WorkspacePage.PLAYERS->"PLAYER";WorkspacePage.TEAMS->"TEAM";WorkspacePage.VENUES->"VENUE";else->""}
             val id=r.optString("id")
+            val directoryDraft=if(type.isEmpty())null else s.drafts.firstOrNull{it.kind==w.page.path && (it.target==id || it.id==id)}
+            val pending=directoryDraft!=null && directoryDraft.problem.isEmpty()
             val rosterDraft=if(roster)s.drafts.firstOrNull{it.target==id && it.team==w.teamId && it.kind in rosterChanges} else null
             val claimDraft=s.drafts.firstOrNull{it.target==id && ((it.kind=="claim" && type=="PLAYER") || (it.kind=="withdraw" && w.page==WorkspacePage.CLAIMS))}
             val name=if(w.page==WorkspacePage.STAFF)w.choices.firstOrNull{it.optString("user_id")==r.optString("user_id")}?.optString("display_name")?:"Member"
@@ -147,11 +149,12 @@ internal fun human(value:String)=value.replace('_',' ').lowercase().replaceFirst
                     if(w.page in setOf(WorkspacePage.ROSTER,WorkspacePage.SQUAD_PLAYERS))DirectoryPhoto(vm,s.account?.id.orEmpty(),w.org.id,"PLAYER",r,name)
                     Column(Modifier.weight(1f).clickable(enabled=type.isNotEmpty()){expanded=if(expanded==id)"" else id},verticalArrangement=Arrangement.spacedBy(2.dp)){
                         val profileId=if(roster)r.optString("player_id") else id
-                        Text(name,Modifier.clickable(enabled=(type=="PLAYER" || roster || w.page==WorkspacePage.SQUAD_PLAYERS) && !r.optBoolean("localPending") && profileId.isNotBlank()){
+                        Text(name,Modifier.clickable(enabled=(type=="PLAYER" || roster || w.page==WorkspacePage.SQUAD_PLAYERS) && !pending && profileId.isNotBlank()){
                             vm.openInsights("PLAYER",profileId,name)
                         },style=MaterialTheme.typography.titleMedium)
                         if(claimDraft!=null)Text(if(claimDraft.problem.isNotBlank())"Check saved changes" else if(claimDraft.kind=="claim")"Claim waiting to sync" else "Withdrawal waiting to sync",style=MaterialTheme.typography.labelSmall,color=MaterialTheme.colorScheme.tertiary)
-                        if(r.optBoolean("localPending"))Text("Saved on device · Pending sync",color=MaterialTheme.colorScheme.tertiary,style=MaterialTheme.typography.labelSmall)
+                        if(directoryDraft!=null && directoryDraft.problem.isNotEmpty())Text("Edit needs review · Open Club changes",color=MaterialTheme.colorScheme.error,style=MaterialTheme.typography.labelSmall)
+                        else if(pending)Text("Saved on device · Pending sync",color=MaterialTheme.colorScheme.tertiary,style=MaterialTheme.typography.labelSmall)
                         val info=when(w.page){
                             WorkspacePage.PLAYERS->listOf(human(r.optString("playing_role")),if(r.optBoolean("mine"))"Your profile" else if(r.optBoolean("claimed"))"Claimed" else if(!r.isNull("pending_claim"))"Claim pending" else "Unclaimed").joinToString(" · ")
                             WorkspacePage.TEAMS->if(r.has("roster_count"))r.optInt("roster_count").toString()+" active players"+(if(r.has("squads"))" · "+r.optInt("squads")+" squads" else "") else "Team"
@@ -184,7 +187,7 @@ internal fun human(value:String)=value.replace('_',' ').lowercase().replaceFirst
                             Text(detail,style=MaterialTheme.typography.bodySmall,color=MaterialTheme.colorScheme.onSurfaceVariant)
                         }
                     }
-                    if(type.isNotEmpty() && !r.optBoolean("localPending"))Options("Options for "+name,!s.busy,buildList<Pair<String,()->Unit>>{
+                    if(type.isNotEmpty() && !pending)Options("Options for "+name,!s.busy,buildList<Pair<String,()->Unit>>{
                         add("Details" to {expanded=if(expanded==id)"" else id})
                         if(admin)add("Edit "+type.lowercase() to {target=r;dialog="Edit "+type.lowercase()})
                         if(type!="VENUE")add("Statistics" to {vm.openInsights(type,id,name)})

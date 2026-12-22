@@ -143,7 +143,7 @@ class CricketViewModel(app:Application):AndroidViewModel(app) {
         }
         return result
     }
-    fun syncClubs(discard:String?=null){
+    fun syncClubs(discard:String?=null,retryEdit:String?=null){
         val state=mutable.value
         val id=state.account?.id?:return
         if(syncingClubs || state.busy || state.restoring)return
@@ -151,16 +151,25 @@ class CricketViewModel(app:Application):AndroidViewModel(app) {
         lastClubRetry=System.currentTimeMillis()
         viewModelScope.launch{
             try{
+                if(retryEdit!=null && (!connected() || !supportsChanges)){
+                    mutable.update{it.copy(message="Connect and refresh Account before retrying. Your edit is saved.")}
+                    return@launch
+                }
                 if(discard!=null)clubStore.discardRejected(id,discard)
                 if(connected() && supportsChanges){
-                    val saved=clubStore.flush(id,changeVersion)
+                    val saved=clubStore.flush(id,changeVersion,retryEdit)
                     if(saved.isNotEmpty() && mutable.value.account?.id==id){
-                        mutable.update{it.copy(message="Changes synced · "+saved.size)}
+                        mutable.update{it.copy(message=if(retryEdit!=null)"Edit saved successfully." else "Changes synced · "+saved.size)}
                         clubCache.clear()
                         recentStats.evictAll()
                     }
                 }
                 updateDrafts(id)
+                if(retryEdit!=null && mutable.value.account?.id==id){
+                    mutable.value.drafts.firstOrNull{it.id==retryEdit}?.let{draft->
+                        mutable.update{it.copy(message="Edit still saved locally. "+draft.problem)}
+                    }
+                }
                 if(state.drafts.any{it.kind=="portrait" && it.id==discard} && connected()){
                     loadAccount()
                     loadPortrait(false)

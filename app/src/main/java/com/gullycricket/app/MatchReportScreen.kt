@@ -375,7 +375,7 @@ internal fun MatchWorkspace.playerLabels()=lineups.associate{row->
     }
     if(show)AlertDialog(onDismissRequest={show=false},title={Text("Saved on this device")},
         text={Column(Modifier.verticalScroll(rememberScrollState()),verticalArrangement=Arrangement.spacedBy(8.dp)){
-            Text("Pending changes retry when connected to an updated server. Rejected changes stay here for review.")
+            Text("Sync now sends pending changes. Retry a rejected edit separately to check it against the latest club data.")
             for(row in s.drafts){
                 HorizontalDivider()
                 Text(row.club+" · "+human(row.kind),style=MaterialTheme.typography.labelMedium)
@@ -390,6 +390,7 @@ internal fun MatchWorkspace.playerLabels()=lineups.associate{row->
                 },style=MaterialTheme.typography.bodySmall)
                 if(row.problem.isNotEmpty()){
                     Text(row.problem,color=MaterialTheme.colorScheme.error)
+                    if(row.isDirectoryEdit())TextButton(enabled=!s.busy,onClick={vm.syncClubs(retryEdit=row.id);show=false}){Text("Retry saved edit")}
                     TextButton(onClick={if(discard==row.id){vm.syncClubs(row.id);discard=null}else discard=row.id}){
                         Text(if(discard==row.id)"Confirm discard" else "Discard rejected change")
                     }

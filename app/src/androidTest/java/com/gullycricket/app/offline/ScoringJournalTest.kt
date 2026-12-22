@@ -2,6 +2,9 @@ package com.gullycricket.app.offline
 
 import androidx.room.Room
 import com.gullycricket.app.ClubStore
+import com.gullycricket.app.shouldSend
+import com.gullycricket.app.sendDirectoryEdit
+import com.gullycricket.app.data.ApiError
 import com.gullycricket.app.Workspace
 import com.gullycricket.app.Organization
 import com.gullycricket.app.mergeClubMatch
@@ -172,6 +175,43 @@ class ScoringJournalTest{
         assertTrue(player.getBoolean("localPending"))
         reopened.close()
     }
+    @Test fun rejectedEditCanBeRetriedWithOriginalReceiptAfterRestart()=runBlocking{
+        val ctx=InstrumentationRegistry.getInstrumentation().targetContext
+        val api=ApiClient(origin,SessionStore(ctx,origin))
+        val target=UUID.randomUUID().toString()
+        val player=JSONObject().put("id",target).put("display_name","Old name")
+        val w=Workspace(Organization(org,"Club","OWNER","CLUB"),rows=listOf(player))
+        val first=ClubStore(ctx,api,origin)
+        val key=first.enqueue(account,w,"players",JSONObject().put("displayName","New name"),target)
+        first.writableDatabase.execSQL("UPDATE changes SET problem=? WHERE id=?",arrayOf("Record no longer available. Refresh the club.",key))
+        first.close()
+        val store=ClubStore(ctx,api,origin)
+        try{
+            val draft=store.pending(account).single()
+            assertFalse(draft.shouldSend(5,null))
+            assertFalse(draft.shouldSend(5,"different"))
+            assertTrue(draft.shouldSend(5,key))
+            val command=store.readableDatabase.rawQuery("SELECT body FROM changes WHERE id=?",arrayOf(key)).use{
+                assertTrue(it.moveToFirst())
+                JSONObject(it.getString(0))
+            }
+            assertEquals(key,command.getString("commandId"))
+            assertEquals("Old name",command.getJSONObject("before").getString("display_name"))
+            val paths=mutableListOf<String>()
+            sendDirectoryEdit(command){route->
+                paths.add(route)
+                if(route=="directory-edits")throw ApiError(404)
+                JSONObject().put("id",target).toString()
+            }
+            assertEquals(listOf("directory-edits","changes"),paths)
+            paths.clear()
+            val error=runCatching{sendDirectoryEdit(command){paths.add(it);throw ApiError(409)}}.exceptionOrNull()
+            assertEquals(409,(error as ApiError).status)
+            assertEquals(listOf("directory-edits"),paths)
+            assertTrue(runCatching{sendDirectoryEdit(command){"""{"id":"wrong"}"""}}.isFailure)
+        }finally{store.close()}
+    }
+
     @Test fun equalRevisionCannotEraseResults(){
         val fresh=JSONObject().put("id",match).put("status","COMPLETED").put("revision",9)
         val old=JSONObject(fresh.toString()).put("winner","XI").put("home_score","40/2 (5.0)")

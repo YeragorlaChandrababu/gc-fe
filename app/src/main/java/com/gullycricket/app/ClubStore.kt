@@ -278,11 +278,11 @@ internal class ClubStore(context:Context,private val api:ApiClient,private val o
         for(area in areas)writableDatabase.execSQL("UPDATE pages SET stamp=0 WHERE owner=? AND path LIKE ?",arrayOf(user,"organizations/$org/$area%"))
     }
 
-    suspend fun flush(account:String,version:Int=1):Map<String,String> = withContext(Dispatchers.IO){
+    suspend fun flush(account:String,version:Int=1,retryEdit:String?=null):Map<String,String> = withContext(Dispatchers.IO){
         syncLock.withLock{
             val results=mutableMapOf<String,String>()
             for(draft in pending(account)){
-                if(draft.problem.isNotEmpty() || version<changeLevel(draft.kind))continue
+                if(!draft.shouldSend(version,retryEdit))continue
                 val entry=readableDatabase.rawQuery("SELECT org,body FROM changes WHERE owner=? AND id=?",arrayOf(owner(account),draft.id)).use{
                     if(it.moveToFirst())it.getString(0) to it.getString(1) else null
                 }?:continue
@@ -292,11 +292,15 @@ internal class ClubStore(context:Context,private val api:ApiClient,private val o
                         request.remove("target")
                         val bytes=if(request.getBoolean("remove"))null else vault.openPortrait(account,draft.id,request.remove("encrypted") as String)
                         api.changePortrait(account,request,bytes)
+                    }else if(draft.isDirectoryEdit()){
+                        val command=JSONObject(entry.second)
+                        val base="organizations/"+safeId(entry.first)
+                        sendDirectoryEdit(command){suffix->api.forAccount(account,"$base/$suffix","POST",command)}
                     }else api.forAccount(account,"organizations/"+safeId(entry.first)+"/changes","POST",JSONObject(entry.second).apply{remove("_preview")})
                 }catch(e:ApiError){
                     Diagnostics.record(Area.ACTION,Outcome.RESPONSE,e.status,code=e.code)
                     val error=when(e.status){
-                        404->if(version>=2)"Record no longer available. Refresh the club." else break
+                        404,405->if(draft.isDirectoryEdit())"Edit could not be confirmed. Check the club and retry the saved edit." else if(version>=2)"Record no longer available. Refresh the club." else break
                         400,413,422->"Check the entered details."
                         403->"Permission changed. Contact the club owner."
                         409->if(draft.kind=="portrait")"Your profile photo changed on another device. Review it before trying again." else "The record changed or conflicts with another entry. Review the latest club data."
@@ -378,4 +382,23 @@ internal fun patchDirectoryPage(page:String,command:JSONObject):String? {
         if(fields.has(key))row.put(key.replace(Regex("[A-Z]")){"_"+it.value.lowercase()},fields.get(key))
     }
     return rows.toString()
+}
+
+internal fun ClubDraft.isDirectoryEdit()=kind in setOf("players","teams","venues") && target.isNotBlank() && target!="null"
+
+internal fun ClubDraft.shouldSend(version:Int,retryEdit:String?):Boolean {
+    if(version<changeLevel(kind))return false
+    return if(retryEdit==null)problem.isEmpty() else id==retryEdit && problem.isNotEmpty() && isDirectoryEdit()
+}
+
+// Both routes validate the before-image under the same lock and share the command receipt.
+// Never switch to an unconditional PUT after a conflict or an uncertain response.
+internal suspend fun sendDirectoryEdit(command:JSONObject,post:suspend (String)->String):String {
+    val response=try{post("directory-edits")}catch(e:ApiError){
+        if(e.status!=404 && e.status!=405)throw e
+        post("changes")
+    }
+    if(runCatching{JSONObject(response).getString("id")}.getOrNull()!=command.getString("target"))
+        throw IOException("Directory edit receipt did not match the target")
+    return response
 }
