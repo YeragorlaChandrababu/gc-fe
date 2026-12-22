@@ -4,6 +4,7 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.material3.*
@@ -85,11 +86,11 @@ internal fun androidx.compose.foundation.lazy.LazyListScope.matchReportItems(vm:
                     val outs=selected.reportRows("fallOfWickets")
                     item{ReportLine("Fall of wickets","Score","Over",true)}
                     if(outs.isEmpty())item{Text("No wickets lost.",style=MaterialTheme.typography.bodySmall)}
-                    items(outs){w->ReportLine(player(w.optString("batterId")),"${w.optInt("score")}/${w.optInt("number")}",oversText(w.optInt("legalBalls")))}
+                    items(outs){w->ReportLine(player(w.optString("batterId")),"${w.optInt("score")}/${w.optInt("number")}",oversText(w.optInt("legalBalls")),leftTap={open(w.optString("batterId"))})}
                     item{ReportLine("Partnerships","Runs (B)","",true)}
                     items(selected.reportRows("partnerships")){p->
                         fun contribution(key:String)=p.optInt(key+"Runs").toString()+" ("+p.optInt(key+"Balls")+")"
-                        ReportLine(player(p.optString("batterOne"))+" "+contribution("one"),"${p.optInt("runs")} (${p.optInt("legalBalls")})",if(p.optString("batterOne")==p.optString("batterTwo"))"Solo" else player(p.optString("batterTwo"))+" "+contribution("two"))
+                        ReportLine(player(p.optString("batterOne"))+" "+contribution("one"),"${p.optInt("runs")} (${p.optInt("legalBalls")})",if(p.optString("batterOne")==p.optString("batterTwo"))"Solo" else player(p.optString("batterTwo"))+" "+contribution("two"),leftTap={open(p.optString("batterOne"))},rightTap={open(p.optString("batterTwo"))})
                     }
 
                 }
@@ -137,7 +138,7 @@ internal fun androidx.compose.foundation.lazy.LazyListScope.matchReportItems(vm:
                         Row(Modifier.fillMaxWidth().padding(vertical=5.dp),verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(10.dp)){
                             BallChip("W"+row.optInt("number"))
                             Column(Modifier.weight(1f)){
-                                Text(player(row.optString("batterId"))+if(row.has("batterRuns"))"  ${row.optInt("batterRuns")} (${row.optInt("batterBalls")})" else "",style=MaterialTheme.typography.titleSmall)
+                                Text(player(row.optString("batterId"))+if(row.has("batterRuns"))"  ${row.optInt("batterRuns")} (${row.optInt("batterBalls")})" else "",modifier=Modifier.clickable{open(row.optString("batterId"))},style=MaterialTheme.typography.titleSmall)
                                 Text(human(how)+fieldingNote(row,::player),style=MaterialTheme.typography.bodySmall,color=colors.onSurfaceVariant)
                             }
                             Column(horizontalAlignment=Alignment.End){
@@ -227,7 +228,11 @@ internal fun androidx.compose.foundation.lazy.LazyListScope.matchReportItems(vm:
                                 BallChip(token)
                             }
                             Column(Modifier.weight(1f)){
-                                Text(player(row.optString("bowlerId"))+" to "+player(row.optString("strikerId")),modifier=Modifier.clickable{open(row.optString("strikerId"))},style=MaterialTheme.typography.bodyMedium)
+                                Row{
+                                    Text(player(row.optString("bowlerId")),Modifier.weight(1f).clickable{open(row.optString("bowlerId"))},style=MaterialTheme.typography.bodyMedium)
+                                    Text(" to ")
+                                    Text(player(row.optString("strikerId")),Modifier.weight(1f).clickable{open(row.optString("strikerId"))},style=MaterialTheme.typography.bodyMedium)
+                                }
                                 if(row.optBoolean("retiredAtLimit"))Text("Retired at run limit · No wicket",style=MaterialTheme.typography.labelMedium,color=colors.primary)
                                 Text(if(wicket)"OUT · "+player(row.optString("dismissed"))+" · "+human(row.optString("dismissal"))+(if(row.isNull("fielderId"))"" else " · "+player(row.optString("fielderId")))+if(runs>0)" · $text" else "" else text,style=MaterialTheme.typography.titleSmall,color=if(wicket)colors.error else colors.primary)
                             }
@@ -256,14 +261,14 @@ internal fun androidx.compose.foundation.lazy.LazyListScope.matchReportItems(vm:
     }
 }
 
-@Composable private fun ReportLine(left:String,center:String,right:String,header:Boolean=false){
+@Composable private fun ReportLine(left:String,center:String,right:String,header:Boolean=false,leftTap:(()->Unit)?=null,rightTap:(()->Unit)?=null){
     val c=MaterialTheme.colorScheme
     Surface(color=if(header)c.surfaceContainerHighest else c.surface){
         Column{
             Row(Modifier.fillMaxWidth().padding(horizontal=6.dp,vertical=5.dp),verticalAlignment=Alignment.CenterVertically){
-                Text(left,Modifier.weight(2f),style=MaterialTheme.typography.bodySmall)
+                Text(left,Modifier.weight(2f).clickable(enabled=leftTap!=null){leftTap?.invoke()},style=MaterialTheme.typography.bodySmall)
                 Text(center,Modifier.weight(1.2f),style=MaterialTheme.typography.labelLarge,textAlign=androidx.compose.ui.text.style.TextAlign.Center)
-                Text(right,Modifier.weight(2f),style=MaterialTheme.typography.bodySmall,textAlign=androidx.compose.ui.text.style.TextAlign.End)
+                Text(right,Modifier.weight(2f).clickable(enabled=rightTap!=null){rightTap?.invoke()},style=MaterialTheme.typography.bodySmall,textAlign=androidx.compose.ui.text.style.TextAlign.End)
             }
             HorizontalDivider(color=c.outlineVariant.copy(alpha=.55f))
         }

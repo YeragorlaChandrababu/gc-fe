@@ -98,12 +98,14 @@ class CricketViewModel(app:Application):AndroidViewModel(app) {
     private var activeKey:String?=null
     private val origin=serverOrigin(app)
     private val clubStore by lazy{ClubStore(getApplication<Application>(),api,origin)}
+    private var lastFallback=0L
     private var supportsChanges=false
     private var syncingClubs=false
     private var lastClubRetry=0L
     private suspend fun clubRead(path:String,force:Boolean=false):String{
         val id=mutable.value.account?.id?:throw AccountChanged()
         val body=clubStore.read(id,path,connected(),force || (manualRequest && mutable.value.refreshing)){
+            lastFallback=android.os.SystemClock.elapsedRealtime()
             mutable.update{it.copy(offline=true)}
         }
         if(mutable.value.account?.id!=id)throw AccountChanged()
@@ -264,7 +266,7 @@ class CricketViewModel(app:Application):AndroidViewModel(app) {
             try{
                 block()
                 currentCoroutineContext().ensureActive()
-                if(background && key!=null && connected())mutable.update{it.copy(offline=false)}
+                if(background && key!=null && connected() && android.os.SystemClock.elapsedRealtime()-lastFallback>5000)mutable.update{it.copy(offline=false)}
             }catch(e:Exception){
                 if(e is CancellationException)throw e
                 currentCoroutineContext().ensureActive()
@@ -435,7 +437,10 @@ class CricketViewModel(app:Application):AndroidViewModel(app) {
     fun visible(tab:String){
         val s=mutable.value
         if(s.drafts.any{it.problem.isEmpty()} && connected() && System.currentTimeMillis()-lastClubRetry>30000L)syncClubs()
-        if(!connected() && s.account!=null && !s.restoring){mutable.update{it.copy(offline=true)};return}
+        if(!connected() && s.account!=null && !s.restoring){
+            mutable.update{it.copy(offline=true)}
+            if(tab=="CLUBS")return
+        }
         if(s.busy || s.refreshing || s.detail!=null || s.photo!=null || s.insights!=null || s.awards!=null)return
         when(tab){
             "MATCHES"->listing(s.filter,false)
@@ -590,9 +595,12 @@ class CricketViewModel(app:Application):AndroidViewModel(app) {
         if(!connected())return
         viewModelScope.launch{
             delay(1200)
-            for(kind in listOf("teams","venues","members","matches","tournaments","player-claims")){
+            for(kind in listOf("teams","venues","players","members","matches","tournaments","player-claims")){
                 if(mutable.value.account?.id!=id || mutable.value.workspace?.org?.id!=o.id || !connected())break
-                try{clubRead("organizations/"+safeId(o.id)+"/"+kind+"?limit=50&offset=0")}
+                try{
+                    val path="organizations/"+safeId(o.id)+"/"+kind
+                    if(kind in setOf("teams","venues","players"))allRows(path) else clubRead(path+"?limit=50&offset=0")
+                }
                 catch(e:CancellationException){throw e}
                 catch(_:java.io.IOException){break}
             }
@@ -959,7 +967,7 @@ class CricketViewModel(app:Application):AndroidViewModel(app) {
         if(s.matchWorkspace.recovered)return@run
         val key=account+"/"+w.org.id+"/"+id
         val hit=reports.get(key)?.takeIf{s.matchWorkspace.report==null && it.optLong("revision")==s.matchWorkspace.scorecard?.optLong("revision")}
-        val report=hit?:try{JSONObject(clubRead(orgBase(w)+"/matches/"+safeId(id)+"/report?recentLimit=100"))}
+        val report=hit?:try{JSONObject(clubRead(orgBase(w)+"/matches/"+safeId(id)+"/report?recentLimit=100",force=true))}
         catch(e:ApiError){
             if(e.status in setOf(401,403,404))mutable.update{now->
                 if(now.account?.id==account && now.workspace?.org?.id==w.org.id && now.matchWorkspace.detail?.optString("id")==id)
@@ -1385,7 +1393,7 @@ class CricketViewModel(app:Application):AndroidViewModel(app) {
         previews.get(key)?.let{return it}
         kotlinx.coroutines.delay(130)
         return try{
-            val data=api.preview(account,path)?:return null
+            val data=clubStore.preview(account,path,version,connected())?:return null
             val bitmap=kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Default){
                 val bounds=android.graphics.BitmapFactory.Options().apply{inJustDecodeBounds=true}
                 android.graphics.BitmapFactory.decodeByteArray(data,0,data.size,bounds)
@@ -1401,7 +1409,8 @@ class CricketViewModel(app:Application):AndroidViewModel(app) {
         }catch(e:CancellationException){throw e}
         catch(e:Exception){Diagnostics.failure(Area.MEDIA,e);null}
     }
-    private fun photoChanged(path:String,available:Boolean){
+    private suspend fun photoChanged(path:String,available:Boolean){
+        mutable.value.account?.let{clubStore.expire(it.id)}
         if(path=="users/me/photo")return
         clubCache.clear()
         val id=path.substringAfterLast("/")

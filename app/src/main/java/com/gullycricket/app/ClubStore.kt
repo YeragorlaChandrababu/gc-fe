@@ -32,6 +32,16 @@ internal class ClubStore(context:Context,private val api:ApiClient,private val o
         if(raw.toByteArray().size>1400000)return
         writableDatabase.execSQL("INSERT OR REPLACE INTO pages VALUES(?,?,?,?)",arrayOf(owner(account),path,raw,System.currentTimeMillis()))
     }
+    suspend fun preview(account:String,path:String,version:String,online:Boolean):ByteArray?=withContext(Dispatchers.IO){
+        val key="$path?thumbnail=$version"
+        val body=cached(account,key)?.first
+        if(body!=null)return@withContext android.util.Base64.decode(body,android.util.Base64.NO_WRAP)
+        if(!online)return@withContext null
+        val data=api.preview(account,path)?:return@withContext null
+        writableDatabase.delete("pages","owner=? AND path LIKE ?",arrayOf(owner(account),"$path?thumbnail=%"))
+        save(account,key,android.util.Base64.encodeToString(data,android.util.Base64.NO_WRAP))
+        data
+    }
     suspend fun expire(account:String)=withContext(Dispatchers.IO){
         writableDatabase.execSQL("UPDATE pages SET stamp=0 WHERE owner=?",arrayOf(owner(account)))
     }
@@ -157,7 +167,7 @@ internal class ClubStore(context:Context,private val api:ApiClient,private val o
                 val db=writableDatabase
                 db.beginTransaction()
                 try{
-                    db.execSQL("UPDATE pages SET stamp=0 WHERE owner=? AND path LIKE ?",arrayOf(owner(account),"organizations/"+entry.first+"/"+draft.kind+"%"))
+                    db.execSQL("UPDATE pages SET stamp=0 WHERE owner=? AND path LIKE ?",arrayOf(owner(account),"organizations/"+entry.first+"/"+(if(draft.kind in setOf("roster","squads"))"teams" else draft.kind)+"%"))
                     db.delete("changes","owner=? AND id=?",arrayOf(owner(account),draft.id))
                     db.setTransactionSuccessful()
                 }finally{db.endTransaction()}
