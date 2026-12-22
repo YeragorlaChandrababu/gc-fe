@@ -341,7 +341,15 @@ class CricketViewModel(app:Application):AndroidViewModel(app) {
     }
     private fun showClubs(list:JSONArray){
         loadedAt["clubs"]=System.currentTimeMillis()
-        mutable.update{it.copy(organizations=(0 until list.length()).map{i->val o=list.getJSONObject(i);Organization(o.getString("id"),o.getString("name"),o.getString("role"),o.getString("kind"),o.optString("description"))})}
+        val clubs=(0 until list.length()).map{i->val o=list.getJSONObject(i);Organization(o.getString("id"),o.getString("name"),o.getString("role"),o.getString("kind"),o.optString("description"))}
+        val previous=mutable.value.workspace?.org
+        if(previous!=null && clubs.none{it.id==previous.id && it.role==previous.role}){
+            clubCache.clear()
+            reports.evictAll()
+            recentStats.evictAll()
+            mutable.update{it.copy(organizations=clubs,workspace=null,insights=null,awards=null,photo=null,
+                matchWorkspace=MatchWorkspace(),tournamentWorkspace=TournamentWorkspace())}
+        }else mutable.update{it.copy(organizations=clubs)}
     }
     fun login(identifier:String,password:String)=save("login"){
         api.login(identifier.trim(),password);loadAccount();loadOrganizations()
@@ -436,7 +444,14 @@ class CricketViewModel(app:Application):AndroidViewModel(app) {
     fun refreshAccount()=browse("clubs",manual=true){if(api.hasSession()){loadAccount();loadOrganizations()}}
     fun visible(tab:String){
         val s=mutable.value
-        if(s.drafts.any{it.problem.isEmpty()} && connected() && System.currentTimeMillis()-lastClubRetry>30000L)syncClubs()
+        if(s.drafts.any{it.problem.isEmpty()} && connected() && System.currentTimeMillis()-lastClubRetry>30000L){
+            if(supportsChanges)syncClubs()
+            else if(!s.busy && !s.refreshing && !s.restoring){
+                lastClubRetry=System.currentTimeMillis()
+                browse("clubs",quiet=true){loadAccount();loadOrganizations()}
+                return
+            }
+        }
         if(!connected() && s.account!=null && !s.restoring){
             mutable.update{it.copy(offline=true)}
             if(tab=="CLUBS")return

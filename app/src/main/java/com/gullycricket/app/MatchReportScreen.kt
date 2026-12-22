@@ -34,215 +34,215 @@ internal fun androidx.compose.foundation.lazy.LazyListScope.matchReportItems(vm:
     var page by tab
     var filter by selection
     val selected=innings.firstOrNull{it.optInt("number")==inning}?:innings.lastOrNull()
-        if(selected==null)item{EmptyNotice("No innings started.",R.drawable.gc_chart)}
-        else{
-            item{
-                Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.spacedBy(6.dp)){
-                    innings.forEach{row->
-                        val chosen=row==selected
-                        Surface(onClick={inning=row.optInt("number")},modifier=Modifier.weight(1f),shape=MaterialTheme.shapes.medium,
-                            color=if(chosen)colors.primaryContainer else colors.surfaceContainerHigh){
-                            Column(Modifier.padding(10.dp)){
-                                Text(team(row.optString("battingTeam")),style=MaterialTheme.typography.titleSmall)
-                                Text("${row.optInt("runs")}/${row.optInt("wickets")}  ("+oversText(row.optInt("legalBalls"))+")",style=MaterialTheme.typography.titleMedium)
-                                Text("RR "+rateText(row.optInt("runs"),row.optInt("legalBalls")),style=MaterialTheme.typography.labelMedium)
-                            }
+    if(selected==null)item{EmptyNotice("No innings started.",R.drawable.gc_chart)}
+    else{
+        item{
+            Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.spacedBy(6.dp)){
+                innings.forEach{row->
+                    val chosen=row==selected
+                    Surface(onClick={inning=row.optInt("number")},modifier=Modifier.weight(1f),shape=MaterialTheme.shapes.medium,
+                        color=if(chosen)colors.primaryContainer else colors.surfaceContainerHigh){
+                        Column(Modifier.padding(10.dp)){
+                            Text(team(row.optString("battingTeam")),style=MaterialTheme.typography.titleSmall)
+                            Text("${row.optInt("runs")}/${row.optInt("wickets")}  ("+oversText(row.optInt("legalBalls"))+")",style=MaterialTheme.typography.titleMedium)
+                            Text("RR "+rateText(row.optInt("runs"),row.optInt("legalBalls")),style=MaterialTheme.typography.labelMedium)
                         }
-                    }
-                }
-                Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),horizontalArrangement=Arrangement.spacedBy(6.dp)){
-                    listOf("Scorecard","Overs","Wickets","Partnerships","Commentary").forEach{label->
-                        FilterChip(selected=page==label,onClick={page=label},label={Text(label)})
                     }
                 }
             }
-            when(page){
-                "Scorecard"->{
-                    val snapshot=report.optJSONObject("scorecard")?:m.scorecard?.takeIf{it.optLong("revision")==report.optLong("revision")}
-                    val line=snapshot?.reportRows("innings")?.firstOrNull{it.optInt("number")==selected.optInt("number")}
-                    item{
-                        Surface(color=androidx.compose.ui.graphics.Color(0xFF00695C),contentColor=androidx.compose.ui.graphics.Color.White,shape=MaterialTheme.shapes.small){
-                            Row(Modifier.fillMaxWidth().padding(10.dp)){
-                                Text(team(selected.optString("battingTeam")),Modifier.weight(1f),style=MaterialTheme.typography.titleSmall)
-                                Text("${selected.optInt("runs")}/${selected.optInt("wickets")}  ("+oversText(selected.optInt("legalBalls"))+" ov)",style=MaterialTheme.typography.titleSmall)
-                            }
-                        }
-                    }
-                    item{
-                        val stand=selected.reportRows("partnerships").lastOrNull()?.takeUnless{it.optBoolean("endedByWicket")}
-                        val last=selected.reportRows("fallOfWickets").lastOrNull()
-                        if(stand!=null)Text((if(selected.optBoolean("complete"))"Unbroken stand" else "Partnership")+"  ${stand.optInt("runs")} (${stand.optInt("legalBalls")})",style=MaterialTheme.typography.labelLarge)
-                        if(last!=null)Text("Last wicket  "+player(last.optString("batterId"))+" · ${last.optInt("score")}/${last.optInt("number")} in "+oversText(last.optInt("legalBalls"))+" ov",style=MaterialTheme.typography.bodySmall)
-                        val recent=selected.reportRows("overs").lastOrNull()?.optJSONArray("balls")
-                        if(recent!=null)Row(Modifier.horizontalScroll(rememberScrollState()),verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(4.dp)){
-                            Text("Recent",style=MaterialTheme.typography.labelMedium)
-                            (0 until recent.length()).forEach{BallChip(recent.optString(it))}
-                        }
-                    }
-                    item{
-                        if(line!=null)Column(verticalArrangement=Arrangement.spacedBy(4.dp)){PlayerFigures(line,names,report=selected,onPlayer=::open)}
-                        else Text("Pull down to update the player figures.")
-                    }
-                    val outs=selected.reportRows("fallOfWickets")
-                    item{ReportLine("Fall of wickets","Score","Over",true)}
-                    if(outs.isEmpty())item{Text("No wickets lost.",style=MaterialTheme.typography.bodySmall)}
-                    items(outs){w->ReportLine(player(w.optString("batterId")),"${w.optInt("score")}/${w.optInt("number")}",oversText(w.optInt("legalBalls")),leftTap={open(w.optString("batterId"))})}
-                    item{ReportLine("Partnerships","Runs (B)","",true)}
-                    items(selected.reportRows("partnerships")){p->
-                        fun contribution(key:String)=p.optInt(key+"Runs").toString()+" ("+p.optInt(key+"Balls")+")"
-                        ReportLine(player(p.optString("batterOne"))+" "+contribution("one"),"${p.optInt("runs")} (${p.optInt("legalBalls")})",if(p.optString("batterOne")==p.optString("batterTwo"))"Solo" else player(p.optString("batterTwo"))+" "+contribution("two"),leftTap={open(p.optString("batterOne"))},rightTap={open(p.optString("batterTwo"))})
-                    }
-
-                }
-                "Overs"->{
-                    val rows=selected.reportRows("overs")
-                    val peak=(rows.maxOfOrNull{it.optInt("runs")}?:0).coerceAtLeast(1)
-                    item{SectionLabel("Over by over",R.drawable.gc_chart)}
-                    if(rows.isEmpty())item{Text("No deliveries yet.")}
-                    items(rows.asReversed(),key={"over-"+it.optInt("number")}){row->
-                        val runs=row.optInt("runs")
-                        val outs=row.optInt("wickets")
-                        val balls=row.optJSONArray("balls")
-                        Card(Modifier.fillMaxWidth(),colors=CardDefaults.cardColors(containerColor=colors.surfaceContainerLow)){
-                            Column(Modifier.padding(10.dp),verticalArrangement=Arrangement.spacedBy(6.dp)){
-                                Row(verticalAlignment=Alignment.CenterVertically){
-                                    Text("Over "+row.optInt("number"),style=MaterialTheme.typography.titleSmall)
-                                    Text(if(row.isNull("bowlerId"))"" else player(row.optString("bowlerId")),Modifier.weight(1f).clickable(enabled=!row.isNull("bowlerId")){open(row.optString("bowlerId"))}.padding(horizontal=8.dp),style=MaterialTheme.typography.bodySmall)
-                                    Text(row.optString("cumulativeRuns")+if(row.has("cumulativeWickets"))"/"+row.optInt("cumulativeWickets") else "",style=MaterialTheme.typography.titleMedium)
-                                }
-                                if(balls!=null)Row(Modifier.horizontalScroll(rememberScrollState()),horizontalArrangement=Arrangement.spacedBy(5.dp)){
-                                    var legal=0
-                                    repeat(balls.length()){index->
-                                        val token=balls.optString(index)
-                                        Column(horizontalAlignment=Alignment.CenterHorizontally){
-                                            Text("${row.optInt("number")-1}.${legal+1}",style=MaterialTheme.typography.labelSmall)
-                                            BallChip(token)
-                                        }
-                                        if("wd" !in token && "nb" !in token)legal++
-                                    }
-                                }
-                                Row(verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(8.dp)){
-                                    LinearProgressIndicator(progress={runs.toFloat()/peak},modifier=Modifier.weight(1f),color=if(outs>0)colors.error else colors.primary)
-                                    Text((if(runs==1)"1 run" else "$runs runs")+(if(outs>0)" · $outs W" else "")+if(row.optInt("legalBalls")<6)" · Partial" else "",style=MaterialTheme.typography.labelLarge)
-                                }
-                            }
-                        }
-                    }
-                }
-                "Wickets"->{
-                    val rows=selected.reportRows("fallOfWickets")
-                    item{SectionLabel("Fall of wickets",R.drawable.gc_pulse)}
-                    if(rows.isEmpty())item{Text("No wickets lost.")}
-                    items(rows){row->
-                        val how=row.optString("dismissal")
-                        Row(Modifier.fillMaxWidth().padding(vertical=5.dp),verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(10.dp)){
-                            BallChip("W"+row.optInt("number"))
-                            Column(Modifier.weight(1f)){
-                                Text(player(row.optString("batterId"))+if(row.has("batterRuns"))"  ${row.optInt("batterRuns")} (${row.optInt("batterBalls")})" else "",modifier=Modifier.clickable{open(row.optString("batterId"))},style=MaterialTheme.typography.titleSmall)
-                                Text(human(how)+fieldingNote(row,::player),style=MaterialTheme.typography.bodySmall,color=colors.onSurfaceVariant)
-                            }
-                            Column(horizontalAlignment=Alignment.End){
-                                Text("${row.optInt("score")}/${row.optInt("number")}",style=MaterialTheme.typography.titleMedium)
-                                Text(oversText(row.optInt("legalBalls"))+" ov",style=MaterialTheme.typography.labelMedium)
-                            }
-                        }
-                        HorizontalDivider()
-                    }
-                }
-                "Partnerships"->{
-                    val rows=selected.reportRows("partnerships")
-                    item{SectionLabel("Partnerships",R.drawable.gc_cricket)}
-                    items(rows){row->
-                        val runs=row.optInt("runs")
-                        val balls=row.optInt("legalBalls")
-                        val one=row.optInt("oneRuns");val two=row.optInt("twoRuns")
-                        val extras=(runs-one-two).coerceAtLeast(0)
-                        Card(Modifier.fillMaxWidth(),colors=CardDefaults.cardColors(containerColor=colors.surfaceContainerLow)){
-                            Column(Modifier.padding(12.dp),verticalArrangement=Arrangement.spacedBy(6.dp)){
-                                Row(verticalAlignment=Alignment.CenterVertically){
-                                    Text("$runs runs · $balls balls",Modifier.weight(1f),style=MaterialTheme.typography.titleMedium)
-                                    Text(if(row.optBoolean("endedByWicket"))"Wicket" else if(row!==rows.lastOrNull())"Retirement" else if(selected.optBoolean("complete"))"Unbroken" else "Current",style=MaterialTheme.typography.labelLarge,color=colors.primary)
-                                }
-                                Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.spacedBy(8.dp)){
-                                    Text(player(row.optString("batterOne")),Modifier.weight(1f).clickable{open(row.optString("batterOne"))},style=MaterialTheme.typography.bodyMedium)
-                                    Text(if(row.optString("batterOne")==row.optString("batterTwo"))"Solo" else player(row.optString("batterTwo")),Modifier.weight(1f).clickable{open(row.optString("batterTwo"))},textAlign=androidx.compose.ui.text.style.TextAlign.End,style=MaterialTheme.typography.bodyMedium)
-                                }
-                                if(row.has("oneRuns")){
-                                    Row(Modifier.fillMaxWidth().height(7.dp)){
-                                        if(one>0)Surface(Modifier.weight(one.toFloat()).fillMaxHeight(),color=colors.primary){}
-                                        if(extras>0 || runs==0)Surface(Modifier.weight(extras.coerceAtLeast(1).toFloat()).fillMaxHeight(),color=colors.outlineVariant){}
-                                        if(two>0)Surface(Modifier.weight(two.toFloat()).fillMaxHeight(),color=colors.tertiary){}
-                                    }
-                                    Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.SpaceBetween){
-                                        Text("$one (${row.optInt("oneBalls")})",color=colors.primary)
-                                        Text("Extras $extras",style=MaterialTheme.typography.labelMedium)
-                                        if(row.optString("batterOne")!=row.optString("batterTwo"))Text("$two (${row.optInt("twoBalls")})",color=colors.tertiary)
-                                    }
-                                }
-                            }
-                        }
-                    }
-                }
-                else->{
-                    val recent=selected.reportRows("recentDeliveries").asReversed()
-                    item{
-                        Text("Latest ${recent.size} of ${selected.optInt("deliveryCount")} deliveries · newest first",style=MaterialTheme.typography.labelMedium)
-                        Row(Modifier.horizontalScroll(rememberScrollState()),horizontalArrangement=Arrangement.spacedBy(5.dp)){
-                            listOf("All","Boundaries","Wickets","Extras").forEach{label->FilterChip(selected=filter==label,onClick={filter=label},label={Text(label)})}
-                        }
-                    }
-                    val visible=recent.filter{when(filter){
-                        "Boundaries"->it.optBoolean("boundary")
-                        "Wickets"->!it.isNull("dismissal") && it.optString("dismissal")!="RETIRED_HURT"
-                        "Extras"->it.optString("type")!="LEGAL" || it.optString("runKind")!="BAT"
-                        else->true
-                    }}
-                    if(visible.isEmpty())item{Text("No matching deliveries.")}
-                    items(visible){row->
-                        val runs=row.optInt("runsAdded")
-                        val type=row.optString("type")
-                        if(row.optString("dismissal").startsWith("RETIRED_")){
-                            Row(Modifier.fillMaxWidth().padding(vertical=8.dp)){
-                                Text(player(row.optString("dismissed"))+" · "+human(row.optString("dismissal")),Modifier.weight(1f),style=MaterialTheme.typography.titleSmall)
-                                Text("${row.optInt("score")}/${row.optInt("wickets")}")
-                            }
-                            HorizontalDivider()
-                            return@items
-                        }
-                        val wicket=!row.isNull("dismissal")
-                        val token=when{row.optString("dismissal")=="SIX_OUT"->"6W";wicket->"W";type=="WIDE"->"${runs}wd";type=="NO_BALL"->"${runs}nb";runs==0->"·";else->runs.toString()}
-                        val text=when{
-                            type=="WIDE"->"Wide · $runs total"
-                            type=="NO_BALL"->"No ball · $runs total"
-                            row.optString("runKind")=="BYE"->if(runs==1)"1 bye" else "$runs byes"
-                            row.optString("runKind")=="LEG_BYE"->if(runs==1)"1 leg bye" else "$runs leg byes"
-                            row.optBoolean("boundary") && runs==4->"FOUR"
-                            row.optBoolean("boundary") && runs==6->"SIX"
-                            runs==0->"Dot ball"
-                            runs==1->"1 run"
-                            else->"$runs runs"
-                        }
-                        Row(Modifier.fillMaxWidth().padding(vertical=6.dp),horizontalArrangement=Arrangement.spacedBy(8.dp),verticalAlignment=Alignment.CenterVertically){
-                            Column(horizontalAlignment=Alignment.CenterHorizontally){
-                                Text("${row.optInt("over")-1}.${row.optInt("ball")}",style=MaterialTheme.typography.labelMedium)
-                                BallChip(token)
-                            }
-                            Column(Modifier.weight(1f)){
-                                Row{
-                                    Text(player(row.optString("bowlerId")),Modifier.weight(1f).clickable{open(row.optString("bowlerId"))},style=MaterialTheme.typography.bodyMedium)
-                                    Text(" to ")
-                                    Text(player(row.optString("strikerId")),Modifier.weight(1f).clickable{open(row.optString("strikerId"))},style=MaterialTheme.typography.bodyMedium)
-                                }
-                                if(row.optBoolean("retiredAtLimit"))Text("Retired at run limit · No wicket",style=MaterialTheme.typography.labelMedium,color=colors.primary)
-                                Text(if(wicket)"OUT · "+player(row.optString("dismissed"))+" · "+human(row.optString("dismissal"))+(if(row.isNull("fielderId"))"" else " · "+player(row.optString("fielderId")))+if(runs>0)" · $text" else "" else text,style=MaterialTheme.typography.titleSmall,color=if(wicket)colors.error else colors.primary)
-                            }
-                            Text("${row.optInt("score")}/${row.optInt("wickets")}",style=MaterialTheme.typography.labelLarge)
-                        }
-                        HorizontalDivider()
-                    }
+            Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),horizontalArrangement=Arrangement.spacedBy(6.dp)){
+                listOf("Scorecard","Overs","Wickets","Partnerships","Commentary").forEach{label->
+                    FilterChip(selected=page==label,onClick={page=label},label={Text(label)})
                 }
             }
         }
+        when(page){
+            "Scorecard"->{
+                val snapshot=report.optJSONObject("scorecard")?:m.scorecard?.takeIf{it.optLong("revision")==report.optLong("revision")}
+                val line=snapshot?.reportRows("innings")?.firstOrNull{it.optInt("number")==selected.optInt("number")}
+                item{
+                    Surface(color=androidx.compose.ui.graphics.Color(0xFF00695C),contentColor=androidx.compose.ui.graphics.Color.White,shape=MaterialTheme.shapes.small){
+                        Row(Modifier.fillMaxWidth().padding(10.dp)){
+                            Text(team(selected.optString("battingTeam")),Modifier.weight(1f),style=MaterialTheme.typography.titleSmall)
+                            Text("${selected.optInt("runs")}/${selected.optInt("wickets")}  ("+oversText(selected.optInt("legalBalls"))+" ov)",style=MaterialTheme.typography.titleSmall)
+                        }
+                    }
+                }
+                item{
+                    val stand=selected.reportRows("partnerships").lastOrNull()?.takeUnless{it.optBoolean("endedByWicket")}
+                    val last=selected.reportRows("fallOfWickets").lastOrNull()
+                    if(stand!=null)Text((if(selected.optBoolean("complete"))"Unbroken stand" else "Partnership")+"  ${stand.optInt("runs")} (${stand.optInt("legalBalls")})",style=MaterialTheme.typography.labelLarge)
+                    if(last!=null)Text("Last wicket  "+player(last.optString("batterId"))+" · ${last.optInt("score")}/${last.optInt("number")} in "+oversText(last.optInt("legalBalls"))+" ov",style=MaterialTheme.typography.bodySmall)
+                    val recent=selected.reportRows("overs").lastOrNull()?.optJSONArray("balls")
+                    if(recent!=null)Row(Modifier.horizontalScroll(rememberScrollState()),verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(4.dp)){
+                        Text("Recent",style=MaterialTheme.typography.labelMedium)
+                        (0 until recent.length()).forEach{BallChip(recent.optString(it))}
+                    }
+                }
+                item{
+                    if(line!=null)Column(verticalArrangement=Arrangement.spacedBy(4.dp)){PlayerFigures(line,names,report=selected,onPlayer=::open)}
+                    else Text("Pull down to update the player figures.")
+                }
+                val outs=selected.reportRows("fallOfWickets")
+                item{ReportLine("Fall of wickets","Score","Over",true)}
+                if(outs.isEmpty())item{Text("No wickets lost.",style=MaterialTheme.typography.bodySmall)}
+                items(outs){w->ReportLine(player(w.optString("batterId")),"${w.optInt("score")}/${w.optInt("number")}",oversText(w.optInt("legalBalls")),leftTap={open(w.optString("batterId"))})}
+                item{ReportLine("Partnerships","Runs (B)","",true)}
+                items(selected.reportRows("partnerships")){p->
+                    fun contribution(key:String)=p.optInt(key+"Runs").toString()+" ("+p.optInt(key+"Balls")+")"
+                    ReportLine(player(p.optString("batterOne"))+" "+contribution("one"),"${p.optInt("runs")} (${p.optInt("legalBalls")})",if(p.optString("batterOne")==p.optString("batterTwo"))"Solo" else player(p.optString("batterTwo"))+" "+contribution("two"),leftTap={open(p.optString("batterOne"))},rightTap={open(p.optString("batterTwo"))})
+                }
+
+            }
+            "Overs"->{
+                val rows=selected.reportRows("overs")
+                val peak=(rows.maxOfOrNull{it.optInt("runs")}?:0).coerceAtLeast(1)
+                item{SectionLabel("Over by over",R.drawable.gc_chart)}
+                if(rows.isEmpty())item{Text("No deliveries yet.")}
+                items(rows.asReversed(),key={"over-"+it.optInt("number")}){row->
+                    val runs=row.optInt("runs")
+                    val outs=row.optInt("wickets")
+                    val balls=row.optJSONArray("balls")
+                    Card(Modifier.fillMaxWidth(),colors=CardDefaults.cardColors(containerColor=colors.surfaceContainerLow)){
+                        Column(Modifier.padding(10.dp),verticalArrangement=Arrangement.spacedBy(6.dp)){
+                            Row(verticalAlignment=Alignment.CenterVertically){
+                                Text("Over "+row.optInt("number"),style=MaterialTheme.typography.titleSmall)
+                                Text(if(row.isNull("bowlerId"))"" else player(row.optString("bowlerId")),Modifier.weight(1f).clickable(enabled=!row.isNull("bowlerId")){open(row.optString("bowlerId"))}.padding(horizontal=8.dp),style=MaterialTheme.typography.bodySmall)
+                                Text(row.optString("cumulativeRuns")+if(row.has("cumulativeWickets"))"/"+row.optInt("cumulativeWickets") else "",style=MaterialTheme.typography.titleMedium)
+                            }
+                            if(balls!=null)Row(Modifier.horizontalScroll(rememberScrollState()),horizontalArrangement=Arrangement.spacedBy(5.dp)){
+                                var legal=0
+                                repeat(balls.length()){index->
+                                    val token=balls.optString(index)
+                                    Column(horizontalAlignment=Alignment.CenterHorizontally){
+                                        Text("${row.optInt("number")-1}.${legal+1}",style=MaterialTheme.typography.labelSmall)
+                                        BallChip(token)
+                                    }
+                                    if("wd" !in token && "nb" !in token)legal++
+                                }
+                            }
+                            Row(verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(8.dp)){
+                                LinearProgressIndicator(progress={runs.toFloat()/peak},modifier=Modifier.weight(1f),color=if(outs>0)colors.error else colors.primary)
+                                Text((if(runs==1)"1 run" else "$runs runs")+(if(outs>0)" · $outs W" else "")+if(row.optInt("legalBalls")<6)" · Partial" else "",style=MaterialTheme.typography.labelLarge)
+                            }
+                        }
+                    }
+                }
+            }
+            "Wickets"->{
+                val rows=selected.reportRows("fallOfWickets")
+                item{SectionLabel("Fall of wickets",R.drawable.gc_pulse)}
+                if(rows.isEmpty())item{Text("No wickets lost.")}
+                items(rows){row->
+                    val how=row.optString("dismissal")
+                    Row(Modifier.fillMaxWidth().padding(vertical=5.dp),verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(10.dp)){
+                        BallChip("W"+row.optInt("number"))
+                        Column(Modifier.weight(1f)){
+                            Text(player(row.optString("batterId"))+if(row.has("batterRuns"))"  ${row.optInt("batterRuns")} (${row.optInt("batterBalls")})" else "",modifier=Modifier.clickable{open(row.optString("batterId"))},style=MaterialTheme.typography.titleSmall)
+                            Text(human(how)+fieldingNote(row,::player),style=MaterialTheme.typography.bodySmall,color=colors.onSurfaceVariant)
+                        }
+                        Column(horizontalAlignment=Alignment.End){
+                            Text("${row.optInt("score")}/${row.optInt("number")}",style=MaterialTheme.typography.titleMedium)
+                            Text(oversText(row.optInt("legalBalls"))+" ov",style=MaterialTheme.typography.labelMedium)
+                        }
+                    }
+                    HorizontalDivider()
+                }
+            }
+            "Partnerships"->{
+                val rows=selected.reportRows("partnerships")
+                item{SectionLabel("Partnerships",R.drawable.gc_cricket)}
+                items(rows){row->
+                    val runs=row.optInt("runs")
+                    val balls=row.optInt("legalBalls")
+                    val one=row.optInt("oneRuns");val two=row.optInt("twoRuns")
+                    val extras=(runs-one-two).coerceAtLeast(0)
+                    Card(Modifier.fillMaxWidth(),colors=CardDefaults.cardColors(containerColor=colors.surfaceContainerLow)){
+                        Column(Modifier.padding(12.dp),verticalArrangement=Arrangement.spacedBy(6.dp)){
+                            Row(verticalAlignment=Alignment.CenterVertically){
+                                Text("$runs runs · $balls balls",Modifier.weight(1f),style=MaterialTheme.typography.titleMedium)
+                                Text(if(row.optBoolean("endedByWicket"))"Wicket" else if(row!==rows.lastOrNull())"Retirement" else if(selected.optBoolean("complete"))"Unbroken" else "Current",style=MaterialTheme.typography.labelLarge,color=colors.primary)
+                            }
+                            Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.spacedBy(8.dp)){
+                                Text(player(row.optString("batterOne")),Modifier.weight(1f).clickable{open(row.optString("batterOne"))},style=MaterialTheme.typography.bodyMedium)
+                                Text(if(row.optString("batterOne")==row.optString("batterTwo"))"Solo" else player(row.optString("batterTwo")),Modifier.weight(1f).clickable{open(row.optString("batterTwo"))},textAlign=androidx.compose.ui.text.style.TextAlign.End,style=MaterialTheme.typography.bodyMedium)
+                            }
+                            if(row.has("oneRuns")){
+                                Row(Modifier.fillMaxWidth().height(7.dp)){
+                                    if(one>0)Surface(Modifier.weight(one.toFloat()).fillMaxHeight(),color=colors.primary){}
+                                    if(extras>0 || runs==0)Surface(Modifier.weight(extras.coerceAtLeast(1).toFloat()).fillMaxHeight(),color=colors.outlineVariant){}
+                                    if(two>0)Surface(Modifier.weight(two.toFloat()).fillMaxHeight(),color=colors.tertiary){}
+                                }
+                                Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.SpaceBetween){
+                                    Text("$one (${row.optInt("oneBalls")})",color=colors.primary)
+                                    Text("Extras $extras",style=MaterialTheme.typography.labelMedium)
+                                    if(row.optString("batterOne")!=row.optString("batterTwo"))Text("$two (${row.optInt("twoBalls")})",color=colors.tertiary)
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+            else->{
+                val recent=selected.reportRows("recentDeliveries").asReversed()
+                item{
+                    Text("Latest ${recent.size} of ${selected.optInt("deliveryCount")} deliveries · newest first",style=MaterialTheme.typography.labelMedium)
+                    Row(Modifier.horizontalScroll(rememberScrollState()),horizontalArrangement=Arrangement.spacedBy(5.dp)){
+                        listOf("All","Boundaries","Wickets","Extras").forEach{label->FilterChip(selected=filter==label,onClick={filter=label},label={Text(label)})}
+                    }
+                }
+                val visible=recent.filter{when(filter){
+                    "Boundaries"->it.optBoolean("boundary")
+                    "Wickets"->!it.isNull("dismissal") && it.optString("dismissal")!="RETIRED_HURT"
+                    "Extras"->it.optString("type")!="LEGAL" || it.optString("runKind")!="BAT"
+                    else->true
+                }}
+                if(visible.isEmpty())item{Text("No matching deliveries.")}
+                items(visible){row->
+                    val runs=row.optInt("runsAdded")
+                    val type=row.optString("type")
+                    if(row.optString("dismissal").startsWith("RETIRED_")){
+                        Row(Modifier.fillMaxWidth().padding(vertical=8.dp)){
+                            Text(player(row.optString("dismissed"))+" · "+human(row.optString("dismissal")),Modifier.weight(1f),style=MaterialTheme.typography.titleSmall)
+                            Text("${row.optInt("score")}/${row.optInt("wickets")}")
+                        }
+                        HorizontalDivider()
+                        return@items
+                    }
+                    val wicket=!row.isNull("dismissal")
+                    val token=when{row.optString("dismissal")=="SIX_OUT"->"6W";wicket->"W";type=="WIDE"->"${runs}wd";type=="NO_BALL"->"${runs}nb";runs==0->"·";else->runs.toString()}
+                    val text=when{
+                        type=="WIDE"->"Wide · $runs total"
+                        type=="NO_BALL"->"No ball · $runs total"
+                        row.optString("runKind")=="BYE"->if(runs==1)"1 bye" else "$runs byes"
+                        row.optString("runKind")=="LEG_BYE"->if(runs==1)"1 leg bye" else "$runs leg byes"
+                        row.optBoolean("boundary") && runs==4->"FOUR"
+                        row.optBoolean("boundary") && runs==6->"SIX"
+                        runs==0->"Dot ball"
+                        runs==1->"1 run"
+                        else->"$runs runs"
+                    }
+                    Row(Modifier.fillMaxWidth().padding(vertical=6.dp),horizontalArrangement=Arrangement.spacedBy(8.dp),verticalAlignment=Alignment.CenterVertically){
+                        Column(horizontalAlignment=Alignment.CenterHorizontally){
+                            Text("${row.optInt("over")-1}.${row.optInt("ball")}",style=MaterialTheme.typography.labelMedium)
+                            BallChip(token)
+                        }
+                        Column(Modifier.weight(1f)){
+                            Row{
+                                Text(player(row.optString("bowlerId")),Modifier.weight(1f).clickable{open(row.optString("bowlerId"))},style=MaterialTheme.typography.bodyMedium)
+                                Text(" to ")
+                                Text(player(row.optString("strikerId")),Modifier.weight(1f).clickable{open(row.optString("strikerId"))},style=MaterialTheme.typography.bodyMedium)
+                            }
+                            if(row.optBoolean("retiredAtLimit"))Text("Retired at run limit · No wicket",style=MaterialTheme.typography.labelMedium,color=colors.primary)
+                            Text(if(wicket)"OUT · "+player(row.optString("dismissed"))+" · "+human(row.optString("dismissal"))+(if(row.isNull("fielderId"))"" else " · "+player(row.optString("fielderId")))+if(runs>0)" · $text" else "" else text,style=MaterialTheme.typography.titleSmall,color=if(wicket)colors.error else colors.primary)
+                        }
+                        Text("${row.optInt("score")}/${row.optInt("wickets")}",style=MaterialTheme.typography.labelLarge)
+                    }
+                    HorizontalDivider()
+                }
+            }
+        }
+    }
 }
 
 @Composable private fun BallChip(value:String){
