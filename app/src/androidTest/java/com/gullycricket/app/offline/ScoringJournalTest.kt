@@ -21,6 +21,30 @@ import java.util.UUID
 
 @RunWith(AndroidJUnit4::class)
 class ScoringJournalTest{
+    @Test fun pendingClubSelectionPhotoAndFixtureStayPrivateUntilUpgrade()=runBlocking{
+        val ctx=InstrumentationRegistry.getInstrumentation().targetContext
+        val api=ApiClient(origin,SessionStore(ctx,origin))
+        val team=UUID.randomUUID().toString()
+        val player=UUID.randomUUID().toString()
+        val squad=UUID.randomUUID().toString()
+        val row=JSONObject().put("player_id",player).put("display_name","Batter")
+        val w=Workspace(Organization(org,"Club","OWNER","CLUB"),teamId=team,choices=listOf(row))
+        val first=ClubStore(ctx,api,origin)
+        first.enqueue(account,w,"selection",JSONObject().put("playerIds",JSONArray().put(player)),squad)
+        first.enqueue(account,w,"photo",JSONObject().put("image","YWJj").put("type","PLAYER"),player)
+        first.enqueue(account,w,"schedule",JSONObject().put("_scope",match),org)
+        first.close()
+        val reopened=ClubStore(ctx,api,origin)
+        try{
+            assertTrue(reopened.flush(account,3).isEmpty())
+            val drafts=reopened.pending(account)
+            assertEquals(player,drafts.single{it.kind=="selection"}.preview.single().getString("id"))
+            assertEquals(match,drafts.single{it.kind=="schedule"}.team)
+            assertEquals("YWJj",reopened.savedPhoto(account,player)?.getString("image"))
+            assertNull(reopened.savedPhoto(UUID.randomUUID().toString(),player))
+        }finally{reopened.close()}
+    }
+
     @Test fun rosterExitSurvivesRestartAndBlocksCompetingJerseyChange()=runBlocking{
         val ctx=InstrumentationRegistry.getInstrumentation().targetContext
         val api=ApiClient(origin,SessionStore(ctx,origin))
@@ -182,6 +206,12 @@ class ScoringJournalTest{
             "batting":{"${bat[0]}":$figures,"${bat[1]}":$figures},"bowling":{}}"""
         val card=JSONObject(snapshot(4).scorecard).put("status","IN_PROGRESS").put("innings",JSONArray("[$innings]"))
         dao.install(snapshot(4).copy(scorecard=card.toString()))
+        assertTrue(runCatching{dao.queueCorrection(origin,account,match,3,"Wrong ball")}.exceptionOrNull() is JournalConflict)
+        dao.queueCorrection(origin,account,match,4,"Wrong ball")
+        val correction=requireNotNull(dao.local(origin,account,match))
+        assertEquals("CORRECTION_PENDING",correction.status)
+        assertTrue(runCatching{dao.recordLocal(origin,account,match,Delivery(bowl[0],runs=1))}.exceptionOrNull() is JournalConflict)
+        dao.undoUnsent(origin,account,match,correction.pending.single().eventId)
         dao.recordLocal(origin,account,match,Delivery(bowl[0],dismissal=Dismissal.SIX_OUT,dismissed=bat[0]))
         dao.queueChase(origin,account,match,bowl[0],bowl[1])
         dao.recordLocal(origin,account,match,Delivery(bat[0],runs=1))

@@ -59,6 +59,10 @@ class ScoringSync private constructor(context:Context) {
         dao.recordLocal(origin,account,match,delivery)
         schedule()
     }
+    suspend fun correct(account:String,match:String,revision:Long,reason:String)=entryMutex.withLock{
+        dao.queueCorrection(origin,account,match,revision,reason)
+        schedule()
+    }
     suspend fun undoLocal(account:String,match:String,event:String)=entryMutex.withLock{
         dao.undoUnsent(origin,account,match,event)
     }
@@ -92,7 +96,7 @@ class ScoringSync private constructor(context:Context) {
                 if(pending.isEmpty())break
                 val first=JSONObject(pending.first().body)
                 val start=!first.has("delivery")
-                val response=if(start)JSONObject(api.forAccount(account,p+"/innings/start","POST",first))
+                val response=if(start)JSONObject(api.forAccount(account,p+(if(first.has("reason"))"/events/undo" else "/innings/start"),"POST",first))
                     else JSONObject(api.forAccount(account,p+"/events/batch","POST",
                         JSONObject().put("deliveries",JSONArray(pending.map{JSONObject(it.body)}))))
                 val a=if(start)JSONArray().put(response) else response.getJSONArray("acknowledged")
@@ -139,6 +143,7 @@ class ScoringSync private constructor(context:Context) {
                     request.getString("eventId")==row.eventId && request.getLong("expectedRevision")==row.expectedRevision &&
                     if(body.has("delivery"))remote.getString("kind")=="DELIVERY" &&
                         decodeDelivery(request.getJSONObject("delivery"))==decodeDelivery(body.getJSONObject("delivery"))
+                    else if(body.has("reason"))remote.getString("kind")=="UNDO" && request.getString("reason")==body.getString("reason")
                     else remote.getString("kind")=="START" && request.getString("striker")==body.getString("striker") &&
                         request.getString("nonStriker")==body.getString("nonStriker")
                 }.getOrDefault(false)
@@ -161,7 +166,7 @@ class ScoringSync private constructor(context:Context) {
             else->"Conflict remains: ${accepted.size} matching events found; original journal retained. Review with match officials."
         }
     }
-    // Opening the first innings and undoing server-confirmed events require a connection.
+    // Opening the first innings requires a connection.
     suspend fun command(account:String,org:String,match:String,suffix:String,body:JSONObject):JSONObject=exclusive {
         require(suffix in setOf("innings/start","events/undo"))
         val local=dao.local(origin,account,match)?:throw JournalConflict("Authorize this device first")

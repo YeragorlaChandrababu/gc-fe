@@ -126,6 +126,17 @@ abstract class ScoringJournal {
     }
     // Validate and append against one snapshot, even if a sync receipt arrives mid-entry.
     @Transaction
+    open suspend fun queueCorrection(origin:String,account:String,match:String,revision:Long,reason:String){
+        val local=local(origin,account,match)?:throw JournalConflict("Missing saved score")
+        if(local.snapshot.blocked || local.pending.isNotEmpty() || local.snapshot.revision!=revision ||
+            local.status !in setOf("IN_PROGRESS","INNINGS_BREAK","AWAITING_RESULT_APPROVAL"))
+            throw JournalConflict("Score changed. Check the latest delivery first.")
+        require(reason.isNotBlank() && reason.length<=500)
+        val event=UUID.randomUUID().toString()
+        val body=JSONObject().put("eventId",event).put("expectedRevision",revision).put("reason",reason.trim())
+        insertDelivery(JournalDelivery(origin,account,match,event,revision,local.snapshot.generation,body.toString(),System.currentTimeMillis()))
+    }
+    @Transaction
     open suspend fun recordLocal(origin:String,account:String,match:String,delivery:Delivery) {
         val current=local(origin,account,match)?:throw JournalConflict("Authorize this device first")
         if(current.snapshot.blocked || current.status!="IN_PROGRESS")throw JournalConflict("Match not accepting deliveries")

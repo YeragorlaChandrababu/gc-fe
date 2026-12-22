@@ -158,7 +158,7 @@ class CricketViewModel(app:Application):AndroidViewModel(app) {
                         match.detail!=null && !match.scoringOpen && !match.recovered && match.lineupTeam==null &&
                             state.drafts.any{it.kind=="lineup" && it.target==match.detail.optString("id")} ->
                             browse("lineup-sync",quiet=true){loadMatchDetail(w,match.detail.getString("id"))}
-                        tournament!=null && state.drafts.any{it.kind=="entry" && it.target==tournament.optString("id")} ->
+                        tournament!=null && state.drafts.any{(it.kind=="entry" || it.kind in tournamentChanges) && it.target==tournament.optString("id")} ->
                             browse("entry-sync",quiet=true){loadTournament(w,tournament.getString("id"))}
                         match.detail==null && tournament==null ->browse(workspacePath(w),quiet=true){loadWorkspace(w)}
                     }
@@ -690,6 +690,15 @@ class CricketViewModel(app:Application):AndroidViewModel(app) {
             "jersey","edit","remove"->workspacePath(w)+"/"+safeId(requireNotNull(id))
             else->workspacePath(w)
         }
+        if(action=="selection" && (changeVersion>=4 || !connected())){
+            val idOfSquad=requireNotNull(w.squadId)
+            val label=w.squadName.orEmpty()+" · "+body.getJSONArray("playerIds").length()+" selected"
+            if(submitClub(w,"selection",body,idOfSquad,title=label)!=null){
+                loadWorkspace(w)
+                mutable.update{it.copy(message="Squad selection saved.")}
+            }
+            return@run
+        }
         if(w.page==WorkspacePage.ROSTER && action in setOf("jersey","remove") && (changeVersion>=3 || !connected())){
             val row=w.rows.firstOrNull{it.optString("id")==id}?:throw JournalConflict("Refresh the roster and try again.")
             val kind=if(action=="remove")"endRoster" else "jersey"
@@ -1072,7 +1081,9 @@ class CricketViewModel(app:Application):AndroidViewModel(app) {
         val leaving=mutable.value.drafts.filter{it.kind=="endRoster" && it.team==team && it.problem.isEmpty()}.map{it.target}.toSet()
         val active=allRows(base+"/roster").filter{it.optString("id") !in leaving && it.isNull("left_at") && it.optString("player_id") !in opposition}
         val eligible=if(d.isNull(squad))active else {
-            val ids=jsonRows(clubRead(base+"/squads/"+safeId(d.getString(squad))+"/players")).map{it.getString("id")}.toSet()
+            val squadId=d.getString(squad)
+            val preview=mutable.value.drafts.firstOrNull{it.kind=="selection" && it.target==squadId && it.problem.isEmpty()}?.preview
+            val ids=(preview?:jsonRows(clubRead(base+"/squads/"+safeId(squadId)+"/players"))).map{it.getString("id")}.toSet()
             active.filter{it.getString("player_id") in ids}
         }
         mutable.update{it.copy(matchWorkspace=m.copy(lineupTeam=team,roster=eligible))}
@@ -1193,6 +1204,7 @@ class CricketViewModel(app:Application):AndroidViewModel(app) {
         refreshRecovery()
     }
     fun startChaseOffline(striker:String,non:String)=localEdit{a,id->scoring.chase(a,id,striker,non)}
+    fun queueUndo(revision:Long,reason:String)=localEdit{a,id->scoring.correct(a,id,revision,reason)}
     fun undoLocal(event:String)=localEdit{a,id->scoring.undoLocal(a,id,event)}
     suspend fun archivedScores(account:String,id:String)=scoring.archive(account,id)
     fun acceptServer(review:ScoreReview)=run{
@@ -1335,6 +1347,34 @@ class CricketViewModel(app:Application):AndroidViewModel(app) {
                 if(submitClub(w,"entry",body,id,title=name+" · "+t.detail?.optString("name"))!=null){
                     loadTournament(w,id)
                     mutable.update{it.copy(message="Team submitted for review.")}
+                }
+                return@run
+            }
+            if(action in tournamentChanges && (changeVersion>=4 || !connected())){
+                val t=mutable.value.tournamentWorkspace
+                val d=requireNotNull(t.detail)
+                val label=when(action){
+                    "schedule"->{
+                        val fixture=t.fixtures.first{it.getString("id")==target}
+                        body.put("_scope",target).put("_before",JSONObject().put("attempt",fixture.opt("current_match_id")?:JSONObject.NULL))
+                        "Schedule · "+fixture.optString("home_name")+" v "+fixture.optString("away_name")
+                    }
+                    "review"->{
+                        body.put("_scope",target)
+                        (if(body.getBoolean("approve"))"Approve · " else "Reject · ")+t.entries.first{it.getString("team_id")==target}.optString("name")
+                    }
+                    else->{
+                        val version=d.optString("progressVersion")
+                        if(version.isBlank())throw JournalConflict("Refresh the tournament online before changing rounds.")
+                        if(mutable.value.drafts.any{it.target==id || it.kind=="selection" && t.entries.any{row->row.optString("squad_id")==it.target}})
+                            throw JournalConflict("Sync the entries, squads and fixtures first.")
+                        body.put("_before",JSONObject().put("version",version))
+                        action.replaceFirstChar{it.uppercase()}
+                    }
+                }
+                if(submitClub(w,action,body,id,title=label+" · "+d.optString("name"))!=null){
+                    loadTournament(w,id)
+                    mutable.update{it.copy(message="Tournament saved.")}
                 }
                 return@run
             }
@@ -1482,8 +1522,14 @@ class CricketViewModel(app:Application):AndroidViewModel(app) {
         val empty=type!="SELF" && row!=null && row.has("photo_version") && !expected
         val cached=empty || (type=="SELF" && s.extras.portraitChecked)
         val panel=PhotoPanel(a.id,path,title,if(cached && type=="SELF")s.extras.portrait else null,edit,loading=!cached,name=if(type=="SELF")a.name else title,expected=expected || (type=="SELF" && s.extras.portrait!=null))
-        mutable.update{it.copy(photo=panel)}
-        if(!cached)readPhoto(panel)
+        val waiting=if(type!="SELF" && id!=null && s.drafts.any{it.kind=="photo" && it.target==id})clubStore.savedPhoto(a.id,id) else null
+        if(waiting!=null){
+            val bytes=if(waiting.has("image"))android.util.Base64.decode(waiting.getString("image"),android.util.Base64.NO_WRAP) else null
+            mutable.update{it.copy(photo=panel.copy(bytes=bytes,expected=bytes!=null,loading=false))}
+        }else{
+            mutable.update{it.copy(photo=panel)}
+            if(!cached)readPhoto(panel)
+        }
     }
     suspend fun thumbnail(account:String,path:String,version:String):android.graphics.Bitmap? {
         val key="$account/$path/$version"
@@ -1539,6 +1585,27 @@ class CricketViewModel(app:Application):AndroidViewModel(app) {
         mutable.update{it.copy(photo=panel)}
         readPhoto(panel)
     }
+    private suspend fun queueClubPhoto(panel:PhotoPanel,bytes:ByteArray?):Boolean {
+        if(panel.path=="users/me/photo" || (connected() && changeVersion<4))return false
+        val w=mutable.value.workspace?:throw AccountChanged()
+        val target=panel.path.substringAfterLast("/")
+        val type=panel.path.substringBeforeLast("/").substringAfterLast("/")
+        val row=w.rows.firstOrNull{it.optString("id")==target || it.optString("player_id")==target}
+            ?:throw JournalConflict("Open the photo from the club directory.")
+        val body=JSONObject().put("type",type).put("_before",JSONObject().put("version",row.opt("photo_version")?:JSONObject.NULL))
+        if(bytes==null)body.put("delete",true)
+        else body.put("image",android.util.Base64.encodeToString(bytes,android.util.Base64.NO_WRAP))
+        val label=(if(bytes==null)"Remove photo · " else "Upload photo · ")+panel.name
+        val saved=submitClub(w,"photo",body,target,title=label)
+        if(saved!=null || mutable.value.drafts.any{it.kind=="photo" && it.target==target && it.problem.isEmpty()}){
+            mutable.update{it.copy(photo=panel.copy(bytes=bytes,failed=false,loading=false,expected=bytes!=null))}
+        }
+        if(saved!=null){
+            loadWorkspace(w)
+            mutable.update{it.copy(message=if(bytes==null)"Photo removed." else "Photo saved.")}
+        }
+        return true
+    }
     fun uploadPhoto(uri:android.net.Uri)=content("photoUpload") run@{
         val p=mutable.value.photo?:return@run
         require(mutable.value.account?.id==p.account && p.canEdit)
@@ -1546,6 +1613,7 @@ class CricketViewModel(app:Application):AndroidViewModel(app) {
             val resolver=getApplication<Application>().contentResolver
             prepareUpload(resolver,uri)
         }
+        if(queueClubPhoto(p,input.first))return@run
         val updated=api.photo(p.account,p.path,"PUT",input.first,input.second) ?: api.photo(p.account,p.path)
         photoChanged(p.path,updated!=null)
         mutable.update{it.copy(photo=p.copy(bytes=updated,failed=false,loading=false,expected=updated!=null),extras=if(p.path=="users/me/photo")it.extras.copy(portrait=updated,portraitChecked=true) else it.extras,message="Photo saved.")}
@@ -1553,6 +1621,7 @@ class CricketViewModel(app:Application):AndroidViewModel(app) {
     fun removePhoto()=run{
         val p=mutable.value.photo?:return@run
         require(mutable.value.account?.id==p.account && p.canEdit)
+        if(queueClubPhoto(p,null))return@run
         api.photo(p.account,p.path,"DELETE")
         photoChanged(p.path,false)
         mutable.update{it.copy(photo=p.copy(bytes=null,expected=false,failed=false,loading=false),extras=if(p.path=="users/me/photo")it.extras.copy(portrait=null,portraitChecked=true) else it.extras,message="Photo removed.")}

@@ -51,7 +51,9 @@ data class PhotoPanel(val account:String,val path:String,val title:String,val by
             },Modifier.align(Alignment.CenterHorizontally),style=MaterialTheme.typography.bodyMedium,color=MaterialTheme.colorScheme.onSurfaceVariant)
             if(retry)TextButton(onClick=vm::retryPhoto,enabled=!s.busy,modifier=Modifier.align(Alignment.CenterHorizontally)){Text("Retry")}
         }
-        if(photo.canEdit && !photo.loading){
+        val draft=s.drafts.firstOrNull{it.kind=="photo" && it.target==photo.path.substringAfterLast("/")}
+        if(draft!=null)Text(if(draft.problem.isBlank())"Photo change waiting to sync" else "Check saved changes before trying again.",color=MaterialTheme.colorScheme.tertiary)
+        if(photo.canEdit && !photo.loading && draft==null){
             Actions{Button(onClick={pick.launch("image/*")},enabled=!s.busy){Text(if(image==null && !photo.failed)"Choose photo" else "Replace photo")}
             if(image!=null)OutlinedButton(onClick={remove=true},enabled=!s.busy){Text("Remove photo")}
             }

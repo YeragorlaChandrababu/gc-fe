@@ -53,6 +53,9 @@ private fun choices(rows:List<JSONObject>)=rows.map{it.getString("id") to it.opt
                 StatusTag(r.optString("status"));Text(activityTime(r.optString("scheduled_start")));ResultStrip(resultLabel(r,t.teams))
             }}}
         }else{
+            val pending=s.drafts.filter{it.target==d.optString("id") && (it.kind=="entry" || it.kind in tournamentChanges)}
+            val progressing=pending.any{it.kind in progressChanges}
+            items(pending){change->Text(change.title+if(change.problem.isBlank())" · Waiting to sync" else " · Check saved changes",color=MaterialTheme.colorScheme.tertiary)}
             val status=d.getString("status");val type=d.getString("competition_type")
             item{PitchSummary(d);Text(formatLabel(d.optString("format"))+" · "+d.optInt("overs")+" overs",style=MaterialTheme.typography.labelLarge)}
             val pages=listOf("Overview","Entries","Fixtures")+(if(type!="KNOCKOUT")listOf("Standings")else emptyList())+
@@ -61,10 +64,10 @@ private fun choices(rows:List<JSONObject>)=rows.map{it.getString("id") to it.opt
                 items(pages){section->FilterChip(selected=page==section,onClick={page=section},label={Text(section)})}
             }}
             if(status=="REGISTRATION")item{Actions{
-                Button(onClick={action="Register"},enabled=!s.busy){Text("Register team")}
-                if(admin)OutlinedButton(onClick={action="Generate"},enabled=!s.busy){Text("Generate fixtures")}
+                Button(onClick={action="Register"},enabled=!s.busy && !progressing){Text("Register team")}
+                if(admin)OutlinedButton(onClick={action="Generate"},enabled=!s.busy && pending.isEmpty()){Text("Generate fixtures")}
             }}
-            if(admin && status=="IN_PROGRESS")item{Button(onClick={action=if(type in setOf("KNOCKOUT","GROUP_KNOCKOUT"))"Advance" else "Finish"},enabled=!s.busy){Text(if(type in setOf("KNOCKOUT","GROUP_KNOCKOUT"))"Advance competition" else "Finish league")}}
+            if(admin && status=="IN_PROGRESS")item{Button(onClick={action=if(type in setOf("KNOCKOUT","GROUP_KNOCKOUT"))"Advance" else "Finish"},enabled=!s.busy && pending.isEmpty()){Text(if(type in setOf("KNOCKOUT","GROUP_KNOCKOUT"))"Advance competition" else "Finish league")}}
             when(page){
                 "Overview"->item{Column(verticalArrangement=Arrangement.spacedBy(8.dp)){TournamentOverview(d,t.entries,t.standings,t.teams)}}
                 "Bracket"->item{Column(verticalArrangement=Arrangement.spacedBy(6.dp)){
@@ -74,8 +77,8 @@ private fun choices(rows:List<JSONObject>)=rows.map{it.getString("id") to it.opt
                 "Entries"->items(t.entries){r->OutlinedCard(Modifier.fillMaxWidth()){Column(Modifier.padding(10.dp)){
                     Text(r.optString("name"),style=MaterialTheme.typography.titleMedium);Text("Seed "+r.optInt("seed")+" · Group "+r.optInt("group_number")+" · "+human(r.optString("status")))
                     if(admin && status=="REGISTRATION" && r.optString("status")=="PENDING")Actions{
-                        TextButton(onClick={target=r;action="Approve"},enabled=!s.busy){Text("Approve")}
-                        TextButton(onClick={target=r;action="Reject"},enabled=!s.busy){Text("Reject")}
+                        TextButton(onClick={target=r;action="Approve"},enabled=!s.busy && !progressing && pending.none{it.team==r.optString("team_id")}){Text("Approve")}
+                        TextButton(onClick={target=r;action="Reject"},enabled=!s.busy && !progressing && pending.none{it.team==r.optString("team_id")}){Text("Reject")}
                     }
                 }}}
                 "Fixtures"->{
@@ -89,7 +92,7 @@ private fun choices(rows:List<JSONObject>)=rows.map{it.getString("id") to it.opt
                             if(!r.isNull("current_match_id"))TextButton(onClick={vm.tournamentMatch(r.getString("current_match_id"))},enabled=!s.busy){Text("Open match")}
                             TextButton(onClick={vm.tournamentAttempts(r.getString("id"))},enabled=!s.busy){Text("History")}
                         val replay=r.optString("match_status") in setOf("CANCELLED","ABANDONED") || (r.optString("phase")=="KNOCKOUT" && r.optString("outcome")=="TIE")
-                        if(admin && status=="IN_PROGRESS" && (r.isNull("current_match_id") || replay))TextButton(onClick={target=r;action="Schedule"},enabled=!s.busy){Text(if(replay)"Replay fixture" else "Schedule fixture")}
+                        if(admin && status=="IN_PROGRESS" && (r.isNull("current_match_id") || replay))TextButton(onClick={target=r;action="Schedule"},enabled=!s.busy && !progressing && pending.none{it.team==r.optString("id")}){Text(if(replay)"Replay fixture" else "Schedule fixture")}
                     }
                     }}}
                     if(t.moreFixtures)item{TextButton(onClick={vm.tournamentRefresh(true)},enabled=!s.busy){Text("Load more fixtures")}}

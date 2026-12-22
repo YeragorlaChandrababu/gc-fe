@@ -75,7 +75,8 @@ internal fun human(value:String)=value.replace('_',' ').lowercase().replaceFirst
     }
     var former by remember(w.org.id,w.teamId,w.page){mutableStateOf(false)}
     val roster=w.page==WorkspacePage.ROSTER
-    val visibleRows=if(roster)w.rows.filter{it.isNull("left_at")!=former} else w.rows
+    val squadChange=s.drafts.firstOrNull{it.kind=="selection" && it.target==w.squadId && w.page==WorkspacePage.SQUAD_PLAYERS}
+    val visibleRows=if(squadChange!=null && squadChange.problem.isEmpty())squadChange.preview else if(roster)w.rows.filter{it.isNull("left_at")!=former} else w.rows
     var expanded by remember(w.org.id,w.page){mutableStateOf("")}
     var search by remember(w.org.id,w.page){mutableStateOf("")}
     var dialog by remember(w.org.id,w.page,w.teamId,w.squadId){mutableStateOf<String?>(null)}
@@ -93,6 +94,7 @@ internal fun human(value:String)=value.replace('_',' ').lowercase().replaceFirst
             }
         }
         if(w.page in rootPages)item{ClubTabs(vm,w,s.busy)}
+        if(squadChange!=null)item{Text(if(squadChange.problem.isEmpty())"Saved selection · Waiting to sync" else "Selection needs review · Showing confirmed players",color=MaterialTheme.colorScheme.tertiary)}
         if(roster)item{
             val active=w.rows.count{it.isNull("left_at")}
             Row(horizontalArrangement=Arrangement.spacedBy(8.dp)){
@@ -120,13 +122,13 @@ internal fun human(value:String)=value.replace('_',' ').lowercase().replaceFirst
             if(field!=null && w.rows.map{it.optString(field)}.distinct().size>1 || filter.isNotBlank()){
                 Box(Modifier.weight(1f)){DirectoryFilter(w.rows,field.orEmpty(),filter){filter=it}}
             }else if(roster)Text(if(former)"Membership history" else "Current players",Modifier.weight(1f),style=MaterialTheme.typography.titleSmall)
-            else Text(w.rows.size.toString()+(if(w.more)"+" else "")+" "+w.page.title.lowercase(),Modifier.weight(1f),style=MaterialTheme.typography.labelLarge)
-            if(action!=null)FilledTonalButton(onClick={target=null;dialog=action},enabled=!s.busy && w.loaded){
+            else Text(visibleRows.size.toString()+(if(w.more)"+" else "")+" "+w.page.title.lowercase(),Modifier.weight(1f),style=MaterialTheme.typography.labelLarge)
+            if(action!=null)FilledTonalButton(onClick={target=null;dialog=action},enabled=!s.busy && w.loaded && squadChange==null){
                 Icon(androidx.compose.material.icons.Icons.Default.Add,null,Modifier.size(18.dp));Text(action)
             }
         }}
         if(roster && visibleRows.isEmpty() && w.loaded)item{Text(if(w.more)"Load more to check for additional members." else if(former)"No former members." else "No active players yet.")}
-        if(!roster && w.rows.isEmpty() && w.loaded)item{EmptyNotice("No "+w.page.title.lowercase()+" yet.",R.drawable.gc_club)}
+        if(!roster && visibleRows.isEmpty() && w.loaded)item{EmptyNotice("No "+w.page.title.lowercase()+" yet.",R.drawable.gc_club)}
         if(w.rows.size>5 || search.isNotBlank())item{CompactField(search,{search=it},"Search loaded "+w.page.title.lowercase())}
         items(visibleRows.filter{row->(filter.isEmpty() || row.optString(field.orEmpty())==filter) && listOf("display_name","name","address","player_name","claimant_name","claimant_username","username","jersey_number").any{row.optString(it).contains(search.trim(),true)}}){r->
             val type=when(w.page){WorkspacePage.PLAYERS->"PLAYER";WorkspacePage.TEAMS->"TEAM";WorkspacePage.VENUES->"VENUE";else->""}

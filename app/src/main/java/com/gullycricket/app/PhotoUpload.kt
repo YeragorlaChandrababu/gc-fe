@@ -32,8 +32,16 @@ internal fun prepareUpload(resolver:ContentResolver,uri:Uri):Pair<ByteArray,Stri
     }
     try{
         val output=ByteArrayOutputStream()
-        check(bitmap.compress(Bitmap.CompressFormat.JPEG,90,output))
-        require(output.size() in 1..5242880){"Photo exceeds 5 MiB"}
+        val scale=minOf(1.0,1024.0/maxOf(bitmap.width,bitmap.height))
+        val resized=if(scale<1)Bitmap.createScaledBitmap(bitmap,(bitmap.width*scale).toInt().coerceAtLeast(1),(bitmap.height*scale).toInt().coerceAtLeast(1),true) else bitmap
+        try{
+            for(quality in listOf(88,75,60,45)){
+                output.reset()
+                check(resized.compress(Bitmap.CompressFormat.JPEG,quality,output))
+                if(output.size()<=700000)break
+            }
+        }finally{if(resized!==bitmap)resized.recycle()}
+        require(output.size() in 1..700000){"Choose a smaller photo"}
         return output.toByteArray() to "image/jpeg"
     }finally{bitmap.recycle()}
 }

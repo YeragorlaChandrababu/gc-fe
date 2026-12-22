@@ -33,6 +33,8 @@ fun project(snapshot:MatchSnapshot,pending:List<JournalDelivery>):LocalScore {
     val card=JSONObject(snapshot.scorecard)
     val innings=card.getJSONArray("innings")
     var current=if(innings.length()==0)null else decodeInnings(innings.getJSONObject(innings.length()-1))
+    if(pending.size==1 && JSONObject(pending.single().body).has("reason"))
+        return LocalScore(snapshot,pending,current,"CORRECTION_PENDING")
     for(row in pending){
         val body=JSONObject(row.body)
         val prior=requireNotNull(current)

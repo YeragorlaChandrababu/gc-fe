@@ -30,6 +30,7 @@ private fun overs(balls:Int)="${balls/6}.${balls%6}"
     var undoPending by remember(match){mutableStateOf<JournalDelivery?>(null)}
     fun eventText(raw:String):String{
         val body=JSONObject(raw)
+        if(body.has("reason"))return "Undo confirmed delivery · "+body.optString("reason")
         if(!body.has("delivery"))return "Start chase · "+name(UUID.fromString(body.getString("striker")))+" and "+name(UUID.fromString(body.getString("nonStriker")))
         val ball=decodeDelivery(body.getJSONObject("delivery"))
         if(ball.retirement())return human(requireNotNull(ball.dismissal).name)+" · "+name(ball.dismissed)
@@ -37,7 +38,7 @@ private fun overs(balls:Int)="${balls/6}.${balls%6}"
             (if(ball.boundary)" boundary" else "")+(ball.dismissal?.let{" · "+human(it.name)+" · "+name(ball.dismissed)}?:"")+(ball.fielder?.let{" · "+name(it)}?:"")+
             (if(ball.dismissal==null && ball.nextBatter!=null)" · Retirement → "+name(ball.nextBatter) else "")
     }
-    var undoDialog by remember(match){mutableStateOf(false)}
+    var undoDialog by remember(match,local?.snapshot?.revision){mutableStateOf(false)}
     var showDevice by remember(match){mutableStateOf(false)}
     var sixDialog by remember(match,innings?.number,innings?.legalBalls,innings?.striker){mutableStateOf(false)}
     var limitBall by remember(match,innings){mutableStateOf<Delivery?>(null)}
@@ -56,7 +57,7 @@ private fun overs(balls:Int)="${balls/6}.${balls%6}"
         }}
         if(pitchSummary(d)!=null)item{PitchSummary(d)}
         if(!usable || showDevice || local?.pending?.isNotEmpty()==true)item{OutlinedCard(Modifier.fillMaxWidth()){Column(Modifier.padding(10.dp),verticalArrangement=Arrangement.spacedBy(4.dp)){
-            Text(when{local?.snapshot?.blocked==true->"Sync conflict — scoring blocked";m.lease?.optBoolean("currentDevice")==false->"Another device is authorized";local==null->"Authorization required";local.pending.isNotEmpty()->"Provisional score · ${local.pending.size} pending";else->"Last confirmed score"},style=MaterialTheme.typography.titleMedium,color=if(local?.snapshot?.blocked==true)MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.primary)
+            Text(when{local?.snapshot?.blocked==true->"Sync conflict — scoring blocked";m.lease?.optBoolean("currentDevice")==false->"Another device is authorized";local==null->"Authorization required";local.status=="CORRECTION_PENDING"->"Undo waiting for sync · Scoring paused";local.pending.isNotEmpty()->"Provisional score · ${local.pending.size} pending";else->"Last confirmed score"},style=MaterialTheme.typography.titleMedium,color=if(local?.snapshot?.blocked==true)MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.primary)
             if(BuildConfig.DEBUG && local!=null)Text("Revision ${local.snapshot.revision} · Device ${local.snapshot.generation}",style=MaterialTheme.typography.labelSmall)
             if(local?.snapshot?.blocked==true){
                 if(local.pending.isNotEmpty()){
@@ -135,12 +136,12 @@ private fun overs(balls:Int)="${balls/6}.${balls%6}"
             item{OpeningForm(m,local,vm,s.busy,names)}
         }
         if(usable && local!=null && local.pending.isEmpty() && local.status in setOf("IN_PROGRESS","INNINGS_BREAK","AWAITING_RESULT_APPROVAL"))item{
-            OutlinedButton(onClick={undoDialog=true},enabled=!s.busy){Text("Undo last confirmed ball (online)")}
+            OutlinedButton(onClick={undoDialog=true},enabled=!s.busy){Text("Undo last confirmed ball")}
         }
         val last=local?.pending?.lastOrNull()
         if(usable && last!=null && !last.dispatched)item{
             OutlinedButton(onClick={undoPending=last},enabled=!s.busy){
-                Text(if(JSONObject(last.body).has("delivery"))"Undo unsent ball" else "Undo chase start")
+                Text(if(JSONObject(last.body).has("delivery"))"Undo unsent ball" else if(JSONObject(last.body).has("reason"))"Cancel undo request" else "Undo chase start")
             }
         }
         if(local?.status=="AWAITING_RESULT_APPROVAL")item{Text(if(local.pending.isEmpty())"Return to match details for official result approval." else "Synchronize all deliveries before result approval.")}
@@ -186,8 +187,8 @@ private fun overs(balls:Int)="${balls/6}.${balls%6}"
             dismissButton={TextButton(onClick={review=null}){Text("Keep pending")}})
     }
     if(undoDialog)AlertDialog(onDismissRequest={undoDialog=false},title={Text("Undo confirmed delivery")},text={
-        Column{Text("This requires a connection and records an auditable correction.");CompactField(undoReason,{undoReason=it},"Reason")}
-    },confirmButton={Button(enabled=!s.busy && undoReason.isNotBlank() && undoReason.length<=500,onClick={vm.scoreCommand("events/undo",JSONObject().put("reason",undoReason));undoDialog=false}){Text("Undo")}},dismissButton={TextButton(onClick={undoDialog=false}){Text("Cancel")}})
+        Column{Text("The reason is recorded. Scoring pauses until the server confirms the undo.");CompactField(undoReason,{undoReason=it},"Reason")}
+    },confirmButton={Button(enabled=!s.busy && undoReason.isNotBlank() && undoReason.length<=500,onClick={local?.let{vm.queueUndo(it.snapshot.revision,undoReason)};undoDialog=false;undoReason=""}){Text("Undo")}},dismissButton={TextButton(onClick={undoDialog=false}){Text("Cancel")}})
     val pendingLimit=limitBall
     if(pendingLimit!=null && innings!=null && canBall){
         val choices=innings.battingPlayers.filter{it !in innings.batting}.map{it.toString() to name(it)}.sortedBy{it.second}
