@@ -209,24 +209,21 @@ class CricketViewModel(app:Application):AndroidViewModel(app) {
         val id=safeId(row.id)
         recoverOnce("public/$id/"+row.revision){
             val cached=scores.get("matches/$id/scorecard?full=true")?.second
-            val card=if(cached!=null && row.status=="COMPLETED" && cached.getJSONObject("match").optLong("revision")==row.revision)cached else readScore(id)
-            val detail=card.getJSONObject("match")
-            val filter=mutable.value.filter
-            val page=publicLists[filter]?:return@recoverOnce
-            val list=JSONArray(page.body)
-            for(index in 0 until list.length()){
-                val prior=list.getJSONObject(index)
-                if(prior.optString("id")!=id || prior.optString("status")!=detail.optString("status") ||
-                    prior.optLong("revision")>detail.optLong("revision"))continue
-                for(field in listOf("homeScore","awayScore","result","revision"))if(!detail.isNull(field))prior.put(field,detail.get(field))
-                val repaired=page.copy(body=list.toString())
-                val recovered=parseMatches(JSONArray().put(prior).toString()).single()
-                mutable.update{state->state.copy(matches=state.matches.map{if(it.id==id && it.revision<=recovered.revision)recovered else it})}
-                publicLists[filter]=repaired
-                pages.save(repaired)
-                break
-            }
+            if(cached!=null && row.status in setOf("COMPLETED","CORRECTED_FINALIZED") &&
+                cached.getJSONObject("match").optLong("revision")==row.revision){
+                rememberPublicScore(cached.getJSONObject("match"))
+            }else readScore(id)
         }
+    }
+    private suspend fun rememberPublicScore(match:JSONObject){
+        val key=mutable.value.filter
+        val page=publicLists[key]?:return
+        val repaired=mergePublicScores(page,listOf(match))
+        if(repaired==page)return
+        displayList(key,repaired)
+        try{pages.save(repaired)}
+        catch(e:CancellationException){throw e}
+        catch(e:Exception){Diagnostics.failure(Area.API,e)}
     }
     suspend fun recoverClubScore(w:Workspace,row:JSONObject){
         val account=mutable.value.account?.id?:return
@@ -285,6 +282,7 @@ class CricketViewModel(app:Application):AndroidViewModel(app) {
                 }else s.copy(matches=s.matches.map{if(it.id==id)row else it})
             }
         }
+        rememberPublicScore(match)
         return card
     }
     private val publicLists=mutableMapOf<String,PublicPage>()
@@ -617,8 +615,12 @@ class CricketViewModel(app:Application):AndroidViewModel(app) {
             } catch(e:CancellationException){throw e}
               catch(e:Exception){Diagnostics.failure(Area.API,e);null}
             if(!manual && BrowsePolicy.fresh(key,prior?.savedAt,now))return@browse
-            val page=api.publicPage(path,prior)
-            if(prior!=null && page.body==prior.body)publicLists[key]=page else displayList(key,page)
+            val received=api.publicPage(path,prior)
+            // Recovery can finish while the list request is in flight. Merge against the latest page.
+            val latest=publicLists[key]?:prior
+            val page=if(key=="TOURNAMENTS" || latest==null || received.body==latest.body)received
+                else mergePublicScores(received,jsonRows(latest.body))
+            if(latest!=null && page.body==latest.body)publicLists[key]=page else displayList(key,page)
             if(prior==null || prior.body!=page.body || page.savedAt-prior.savedAt>=BrowsePolicy.lifetime(key))try{pages.save(page)}catch(e:CancellationException){throw e}catch(e:Exception){Diagnostics.failure(Area.API,e)}
         }
     }
@@ -753,7 +755,7 @@ class CricketViewModel(app:Application):AndroidViewModel(app) {
             message="Ownership transferred. You are now a club admin.")}
     }
 
-    fun workspaceWrite(action:String,body:JSONObject,id:String?=null)=content run@{
+    fun workspaceWrite(action:String,body:JSONObject,id:String?=null,original:JSONObject?=null)=content run@{
         val w=mutable.value.workspace?:return@run
         val base="organizations/"+safeId(w.org.id)
         val path=when(action){
@@ -803,6 +805,11 @@ class CricketViewModel(app:Application):AndroidViewModel(app) {
             return@run
         }
         val directory=w.page in setOf(WorkspacePage.PLAYERS,WorkspacePage.TEAMS,WorkspacePage.VENUES)
+        if(directory && action=="edit" && original!=null){
+            val current=w.rows.firstOrNull{it.optString("id")==id}
+            if(current==null || !sameDirectoryRecord(w.page,original,current))
+                throw JournalConflict("This record changed while you were editing. Reopen it to review the latest details.")
+        }
         if((supportsChanges || !connected()) && ((directory && action in setOf("create","edit")) ||
             (w.page in setOf(WorkspacePage.ROSTER,WorkspacePage.SQUADS) && action=="create"))){
             val saved=submitClub(w,w.page.path,body,if(action=="edit")id else null)
@@ -1111,15 +1118,8 @@ class CricketViewModel(app:Application):AndroidViewModel(app) {
                     val card=m.scorecard
                     if(row.optString("id")!=m.detail.optString("id") || card==null || card.optLong("revision")<row.optLong("revision"))row
                     else {
-                        val next=JSONObject(row.toString()).put("status",card.optString("status")).put("revision",card.optLong("revision"))
+                        val next=withClubScore(row,card)
                         for(key in listOf("toss_winner_id","toss_decision","visibility"))if(m.detail.has(key))next.put(key,m.detail.opt(key))
-                        for(side in listOf("home","away")){
-                            val inn=card.reportRows("innings").lastOrNull{it.optString("battingTeam")==row.optString(side+"_team_id")}
-                            next.put(side+"_score",inn?.let{"${it.optInt("runs")}/${it.optInt("wickets")} ("+oversText(it.optInt("legalBalls"))+")"}?:JSONObject.NULL)
-                        }
-                        val result=card.optJSONObject("result")
-                        listOf("winner","winner_team_id","winnerTeamId","outcome","margin","margin_unit","marginUnit").forEach{next.remove(it)}
-                        if(result!=null)listOf("winnerTeamId","outcome","margin","marginUnit").forEach{next.put(it,result.opt(it))}
                         next
                     }
                 }
@@ -1743,4 +1743,44 @@ class CricketViewModel(app:Application):AndroidViewModel(app) {
     }
     fun closePhoto(){cancelRefresh();mutable.update{it.copy(photo=null)}}
     fun dismiss(){mutable.update{it.copy(message=null,error=null)}}
+}
+
+// Persist only public list fields. Never transfer private report or player details into this cache.
+internal fun mergePublicScores(page:PublicPage,known:List<JSONObject>):PublicPage{
+    val byId=known.associateBy{it.optString("id")}
+    val rows=JSONArray(page.body)
+    var changed=false
+    for(i in 0 until rows.length()){
+        val row=rows.getJSONObject(i)
+        val source=byId[row.getString("id")]?:continue
+        if(row.optString("status")!=source.optString("status") ||
+            row.optString("home")!=source.optString("home") || row.optString("away")!=source.optString("away"))continue
+        val revision=source.optLong("revision")
+        if(revision<row.optLong("revision"))continue
+        val newer=revision>row.optLong("revision")
+        for(field in listOf("homeScore","awayScore","result")){
+            val missing=row.isNull(field) || row.optString(field).isBlank()
+            if(!newer && !missing)continue
+            if(!source.isNull(field) && source.optString(field).isNotBlank()){
+                row.put(field,source.get(field))
+                changed=true
+            }else if(newer)row.remove(field)
+        }
+        if(newer){
+            row.put("revision",revision)
+            changed=true
+        }
+    }
+    return if(changed)page.copy(body=rows.toString()) else page
+}
+
+internal fun sameDirectoryRecord(page:WorkspacePage,original:JSONObject,current:JSONObject):Boolean {
+    if(original.optString("id")!=current.optString("id") || current.optBoolean("localPending"))return false
+    val fields=when(page){
+        WorkspacePage.PLAYERS->listOf("display_name","playing_role","batting_style","bowling_style")
+        WorkspacePage.TEAMS->listOf("name","description")
+        WorkspacePage.VENUES->listOf("name","surface","address")
+        else->return false
+    }
+    return fields.all{original.opt(it)==current.opt(it)}
 }

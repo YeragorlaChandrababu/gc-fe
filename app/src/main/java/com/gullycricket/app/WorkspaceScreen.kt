@@ -325,7 +325,7 @@ internal fun human(value:String)=value.replace('_',' ').lowercase().replaceFirst
         }
     },confirmButton={Button(enabled=valid,onClick={
         val body=JSONObject()
-        fun saveRecord(data:JSONObject)=vm.workspaceWrite(if(editing)"edit" else "create",data,source?.optString("id"))
+        fun saveRecord(data:JSONObject)=vm.workspaceWrite(if(editing)"edit" else "create",data,source?.optString("id"),original=source)
         when(action){
             "New player"->saveRecord(body.put("displayName",name.trim()).put("battingStyle",bat).put("bowlingStyle",bowl).put("playingRole",role))
             "New team"->saveRecord(body.put("name",name.trim()).put("description",desc))

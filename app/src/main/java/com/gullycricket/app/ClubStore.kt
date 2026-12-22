@@ -75,10 +75,8 @@ internal class ClubStore(context:Context,private val api:ApiClient,private val o
             fallback()
             return@withContext old.first
         }
-        val body=if(path.contains("/matches?") && old!=null){
-            val previous=jsonRows(old.first).associateBy{it.optString("id")}
-            org.json.JSONArray(jsonRows(raw).map{mergeClubMatch(it,previous[it.optString("id")])}).toString()
-        }else raw
+        if(path.contains("/matches?"))return@withContext storeMatchList(account,path,raw)
+        val body=raw
         if(path=="organizations"){
             val allowed=jsonRows(body).map{it.getString("id")}.toSet()
             val invalid=readableDatabase.rawQuery("SELECT DISTINCT substr(path,15,36) FROM pages WHERE owner=? AND path LIKE 'organizations/%'",arrayOf(owner(account))).use{
@@ -90,10 +88,34 @@ internal class ClubStore(context:Context,private val api:ApiClient,private val o
         body
     }
 
+    // Fetch outside the transaction, then merge with the latest saved scores under the write lock.
+    private fun storeMatchList(account:String,path:String,raw:String):String{
+        val db=writableDatabase
+        db.beginTransaction()
+        try{
+            val previous=cached(account,path)?.let{jsonRows(it.first).associateBy{row->row.optString("id")}}
+            val body=if(previous==null)raw else org.json.JSONArray(jsonRows(raw).map{
+                mergeClubMatch(it,previous[it.optString("id")])
+            }).toString()
+            save(account,path,body)
+            db.setTransactionSuccessful()
+            return body
+        }finally{db.endTransaction()}
+    }
+
     suspend fun rememberMatch(account:String,path:String,row:JSONObject)=withContext(Dispatchers.IO){
-        val old=cached(account,path)?:return@withContext
-        val rows=jsonRows(old.first).map{if(it.optString("id")==row.optString("id"))mergeClubMatch(row,it) else it}
-        save(account,path,org.json.JSONArray(rows).toString())
+        val db=writableDatabase
+        db.beginTransaction()
+        try{
+            val old=cached(account,path)?:return@withContext
+            val rows=jsonRows(old.first)
+            val index=rows.indexOfFirst{it.optString("id")==row.optString("id")}
+            if(index<0)return@withContext
+            val updated=org.json.JSONArray(rows).put(index,mergeClubMatch(row,rows[index])).toString()
+            // A single score update must not renew the freshness of the other matches.
+            db.execSQL("UPDATE pages SET body=? WHERE owner=? AND path=?",arrayOf(updated,owner(account),path))
+            db.setTransactionSuccessful()
+        }finally{db.endTransaction()}
     }
 
     suspend fun pending(account:String)=withContext(Dispatchers.IO){
@@ -182,7 +204,7 @@ internal class ClubStore(context:Context,private val api:ApiClient,private val o
             val existing=pending(account).firstOrNull{(it.kind==kind || (kind in progressChanges && it.kind in progressChanges) || (kind in rosterChanges && it.kind in rosterChanges)) && it.target==target && it.team==command.optString("team")}
             if(existing!=null)throw JournalConflict("Review the existing saved change before submitting another.")
         }else if(id!=null){
-            val row=w.rows.first{it.getString("id")==id}
+            val row=w.rows.firstOrNull{it.optString("id")==id}?:throw JournalConflict("Reopen this record before editing.")
             val before=JSONObject()
             for(field in listOf("display_name","batting_style","bowling_style","playing_role","name","address","surface","description"))
                 if(row.has(field))before.put(field,row.get(field))
@@ -224,6 +246,23 @@ internal class ClubStore(context:Context,private val api:ApiClient,private val o
 
     suspend fun discardRejected(account:String,key:String)=withContext(Dispatchers.IO){
         syncLock.withLock{writableDatabase.delete("changes","owner=? AND id=? AND problem<>''",arrayOf(owner(account),key))}
+    }
+
+    // Keep the acknowledged edit visible even if the connection drops before the next GET.
+    private fun cacheConfirmedEdit(user:String,org:String,kind:String,command:JSONObject){
+        if(kind !in setOf("players","teams","venues") || command.isNull("target"))return
+        val db=writableDatabase
+        val paths=db.rawQuery("SELECT path FROM pages WHERE owner=? AND path LIKE ?",
+            arrayOf(user,"organizations/$org/$kind?limit=%")).use{cursor->
+            buildList{while(cursor.moveToNext())add(cursor.getString(0))}
+        }
+        for(path in paths){
+            val page=db.rawQuery("SELECT body FROM pages WHERE owner=? AND path=?",arrayOf(user,path)).use{
+                if(it.moveToFirst())it.getString(0) else null
+            }?:continue
+            val updated=patchDirectoryPage(page,command)?:continue
+            db.execSQL("UPDATE pages SET body=? WHERE owner=? AND path=?",arrayOf(updated,user,path))
+        }
     }
 
     private fun expireAffected(user:String,org:String,kind:String){
@@ -271,6 +310,7 @@ internal class ClubStore(context:Context,private val api:ApiClient,private val o
                 val db=writableDatabase
                 db.beginTransaction()
                 try{
+                    cacheConfirmedEdit(owner(account),entry.first,draft.kind,JSONObject(entry.second))
                     expireAffected(owner(account),entry.first,draft.kind)
                     db.delete("changes","owner=? AND id=?",arrayOf(owner(account),draft.id))
                     db.setTransactionSuccessful()
@@ -311,6 +351,9 @@ internal fun withClubScore(row:JSONObject,card:JSONObject):JSONObject {
     if(card.has("matchId") && card.optString("matchId")!=row.optString("id"))return row
     val out=JSONObject(row.toString()).put("status",card.optString("status",row.optString("status")))
         .put("revision",card.optLong("revision",row.optLong("revision")))
+    if(card.optLong("revision")>row.optLong("revision") || out.optString("status")!=row.optString("status")){
+        for(key in listOf("home_score","away_score","winner","winner_team_id","winnerTeamId","outcome","margin","margin_unit","marginUnit"))out.remove(key)
+    }
     for(side in listOf("home","away")){
         val team=row.optString(side+"_team_id")
         val inn=card.reportRows("innings").lastOrNull{it.optString("battingTeam")==team}?:continue
@@ -323,4 +366,16 @@ internal fun withClubScore(row:JSONObject,card:JSONObject):JSONObject {
         }
     }
     return out
+}
+
+internal fun patchDirectoryPage(page:String,command:JSONObject):String? {
+    val target=command.optString("target")
+    if(target.isBlank())return null
+    val rows=org.json.JSONArray(page)
+    val row=(0 until rows.length()).map{rows.getJSONObject(it)}.firstOrNull{it.optString("id")==target}?:return null
+    val fields=command.getJSONObject("body")
+    for(key in listOf("name","description","address","surface","displayName","battingStyle","bowlingStyle","playingRole")){
+        if(fields.has(key))row.put(key.replace(Regex("[A-Z]")){"_"+it.value.lowercase()},fields.get(key))
+    }
+    return rows.toString()
 }

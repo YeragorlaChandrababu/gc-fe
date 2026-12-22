@@ -21,6 +21,33 @@ import java.util.UUID
 
 @RunWith(AndroidJUnit4::class)
 class ScoringJournalTest{
+    @Test fun publicResultPersistsAcrossSparseRefreshAndRespectsCorrections(){
+        val sparse=JSONObject("""{"id":"m","home":"Ravi","away":"Suri","status":"COMPLETED","revision":9}""")
+        val full=JSONObject(sparse.toString()).put("homeScore","49/0 (2.0)").put("awayScore","35/0 (2.0)")
+            .put("result",JSONObject().put("winner","Ravi").put("margin",14)).put("breakdown","private")
+        val page=com.gullycricket.app.data.PublicPage(origin,"matches?status=RESULTS",JSONArray().put(sparse).toString(),"tag",1L)
+        val repaired=com.gullycricket.app.mergePublicScores(page,listOf(full))
+        val row=JSONArray(repaired.body).getJSONObject(0)
+        assertEquals("49/0 (2.0)",row.getString("homeScore"))
+        assertEquals("35/0 (2.0)",row.getString("awayScore"))
+        assertEquals(14,row.getJSONObject("result").getInt("margin"))
+        assertFalse(row.has("breakdown"))
+        assertEquals(repaired,com.gullycricket.app.mergePublicScores(page,listOf(row)))
+        val corrected=page.copy(body=JSONArray().put(sparse.put("revision",10)).toString())
+        assertEquals(corrected,com.gullycricket.app.mergePublicScores(corrected,listOf(row)))
+    }
+
+    @Test fun acknowledgedEditsPreservePhotosAndRejectConcurrentFieldChanges(){
+        val original=JSONObject("""{"id":"p","display_name":"Ravi","photo_version":"v1"}""")
+        val command=JSONObject().put("target","p").put("body",JSONObject().put("displayName","Ravi Kumar"))
+        val page=JSONArray().put(original).toString()
+        val changed=JSONArray(requireNotNull(com.gullycricket.app.patchDirectoryPage(page,command))).getJSONObject(0)
+        assertEquals("Ravi Kumar",changed.getString("display_name"))
+        assertEquals("v1",changed.getString("photo_version"))
+        assertFalse(com.gullycricket.app.sameDirectoryRecord(com.gullycricket.app.WorkspacePage.PLAYERS,original,changed))
+        assertNull(com.gullycricket.app.patchDirectoryPage(page,command.put("target","other")))
+    }
+
     @Test fun completedMatchRecoversByBattingTeamAndSurvivesSparseRefresh(){
         val row=JSONObject("""{"id":"m","home_team_id":"r","away_team_id":"s","revision":9,"status":"COMPLETED"}""")
         val card=JSONObject("""{"matchId":"m","revision":9,"status":"COMPLETED","innings":[
