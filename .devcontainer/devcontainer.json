@@ -1,0 +1,14 @@
+{
+  "name": "Gully Cricket Android",
+  "build": { "dockerfile": "Dockerfile" },
+  "remoteUser": "vscode",
+  "init": true,
+  "privileged": true,
+  "hostRequirements": { "cpus": 4, "memory": "16gb", "storage": "32gb" },
+  "forwardPorts": [6080],
+  "portsAttributes": {
+    "6080": { "label": "Gully Cricket emulator", "onAutoForward": "notify" }
+  },
+  "otherPortsAttributes": { "onAutoForward": "ignore" },
+  "postCreateCommand": "bash scripts/cloud-emulator.sh doctor || echo 'Check the emulator diagnostics before starting.'"
+}
