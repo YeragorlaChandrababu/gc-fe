@@ -9,6 +9,8 @@ import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.compose.BackHandler
 import androidx.activity.enableEdgeToEdge
+import androidx.activity.SystemBarStyle
+import androidx.core.view.WindowCompat
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
@@ -60,11 +62,13 @@ class MainActivity:ComponentActivity() {
                 animation.start()
             }
         }
-        enableEdgeToEdge()
+        val clear = SystemBarStyle.auto(0, 0)
+        enableEdgeToEdge(statusBarStyle = clear, navigationBarStyle = clear)
+        if (android.os.Build.VERSION.SDK_INT >= 29) window.isNavigationBarContrastEnforced = false
         setContent {
             var configured by remember{mutableStateOf(serverOrigin(applicationContext).isNotBlank())}
             if(!configured){
-                CricketTheme("SYSTEM"){ServerSetup{configured=true}}
+                CricketTheme(remember { getSharedPreferences("appearance", MODE_PRIVATE).getString("deviceTheme", null) ?: "SYSTEM" }){ServerSetup{configured=true}}
                 return@setContent
             }
             val vm:CricketViewModel=viewModel()
@@ -73,25 +77,32 @@ class MainActivity:ComponentActivity() {
         }
     }
 }
-@Composable private fun CricketTheme(theme:String,content:@Composable ()->Unit) {
-    val dark=theme=="DARK" || (theme=="SYSTEM" && isSystemInDarkTheme())
+@Composable private fun ComponentActivity.CricketTheme(theme:String,content:@Composable ()->Unit) {
+    val dark=theme=="DARK" || theme=="DIM" || (theme=="SYSTEM" && isSystemInDarkTheme())
+    DisposableEffect(dark) {
+        val bars=WindowCompat.getInsetsController(window,window.decorView)
+        bars.isAppearanceLightStatusBars= !dark
+        bars.isAppearanceLightNavigationBars= !dark
+        onDispose { }
+    }
+    val canvas=if(theme=="DIM") Color(0xFF101717) else Color.Black
     val colors=if(dark) darkColorScheme(
         primary=Color(0xFF76DEB4),onPrimary=Color(0xFF003827),primaryContainer=Color(0xFF105342),onPrimaryContainer=Color(0xFFACF6D8),
         secondary=Color(0xFFA8CBFF),secondaryContainer=Color(0xFF203E5D),onSecondaryContainer=Color(0xFFD1E6FF),
-        tertiary=Color(0xFFFFCA74),tertiaryContainer=Color(0xFF563C0C),onTertiaryContainer=Color(0xFFFFE0A8),
-        background=Color.Black,surface=Color.Black,surfaceContainerLowest=Color.Black,surfaceDim=Color.Black,
-        surfaceContainerLow=Color(0xFF101313),surfaceContainer=Color(0xFF141818),
+        tertiary=Color(0xFF89D5E2),onTertiary=Color(0xFF00363E),tertiaryContainer=Color(0xFF153F48),onTertiaryContainer=Color(0xFFB9EFF7),
+        background=canvas,surface=canvas,surfaceContainerLowest=canvas,surfaceDim=canvas,
+        surfaceContainerLow=if(theme=="DIM") Color(0xFF192222) else Color(0xFF101313),surfaceContainer=if(theme=="DIM") Color(0xFF1D2727) else Color(0xFF141818),
         surfaceContainerHigh=Color(0xFF191F20),surfaceContainerHighest=Color(0xFF212929),
         surfaceVariant=Color(0xFF1A2121),onSurface=Color(0xFFE5EEEB),onBackground=Color(0xFFE5EEEB),
         onSurfaceVariant=Color(0xFFB0BFBC),outlineVariant=Color(0xFF323D3B),surfaceTint=Color.Transparent)
     else lightColorScheme(
         primary=Color(0xFF00684E),onPrimary=Color.White,primaryContainer=Color(0xFFC7F4E0),onPrimaryContainer=Color(0xFF003B2B),
         secondary=Color(0xFF285D91),secondaryContainer=Color(0xFFDEEDFF),onSecondaryContainer=Color(0xFF113D69),
-        tertiary=Color(0xFF855200),tertiaryContainer=Color(0xFFFFE8B9),onTertiaryContainer=Color(0xFF583600),
-        background=Color(0xFFF4F8F8),surface=Color.White,surfaceContainer=Color(0xFFECF2F3),
+        tertiary=Color(0xFF006572),onTertiary=Color.White,tertiaryContainer=Color(0xFFD5F3F7),onTertiaryContainer=Color(0xFF003940),
+        background=Color(0xFFF4F8F8),surface=Color(0xFFF4F8F8),onBackground=Color(0xFF102831),surfaceTint=Color.Transparent,surfaceContainer=Color(0xFFECF2F3),
         surfaceContainerLow=Color.White,surfaceContainerHigh=Color(0xFFE4EDEE),surfaceContainerHighest=Color(0xFFE0ECE9),
         surfaceVariant=Color(0xFFEAF1F2),onSurface=Color(0xFF102831),onSurfaceVariant=Color(0xFF465F64),outlineVariant=Color(0xFFD6E3E4))
-    MaterialTheme(colorScheme=colors,content=content)
+    MaterialTheme(colorScheme=colors){ Surface(Modifier.fillMaxSize(),color=colors.background){ content() } }
 }
 private enum class Tab(val label:String) { MATCHES("Matches"),TOURNAMENTS("Events"),CLUBS("Clubs"),ACCOUNT("Account") }
 @OptIn(ExperimentalMaterial3Api::class)
@@ -191,6 +202,7 @@ private enum class Tab(val label:String) { MATCHES("Matches"),TOURNAMENTS("Event
                 }
             },
             colors=TopAppBarDefaults.topAppBarColors(containerColor=MaterialTheme.colorScheme.surface,
+                scrolledContainerColor=MaterialTheme.colorScheme.surface,
                 navigationIconContentColor=MaterialTheme.colorScheme.primary),
             actions={
                 if(clubsRoot && s.account!=null && s.organizations.isNotEmpty() && !creating.value){
@@ -238,7 +250,7 @@ private enum class Tab(val label:String) { MATCHES("Matches"),TOURNAMENTS("Event
                 vm.resumeCachedMatch(live.snapshot.matchId)
             }
         }
-        if(!keyboard)NavigationBar(containerColor=MaterialTheme.colorScheme.surface) {
+        if(!keyboard)NavigationBar(tonalElevation=0.dp,containerColor=MaterialTheme.colorScheme.surface) {
             Tab.entries.forEach{t->
                 NavigationBarItem(selected=tab==t,onClick={
                     if(tab!=t || inboxOrigin!=null){leaveInbox(false);vm.closeDetail();tab=t}
@@ -277,7 +289,7 @@ private enum class Tab(val label:String) { MATCHES("Matches"),TOURNAMENTS("Event
                 Tab.CLUBS->Clubs(vm,s,creating,scheduling){tab=Tab.ACCOUNT}
                 Tab.ACCOUNT->when {
                     restoringAccount -> ListPlaceholder()
-                    s.account==null -> AuthScreen(vm,s.busy,s.saving!=null,authMode)
+                    s.account==null -> AuthScreen(vm,s.busy,s.saving!=null,authMode,s.theme)
                     else -> AccountManagementScreen(vm,s,accountPage){leaveInbox(false);tab=Tab.CLUBS}
                 }
             }
@@ -493,7 +505,7 @@ private enum class Tab(val label:String) { MATCHES("Matches"),TOURNAMENTS("Event
     }
 }
 private enum class AuthMode(val label:String){LOGIN("Sign in"),REGISTER("Register"),VERIFY("Verify email"),RESEND("Resend verification"),FORGOT("Forgot password"),RESET("Reset password")}
-@Composable private fun AuthScreen(vm:CricketViewModel,busy:Boolean,saving:Boolean,authMode:MutableState<AuthMode>){
+@Composable private fun AuthScreen(vm:CricketViewModel,busy:Boolean,saving:Boolean,authMode:MutableState<AuthMode>,theme:String){
     var mode by authMode
     var terms by rememberSaveable{mutableStateOf(false)}
     var readTerms by remember{mutableStateOf(false)}
@@ -537,6 +549,7 @@ private enum class AuthMode(val label:String){LOGIN("Sign in"),REGISTER("Registe
                 password="";token=""
             },enabled=!busy && valid,modifier=Modifier.fillMaxWidth()){if(saving)SmallProgress();Text(mode.label)}
         }
+        if(mode==AuthMode.LOGIN)item{ThemeChooser(theme,vm::theme)}
         item{Actions{AuthMode.entries.filter{it!=mode}.forEach{m->TextButton(onClick={switch(m)},enabled=!busy){Text(m.label)}}}}
     }
 }

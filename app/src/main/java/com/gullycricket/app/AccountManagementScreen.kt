@@ -4,6 +4,9 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.draw.clip
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.selection.selectableGroup
+import androidx.compose.ui.semantics.Role
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
@@ -104,6 +107,7 @@ import androidx.compose.ui.unit.dp
                 item{
                     Text("Settings and security",style=MaterialTheme.typography.titleMedium,modifier=Modifier.padding(vertical=8.dp))
                     AccountGroup {
+                        ThemeChooser(s.theme,vm::theme)
                         AccountLink("Notifications",Icons.Default.Notifications){page="Notifications"}
                         AccountLink("Devices",Icons.Default.Phone){page="Devices"}
                         AccountLink("Security activity",Icons.Default.List){page="Security activity"}
@@ -139,7 +143,7 @@ import androidx.compose.ui.unit.dp
                     isError=name.isBlank() || name.length>120,supportingText={Text("${name.length} / 120")})}
                 item{OutlinedTextField(bio,{bio=it},label={Text("Biography")},modifier=Modifier.fillMaxWidth(),minLines=2,maxLines=4,
                     isError=bio.length>500,supportingText={Text("${bio.length} / 500")})}
-                item{Choice("Theme",s.theme,listOf("SYSTEM" to "System default","LIGHT" to "Light","DARK" to "Dark"),vm::theme)}
+
                 item{Button(onClick={vm.saveProfile(name,bio)},modifier=Modifier.fillMaxWidth(),enabled=!s.busy && name.isNotBlank() && name.length<=120 && bio.length<=500){if(s.saving=="saveProfile")SmallProgress();Text("Save changes")}}
                 item{
                     var expanded by rememberSaveable{mutableStateOf(false)}
@@ -390,4 +394,43 @@ import androidx.compose.ui.unit.dp
         text={Text("Decline all pending invitations from this sender and stop future ones across clubs. You can unblock in Account → Privacy and safety.")},
         confirmButton={TextButton(onClick=confirm){Text("Block")}},
         dismissButton={TextButton(onClick=close){Text("Cancel")}})
+}
+
+@Composable internal fun ThemeChooser(selected:String,select:(String)->Unit){
+    var open by rememberSaveable { mutableStateOf(false) }
+    val options=remember { listOf("SYSTEM" to "System default","LIGHT" to "Light","DIM" to "Dim","DARK" to "Black (OLED)") }
+    val current=options.firstOrNull { it.first==selected }?.second ?: "System default"
+    AccountLink("Theme · $current",Icons.Default.Settings){open=true}
+    if(open)AlertDialog(
+        onDismissRequest={open=false},
+        title={Text("Theme")},
+        text={
+            Column {
+                Text("Applies immediately on this device.",style=MaterialTheme.typography.bodyMedium)
+                Column(Modifier.selectableGroup().padding(top=8.dp)){
+                    options.forEach { (value,label) ->
+                        Row(Modifier.fillMaxWidth().heightIn(min=52.dp).selectable(
+                            selected=selected==value,role=Role.RadioButton,
+                            onClick={select(value);open=false}
+                        ),verticalAlignment=Alignment.CenterVertically){
+                            RadioButton(selected=selected==value,onClick=null)
+                            Text(label,Modifier.weight(1f).padding(horizontal=12.dp))
+                            val swatch=when(value){
+                                "LIGHT"->0xFFF4F8F8
+                                "DIM"->0xFF101717
+                                "DARK"->0xFF000000
+                                else->null
+                            }
+                            if(swatch!=null)Surface(
+                                modifier=Modifier.size(24.dp),shape=CircleShape,
+                                color=androidx.compose.ui.graphics.Color(swatch),
+                                border=androidx.compose.foundation.BorderStroke(1.dp,MaterialTheme.colorScheme.outline)
+                            ){}
+                        }
+                    }
+                }
+            }
+        },
+        confirmButton={TextButton(onClick={open=false}){Text("Close")}}
+    )
 }

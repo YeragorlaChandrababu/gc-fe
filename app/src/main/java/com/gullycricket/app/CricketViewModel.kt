@@ -38,7 +38,7 @@ class CricketViewModel(app:Application):AndroidViewModel(app) {
     private val recovery=RecoveryStore(app)
     private val connectivity=app.getSystemService(ConnectivityManager::class.java)
     private fun connected()=connectivity?.getNetworkCapabilities(connectivity.activeNetwork)?.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED)==true
-    private val mutable=MutableStateFlow(CricketState(theme=prefs.getString("theme","SYSTEM")?:"SYSTEM"))
+    private val mutable=MutableStateFlow(CricketState(theme=prefs.getString("deviceTheme",null)?:prefs.getString("theme","SYSTEM")?:"SYSTEM"))
     private val squadJobs=mutableMapOf<Boolean,kotlinx.coroutines.Job>()
     val state=mutable.asStateFlow()
     private val recentStats=android.util.LruCache<String,Pair<Long,Insights>>(16)
@@ -409,7 +409,7 @@ class CricketViewModel(app:Application):AndroidViewModel(app) {
         changeVersion=o.optInt("clubChangeVersion",1)
         if(o.optInt("termsRevision")>=1)prefs.edit().putBoolean(termsKey(a.id),true).apply()
         prefs.edit().putString("theme",a.theme).apply()
-        mutable.update{it.copy(account=a,theme=a.theme,offlineIdentity=offline,drafts=if(changed)emptyList() else it.drafts)}
+        mutable.update{it.copy(account=a,theme=prefs.getString("deviceTheme",null)?:a.theme,offlineIdentity=offline,drafts=if(changed)emptyList() else it.drafts)}
     }
     private suspend fun restoreOfflineIdentity(){
         val profile=api.cachedProfile()?:return
@@ -717,12 +717,12 @@ class CricketViewModel(app:Application):AndroidViewModel(app) {
         mutable.update{it.copy(message="Organization created.")}
     }
     fun theme(value:String) {
-        if(value !in setOf("SYSTEM","LIGHT","DARK"))return
-        prefs.edit().putString("theme",value).apply()
+        if(value !in setOf("SYSTEM","LIGHT","DARK","DIM"))return
+        prefs.edit().putString("deviceTheme",value).apply()
         mutable.update{it.copy(theme=value)}
     }
     fun saveProfile(name:String,bio:String)=content("saveProfile") save@{
-        api.authorized("users/me/profile","PUT",JSONObject().put("displayName",name.trim()).put("bio",bio).put("theme",mutable.value.theme))
+        api.authorized("users/me/profile","PUT",JSONObject().put("displayName",name.trim()).put("bio",bio).put("theme",mutable.value.account?.theme ?: "SYSTEM"))
         loadAccount();mutable.update{it.copy(message="Profile saved.")}
     }
     private suspend fun loadWorkspace(w:Workspace,append:Boolean=false) {

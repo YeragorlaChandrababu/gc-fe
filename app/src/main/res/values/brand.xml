@@ -6,6 +6,11 @@
         <item name="android:windowLightStatusBar">false</item>
         <item name="windowSplashScreenBackground">@color/gc_evergreen</item>
         <item name="windowSplashScreenAnimatedIcon">@drawable/gc_start</item>
-        <item name="postSplashScreenTheme">@android:style/Theme.Material.Light.NoActionBar</item>
+        <item name="postSplashScreenTheme">@style/GullyWindow</item>
+    </style>
+    <style name="GullyWindow" parent="@android:style/Theme.Material.Light.NoActionBar">
+        <item name="android:statusBarColor">@android:color/transparent</item>
+        <item name="android:navigationBarColor">@android:color/transparent</item>
+        <item name="android:colorAccent">@color/gc_evergreen</item>
     </style>
 </resources>
