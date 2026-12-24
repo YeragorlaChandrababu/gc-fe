@@ -308,7 +308,7 @@ private enum class Tab(val label:String) { MATCHES("Matches"),TOURNAMENTS("Event
             value=publicId?.let{vm.linkedClub(it)}
         }
         ScoreDetail(detail,{vm.closeDetail()},if(s.account!=null && !s.busy){{vm.followMatch(detail.getJSONObject("match").getString("id"),true)}} else null,
-            club?.let{org->{vm.openMemberMatch(org,detail.getJSONObject("match").getString("id"),showClub)}})
+            club?.let{org->{vm.openMemberMatch(org,detail.getJSONObject("match").getString("id"),showClub)}},s.refreshing,vm::refreshPublicScore)
         return
     }
     var query by rememberSaveable(s.filter){mutableStateOf("")}
@@ -336,10 +336,10 @@ private enum class Tab(val label:String) { MATCHES("Matches"),TOURNAMENTS("Event
         }
     }
 }
-@Composable internal fun ScoreDetail(o:JSONObject,back:()->Unit,follow:(()->Unit)?=null,openClub:(()->Unit)?=null) {
+@Composable internal fun ScoreDetail(o:JSONObject,back:()->Unit,follow:(()->Unit)?=null,openClub:(()->Unit)?=null,refreshing:Boolean=false,refresh:(()->Unit)?=null) {
     val match=o.optJSONObject("match")
     val innings=o.optJSONArray("innings")
-    LazyColumn(Modifier.fillMaxSize(),contentPadding=PaddingValues(12.dp),verticalArrangement=Arrangement.spacedBy(8.dp)){
+    RefreshList(refreshing,refresh,Modifier.fillMaxSize(),contentPadding=PaddingValues(12.dp),verticalArrangement=Arrangement.spacedBy(8.dp)){
         if(match!=null)item{
             Card(Modifier.fillMaxWidth(),colors=CardDefaults.cardColors(containerColor=MaterialTheme.colorScheme.surfaceContainerLow)){
                 Column(Modifier.padding(12.dp),verticalArrangement=Arrangement.spacedBy(6.dp)){
@@ -355,6 +355,7 @@ private enum class Tab(val label:String) { MATCHES("Matches"),TOURNAMENTS("Event
                     PitchSummary(match)
                     MatchMessage(match.optString("status"),resultLabel(o.optJSONObject("result")?:match.optJSONObject("result")),tossText(match.optString("tossWinner"),match.optString("tossDecision")),match.optString("scheduledStart"))
                     Text(activityTime(match.optString("scheduledStart")),style=MaterialTheme.typography.bodySmall)
+                    if(match.has("publicPlayerNames") && !match.optBoolean("publicPlayerNames"))Text("Player names hidden by the club.",style=MaterialTheme.typography.bodySmall,color=MaterialTheme.colorScheme.onSurfaceVariant)
                     if(openClub!=null)OutlinedButton(onClick=openClub,modifier=Modifier.fillMaxWidth()){Text("Club scorecard · Players and commentary")}
                 }
             }
@@ -393,7 +394,7 @@ private enum class Tab(val label:String) { MATCHES("Matches"),TOURNAMENTS("Event
         val lifecycle=LocalLifecycleOwner.current.lifecycle
         val id=match.optJSONObject("match")?.optString("id")
         LaunchedEffect(lifecycle,id){if(!id.isNullOrBlank())lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED){vm.watchPublicScore(id)}}
-        ScoreDetail(match,vm::closeDetail,if(s.account!=null && !s.busy && !id.isNullOrBlank()){{vm.followMatch(requireNotNull(id),true)}} else null)
+        ScoreDetail(match,vm::closeDetail,if(s.account!=null && !s.busy && !id.isNullOrBlank()){{vm.followMatch(requireNotNull(id),true)}} else null,refreshing=s.refreshing,refresh=vm::refreshPublicScore)
         return
     }
     if(d!=null){

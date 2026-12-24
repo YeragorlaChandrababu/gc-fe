@@ -154,7 +154,11 @@ private fun teamName(m:MatchWorkspace,id:String)=m.teams.firstOrNull{it.optStrin
                         StatusTag(status)
                         Options("Match options",!s.busy,buildList<Pair<String,()->Unit>>{
                             add("Match awards" to {vm.openAwards("matches",d.getString("id"))})
-                            if(admin)add((if(d.optString("visibility")=="PUBLIC")"Make private" else "Publish match") to {action="Visibility"})
+                            if(admin){
+                                add((if(d.optString("visibility")=="PUBLIC")"Make private" else "Publish match") to {action="Visibility"})
+                                if(d.optString("visibility")=="PUBLIC" && d.has("public_player_names"))
+                                    add((if(d.optBoolean("public_player_names"))"Hide public player names" else "Publish player names") to {action="Player names"})
+                            }
                             if(admin && status in setOf("SCHEDULED","READY","TOSS_COMPLETED"))add("Cancel match" to {action="Cancel match"})
                         })
                     }
@@ -232,6 +236,7 @@ private fun teamName(m:MatchWorkspace,id:String)=m.teams.firstOrNull{it.optStrin
 
     }
     action?.let{a->
+        var publishNames by remember(a,d.getString("id")){mutableStateOf(false)}
         val valid=when(a){"Assign official"->official.isNotBlank();"Cancel match"->reason.isNotBlank() && reason.length<=500;else->true}
         AlertDialog(onDismissRequest={action=null},title={Text(a)},text={
             Column(verticalArrangement=Arrangement.spacedBy(6.dp)){
@@ -241,7 +246,20 @@ private fun teamName(m:MatchWorkspace,id:String)=m.teams.firstOrNull{it.optStrin
                     "Cancel match"->CompactField(reason,{reason=it},"Reason")
                     "Approve result"->Text("Confirm the server scorecard is correct. Approval finalizes this match.")
                     "Mark ready"->Text("Both lineups and an active scorer are required. Lineups and officials will be locked.")
-                    "Visibility"->Text(if(d.optString("visibility")=="PUBLIC")"Hide this match from public browsing?" else "Publish aggregate scores and team and venue names?")
+                    "Visibility"->{
+                        if(d.optString("visibility")=="PUBLIC")Text("Hide this match from public browsing?")
+                        else{
+                            Text("Publish scores and team and venue names?")
+                            if(d.has("public_player_names")){
+                                Row(verticalAlignment=Alignment.CenterVertically){
+                                    Checkbox(checked=publishNames,onCheckedChange={publishNames=it})
+                                    Text("Include player display names")
+                                }
+                                if(publishNames)Text("Anyone can view the names. Confirm that you have permission from the players and guardians where applicable.",style=MaterialTheme.typography.bodySmall)
+                            }
+                        }
+                    }
+                    "Player names"->Text(if(d.optBoolean("public_player_names"))"Use anonymous player labels in new public scorecard requests. Previously shared copies may remain." else "Publish player display names in scorecards, overs and partnerships? Confirm that you have permission from all participating players and guardians where applicable.")
                     else->Text("Remove this official?")
                 }
             }
@@ -253,7 +271,8 @@ private fun teamName(m:MatchWorkspace,id:String)=m.teams.firstOrNull{it.optStrin
                 "Mark ready"->vm.matchWrite("ready")
                 "Record toss"->vm.matchWrite("toss",JSONObject().put("winnerTeamId",tossTeam).put("decision",decision))
                 "Cancel match"->vm.matchWrite("cancel",JSONObject().put("reason",reason))
-                "Visibility"->vm.matchWrite("visibility",JSONObject().put("public",d.optString("visibility")!="PUBLIC").put("expectedRevision",d.getLong("revision")))
+                "Visibility"->vm.matchWrite("visibility",JSONObject().put("public",d.optString("visibility")!="PUBLIC").put("expectedRevision",d.getLong("revision")).apply{if(d.has("public_player_names"))put("publicPlayerNames",publishNames)})
+                "Player names"->vm.matchWrite("visibility",JSONObject().put("public",true).put("expectedRevision",d.getLong("revision")).put("publicPlayerNames",!d.optBoolean("public_player_names")))
             };action=null
         }){Text("Confirm")}},dismissButton={TextButton(onClick={action=null}){Text("Back")}})
     }

@@ -649,9 +649,23 @@ class CricketViewModel(app:Application):AndroidViewModel(app) {
             mutable.update{it.copy(offline=true,message="Connect to open this scorecard for the first time.")}
             return@browse
         }
-        val card=if(cached!=null && (!online || (cached.second.getJSONObject("match").optLong("revision")>=revision &&
+        val card=if(cached!=null && (!online || (!cached.second.getJSONObject("match").optBoolean("publicPlayerNames") && cached.second.getJSONObject("match").optLong("revision")>=revision &&
             System.currentTimeMillis()-cached.first.savedAt in 0L until 30000L)))cached.second else readScore(safe)
         mutable.update{it.copy(detail=card)}
+    }
+    fun refreshPublicScore(){
+        val id=mutable.value.detail?.optJSONObject("match")?.optString("id") ?: return
+        if(!connected()){
+            mutable.update{it.copy(offline=true,message="Offline — showing the saved scorecard.")}
+            return
+        }
+        browse("score:"+id,manual=true){
+            val next=try{readScore(safeId(id))}catch(e:ApiError){
+                if(e.status in setOf(403,404))mutable.update{it.copy(detail=null)}
+                throw e
+            }
+            mutable.update{now->if(now.detail?.optJSONObject("match")?.optString("id")==id)now.copy(detail=next) else now}
+        }
     }
     fun closeDetail(){cancelRefresh();mutable.update{it.copy(detail=null)}}
     fun createOrganization(name:String,kind:String)=content("createOrganization") save@{
@@ -1230,6 +1244,7 @@ class CricketViewModel(app:Application):AndroidViewModel(app) {
         }
         val method=when(action){"lineup","visibility"->"PUT";"removeOfficial"->"DELETE";else->"POST"}
         api.authorized(path,method,if(method=="DELETE")null else body)
+        if(action=="visibility")scores.remove("matches/$matchId/scorecard?full=true")
         clubStore.expire(requireNotNull(mutable.value.account).id)
         loadMatchDetail(w,matchId);mutable.update{it.copy(message="Match updated.")}
     }
