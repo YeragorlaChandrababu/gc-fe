@@ -166,6 +166,10 @@ private enum class Tab(val label:String) { MATCHES("Matches"),TOURNAMENTS("Event
             while(true){vm.notificationCount();kotlinx.coroutines.delay(180000)}
         }
     }
+    val liveList=tab==Tab.MATCHES && s.filter=="LIVE" && s.detail==null && !s.restoring
+    LaunchedEffect(lifecycle,liveList){
+        if(liveList)lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED){vm.watchLiveList()}
+    }
     LaunchedEffect(lifecycle,tab,s.restoring,s.account?.id,s.busy,s.filter,s.detail!=null){
         lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED){
             while(true){
@@ -302,7 +306,7 @@ private enum class Tab(val label:String) { MATCHES("Matches"),TOURNAMENTS("Event
     val detail=s.detail
     val lifecycle=LocalLifecycleOwner.current.lifecycle
     val publicId=detail?.optJSONObject("match")?.optString("id")
-    LaunchedEffect(lifecycle,publicId){if(!publicId.isNullOrBlank())lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED){vm.watchPublicScore(publicId)}}
+    LaunchedEffect(lifecycle,publicId,publicScoreDelay(detail?.optJSONObject("match")?.optString("status"))==0L){if(!publicId.isNullOrBlank())lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED){vm.watchPublicScore(publicId)}}
     if(detail!=null){
         val club by produceState<String?>(null,publicId,s.account?.id,s.organizations){
             value=publicId?.let{vm.linkedClub(it)}
@@ -409,7 +413,7 @@ private enum class Tab(val label:String) { MATCHES("Matches"),TOURNAMENTS("Event
         BackHandler(enabled=!s.busy,onBack=vm::closeDetail)
         val lifecycle=LocalLifecycleOwner.current.lifecycle
         val id=match.optJSONObject("match")?.optString("id")
-        LaunchedEffect(lifecycle,id){if(!id.isNullOrBlank())lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED){vm.watchPublicScore(id)}}
+        LaunchedEffect(lifecycle,id,publicScoreDelay(match.optJSONObject("match")?.optString("status"))==0L){if(!id.isNullOrBlank())lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED){vm.watchPublicScore(id)}}
         ScoreDetail(match,vm::closeDetail,if(s.account!=null && !s.busy && !id.isNullOrBlank()){{vm.followMatch(requireNotNull(id),true)}} else null,refreshing=s.refreshing,refresh=vm::refreshPublicScore)
         return
     }

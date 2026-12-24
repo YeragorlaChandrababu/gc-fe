@@ -180,8 +180,7 @@ class ScoringSync private constructor(context:Context) {
         card
     }
     suspend fun syncAccount():Boolean {
-        if(!api.hasSession())return true
-        val account=JSONObject(api.authorized("users/me/profile")).getString("id")
+        val account=api.currentAccount()?:return true
         var ok=true
         for(match in dao.pendingMatches(origin,account)){if(!sync(account,match))ok=false}
         return ok

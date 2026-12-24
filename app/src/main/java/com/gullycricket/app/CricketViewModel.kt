@@ -18,6 +18,9 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.flow.collect
+import kotlinx.coroutines.flow.takeWhile
+import kotlinx.coroutines.withContext
+import kotlinx.coroutines.Dispatchers
 import org.json.JSONObject
 import org.json.JSONArray
 
@@ -261,10 +264,12 @@ class CricketViewModel(app:Application):AndroidViewModel(app) {
             throw e
         }
         if(prior!=null && prior.first.body==page.body){
+            val newer=scores.get(path)
+            if(newer!=null && newer.second.getJSONObject("match").optLong("revision")>prior.second.getJSONObject("match").optLong("revision"))return newer.second
             scores.put(path,page to prior.second)
             if(mutable.value.matches.none{it.id==id && (it.homeScore.isNullOrBlank() || it.awayScore.isNullOrBlank() || it.result==null)})return prior.second
         }
-        val card=JSONObject(page.body)
+        val card=withContext(Dispatchers.Default){JSONObject(page.body)}
         val match=card.getJSONObject("match")
         for(side in listOf("home","away")){
             val inn=card.reportRows("innings").lastOrNull{it.optString("battingTeam")==match.optString(side)}
@@ -607,7 +612,44 @@ class CricketViewModel(app:Application):AndroidViewModel(app) {
         }
         publicLists[key]=page
     }
+    private var listStreaming=false
+    private var liveGeneration=0L
+    suspend fun watchLiveList(){
+        var retry=2000L
+        while(currentCoroutineContext().isActive){
+            if(!connected()){delay(3000);continue}
+            try{
+                api.publicStream(null).collect{raw->
+                    if(mutable.value.filter!="LIVE" || mutable.value.detail!=null)return@collect
+                    val rows=withContext(Dispatchers.Default){parseMatches(raw)}
+                    currentCoroutineContext().ensureActive()
+                    if(mutable.value.filter!="LIVE" || mutable.value.detail!=null)return@collect
+                    listStreaming=true
+                    liveGeneration++
+                    retry=2000L
+                    val old=publicLists["LIVE"]
+                    val page=PublicPage(origin,"matches?status=LIVE&limit=50",raw,null,System.currentTimeMillis())
+                    publicLists["LIVE"]=page
+                    mutable.update{state->
+                        val previous=state.matches.associateBy{it.id}
+                        state.copy(matches=rows.map{row->
+                            previous[row.id]?.takeIf{it.revision>row.revision}?:row
+                        },offline=false,loadedLists=state.loadedLists+"LIVE")
+                    }
+                    if(old?.body!=raw)try{pages.save(page)}
+                    catch(e:CancellationException){throw e}
+                    catch(e:Exception){Diagnostics.failure(Area.API,e)}
+                }
+            }catch(e:CancellationException){throw e}
+            catch(_:Exception){ /* visible() keeps the HTTP fallback active */ }
+            finally{listStreaming=false}
+            delay(retry)
+            retry=(retry*2).coerceAtMost(60000L)
+        }
+    }
     private fun listing(key:String,manual:Boolean){
+        if(key=="LIVE" && !manual && listStreaming && mutable.value.filter=="LIVE")return
+        val generation=liveGeneration
         if(mutable.value.busy)return
         val path=if(key=="TOURNAMENTS")"tournaments?limit=50" else "matches?status=$key&limit=50"
         val memory=publicLists[key]
@@ -620,7 +662,7 @@ class CricketViewModel(app:Application):AndroidViewModel(app) {
         browse("public:"+key,manual,!manual){
             val prior=memory ?: try {
                 pages.prune(origin,now-BrowsePolicy.maxAge)
-                pages.find(origin,path,now-BrowsePolicy.maxAge,now)?.also{displayList(key,it)}
+                pages.find(origin,path,now-BrowsePolicy.maxAge,now)?.also{if(key!="LIVE" || generation==liveGeneration)displayList(key,it)}
             } catch(e:CancellationException){throw e}
               catch(e:Exception){Diagnostics.failure(Area.API,e);null}
             if(!manual && !mutable.value.offline && BrowsePolicy.fresh(key,prior?.savedAt,now))return@browse
@@ -629,6 +671,7 @@ class CricketViewModel(app:Application):AndroidViewModel(app) {
                 return@browse
             }
             val received=api.publicPage(path,prior)
+            if(key=="LIVE" && generation!=liveGeneration)return@browse
             // Recovery can finish while the list request is in flight. Merge against the latest page.
             val latest=publicLists[key]?:prior
             val page=if(key=="TOURNAMENTS" || latest==null || received.body==latest.body)received
@@ -896,13 +939,30 @@ class CricketViewModel(app:Application):AndroidViewModel(app) {
             photo=it.photo?.let{panel->if(panel.path=="users/me/photo")panel.copy(bytes=bytes,revision=revision,failed=false,expected=bytes!=null) else panel}) else it}
     }
 
+    private val unreadLock=kotlinx.coroutines.sync.Mutex()
+    private var unreadStamp=0L
+    private var unreadOwner:String?=null
+    private suspend fun unreadCount(account:String):Long{
+        unreadLock.lock()
+        try{
+            val now=android.os.SystemClock.elapsedRealtime()
+            if(unreadOwner==account && now-unreadStamp in 0L until 15000L && !manualRequest)
+                return mutable.value.extras.unread
+            val count=JSONObject(api.authorized("users/me/notifications?limit=1")).getLong("unread")
+            if(mutable.value.account?.id==account){
+                unreadOwner=account
+                unreadStamp=now
+                mutable.update{it.copy(extras=it.extras.copy(unread=count))}
+            }
+            return count
+        }finally{unreadLock.unlock()}
+    }
     suspend fun notificationCount(){
         val state=mutable.value
         val account=state.account?.id?:return
         if(state.offlineIdentity || !connected() || state.busy || state.restoring)return
         try{
-            val count=JSONObject(api.authorized("users/me/notifications?limit=1")).getLong("unread")
-            mutable.update{if(it.account?.id==account && it.extras===state.extras)it.copy(extras=it.extras.copy(unread=count)) else it}
+            unreadCount(account)
         }catch(e:CancellationException){throw e}
         catch(e:Exception){Diagnostics.failure(Area.API,e)}
     }
@@ -911,7 +971,7 @@ class CricketViewModel(app:Application):AndroidViewModel(app) {
         val e=mutable.value.extras
         when(page){
             "Home"->{
-                val unread=JSONObject(api.authorized("users/me/notifications?limit=1")).getLong("unread")
+                val unread=unreadCount(mutable.value.account?.id?:throw AccountChanged())
                 val invites=jsonRows(api.authorized("organization-invitations?limit=50"))
                 mutable.update{it.copy(extras=it.extras.copy(unread=unread,invitations=invites))}
                 loadedAt["Invitations"]=System.currentTimeMillis()
@@ -1429,11 +1489,44 @@ class CricketViewModel(app:Application):AndroidViewModel(app) {
     }
     suspend fun watchPublicScore(id:String){
         var summary:PublicPage?=null
+        var reconnectAt=0L
+        var backoff=2000L
         while(currentCoroutineContext().isActive){
             val status=mutable.value.detail?.optJSONObject("match")?.optString("status")
             val interval=publicScoreDelay(status)
             if(interval==0L)return
-            delay(interval)
+            if(connected() && android.os.SystemClock.elapsedRealtime()>=reconnectAt){
+                try{
+                    api.publicStream(id).takeWhile{
+                        val current=mutable.value.detail?.optJSONObject("match")
+                        current?.optString("id")==id && publicScoreDelay(current.optString("status"))>0L
+                    }.collect{raw->
+                        val revision=JSONObject(raw).getLong("revision")
+                        val old=mutable.value.detail?.optJSONObject("match")?:return@collect
+                        if(revision>old.getLong("revision")){
+                            val next=readScore(safeId(id))
+                            val match=next.getJSONObject("match")
+                            if(match.getLong("revision")<revision)throw java.io.IOException("Stale score")
+                            mutable.update{state->
+                                val active=state.detail?.optJSONObject("match")
+                                if(active?.optString("id")==id && active.optLong("revision")<=match.getLong("revision"))
+                                    state.copy(detail=next,offline=false) else state
+                            }
+                        }else if(mutable.value.offline)mutable.update{it.copy(offline=false)}
+                        backoff=2000L
+                    }
+                }catch(e:CancellationException){throw e}
+                catch(e:ApiError){
+                    if(e.status==404){
+                        scores.remove("matches/$id/scorecard?full=true")
+                        mutable.update{if(it.detail?.optJSONObject("match")?.optString("id")==id)it.copy(detail=null,error="Match is no longer public.") else it}
+                        return
+                    }
+                }catch(_:Exception){}
+                summary=null
+                reconnectAt=android.os.SystemClock.elapsedRealtime()+backoff
+                backoff=(backoff*2).coerceAtMost(60000L)
+            }else delay(interval)
             if(!connected()){
                 mutable.update{it.copy(offline=true)}
                 continue
@@ -1706,10 +1799,19 @@ class CricketViewModel(app:Application):AndroidViewModel(app) {
             if(!cached)readPhoto(panel)
         }
     }
+    // Bound concurrent thumbnail work and share the cached result across duplicate list rows.
+    private val previewLocks=Array(12){kotlinx.coroutines.sync.Mutex()}
     suspend fun thumbnail(account:String,path:String,version:String):android.graphics.Bitmap? {
+        val cacheKey="$account/$path/$version"
+        previews.get(cacheKey)?.let{return it}
+        delay(90)
+        val lock=previewLocks[(cacheKey.hashCode() and Int.MAX_VALUE)%previewLocks.size]
+        lock.lock()
+        return try{loadThumbnail(account,path,version)}finally{lock.unlock()}
+    }
+    private suspend fun loadThumbnail(account:String,path:String,version:String):android.graphics.Bitmap? {
         val key="$account/$path/$version"
         previews.get(key)?.let{return it}
-        kotlinx.coroutines.delay(130)
         return try{
             val data=clubStore.preview(account,path,version,connected())?:return null
             val bitmap=kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Default){

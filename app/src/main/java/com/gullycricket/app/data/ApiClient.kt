@@ -17,6 +17,9 @@ import okhttp3.WebSocketListener
 import okhttp3.Response
 import kotlinx.coroutines.channels.awaitClose
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.conflate
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.callbackFlow
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.emitAll
@@ -179,9 +182,19 @@ class ApiClient(private val origin:String,private val sessions:SessionStorage) {
         authorizedLocked(path)
     }}
     suspend fun authorized(path:String,method:String="GET",body:JSONObject?=null):String=withContext(Dispatchers.IO){lock.withLock{authorizedLocked(path,method,body)}}
+    // The profile is bound to this login, retained on token rotation and cleared on logout.
+    // Keep the identity check and request inside the same lock. The server authorizes every call.
+    private fun accountLocked():String{
+        val session=sessions.read()?:throw ApiError(401)
+        val known=session.profile?.let{JSONObject(it).optString("id")}
+        return known?.takeIf{it.isNotBlank()} ?: JSONObject(authorizedLocked("users/me/profile")).getString("id")
+    }
+    suspend fun currentAccount():String?=withContext(Dispatchers.IO){
+        lock.withLock{if(sessions.read()==null)null else accountLocked()}
+    }
     suspend fun forAccount(account:String,path:String,method:String="GET",body:JSONObject?=null):String=withContext(Dispatchers.IO){lock.withLock{
         // Check identity and issue the command under the same session mutex.
-        if(JSONObject(authorizedLocked("users/me/profile")).getString("id")!=account)throw AccountChanged()
+        if(accountLocked()!=account)throw AccountChanged()
         authorizedLocked(path,method,body)
     }}
     suspend fun profile():JSONObject=withContext(Dispatchers.IO){lock.withLock{
@@ -230,6 +243,34 @@ class ApiClient(private val origin:String,private val sessions:SessionStorage) {
         val age=System.currentTimeMillis()-current.verifiedAt
         if(age !in 0L..86400000L)null else current.profile?.let{JSONObject(it)}
     }}
+    private val liveHttp by lazy { http.newBuilder().pingInterval(15,TimeUnit.SECONDS).build() }
+    fun publicStream(match:String?):Flow<String> = callbackFlow<String>{
+        val base=origin.toHttpUrl()
+        require(base.isHttps && base.username.isEmpty() && base.password.isEmpty())
+        val path=if(match==null)"/ws/public/live" else "/ws/public/matches/"+java.util.UUID.fromString(match)
+        val request=Request.Builder().url(requireNotNull(base.resolve(path))).build()
+        val startup=launch{delay(8000);close(IOException("Live score connection timed out"))}
+        val socket=liveHttp.newWebSocket(request,object:WebSocketListener(){
+            override fun onMessage(webSocket:WebSocket,text:String){
+                startup.cancel()
+                trySend(text)
+            }
+            override fun onOpen(webSocket:WebSocket,response:Response){
+                Diagnostics.record(Area.LIVE,Outcome.CONNECTED,response.code)
+            }
+            override fun onClosing(webSocket:WebSocket,code:Int,reason:String){
+                webSocket.close(code,null)
+                if(code==4004)close(ApiError(404,"MATCH_NOT_FOUND")) else close()
+            }
+            override fun onClosed(webSocket:WebSocket,code:Int,reason:String){close()}
+            override fun onFailure(webSocket:WebSocket,t:Throwable,response:Response?){
+                Diagnostics.failure(Area.LIVE,t)
+                close(IOException("Live stream unavailable",t))
+            }
+        })
+        awaitClose{startup.cancel();socket.cancel()}
+    }.conflate()
+
     fun scoreStream(account:String,org:String,match:String):Flow<JSONObject> = flow {
         val request=withContext(Dispatchers.IO){lock.withLock{
             if(JSONObject(authorizedLocked("users/me/profile")).getString("id")!=account)throw AccountChanged()
@@ -240,7 +281,7 @@ class ApiClient(private val origin:String,private val sessions:SessionStorage) {
             Request.Builder().url(url).header("Authorization","Bearer "+current.access).build()
         }}
         emitAll(callbackFlow {
-            val socket=http.newWebSocket(request,object:WebSocketListener(){
+            val socket=liveHttp.newWebSocket(request,object:WebSocketListener(){
                 override fun onOpen(webSocket:WebSocket,response:Response){Diagnostics.record(Area.LIVE,Outcome.CONNECTED,response.code,response.header("X-Request-ID"))}
                 override fun onMessage(webSocket:WebSocket,text:String){
                     try {
