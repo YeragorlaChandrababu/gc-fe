@@ -11,7 +11,3 @@ Download GullyCricket-Test from a successful main Android CI run. Extract the ZI
 If no GC_API_URL was supplied, connect to your private network and enter your trusted HTTPS origin on first launch. The setup checks the public matches endpoint before saving it locally. The origin is fixed for this installation to keep credentials and scoring data isolated. Registration requires backend verification mail. A blank public list is valid when no matches have been published.
 
 See [Google Play launch checklist](docs/PLAY_RELEASE.md) for the first release, signing and test evidence.
-
-## Cloud Android development
-
-Run the Android emulator in a private GitHub Codespace, build and install the test APK, capture screenshots and run instrumented tests. See [Cloud Android development](docs/CLOUD_ANDROID.md) for setup, commands and billing limits.
