@@ -95,6 +95,7 @@ import androidx.compose.ui.unit.dp
                 item{
                     Text("My cricket",style=MaterialTheme.typography.titleMedium,modifier=Modifier.padding(vertical=8.dp))
                     AccountGroup {
+                        AccountLink("Clubs",Icons.Default.Menu,s.organizations.size.toLong(),showClub)
                         AccountLink("Inbox",Icons.Default.Email,s.extras.unread){page="Inbox"}
                         AccountLink("Invitations",Icons.Default.Add,s.extras.invitations.size.toLong()){page="Invitations"}
                         AccountLink("Following",Icons.Default.Star){page="Following"}

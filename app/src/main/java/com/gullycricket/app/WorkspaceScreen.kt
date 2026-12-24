@@ -10,6 +10,7 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.ArrowDropDown
 import androidx.compose.ui.Alignment
@@ -65,7 +66,7 @@ internal fun human(value:String)=value.replace('_',' ').lowercase().replaceFirst
             }},confirmButton={TextButton(onClick={report=null}){Text("Cancel")}})
     }
     val admin=w.org.role in setOf("OWNER","ADMIN")
-    var filter by remember(w.org.id,w.page){mutableStateOf("")}
+    var filter by rememberSaveable(w.org.id,w.page){mutableStateOf("")}
     val field=when(w.page){
         WorkspacePage.STAFF,WorkspacePage.MEMBERS->"role"
         WorkspacePage.CLAIMS->"status"
@@ -73,12 +74,12 @@ internal fun human(value:String)=value.replace('_',' ').lowercase().replaceFirst
         WorkspacePage.VENUES->"surface"
         else->null
     }
-    var former by remember(w.org.id,w.teamId,w.page){mutableStateOf(false)}
+    var former by rememberSaveable(w.org.id,w.teamId,w.page){mutableStateOf(false)}
     val roster=w.page==WorkspacePage.ROSTER
     val squadChange=s.drafts.firstOrNull{it.kind=="selection" && it.target==w.squadId && w.page==WorkspacePage.SQUAD_PLAYERS}
     val visibleRows=if(squadChange!=null && squadChange.problem.isEmpty())squadChange.preview else if(roster)w.rows.filter{it.isNull("left_at")!=former} else w.rows
-    var expanded by remember(w.org.id,w.page){mutableStateOf("")}
-    var search by remember(w.org.id,w.page){mutableStateOf("")}
+    var expanded by rememberSaveable(w.org.id,w.page){mutableStateOf("")}
+    var search by rememberSaveable(w.org.id,w.page){mutableStateOf("")}
     var dialog by remember(w.org.id,w.page,w.teamId,w.squadId){mutableStateOf<String?>(null)}
     var target by remember{mutableStateOf<JSONObject?>(null)}
     BackHandler(enabled=!s.busy){vm.workspaceBack()}
@@ -132,8 +133,17 @@ internal fun human(value:String)=value.replace('_',' ').lowercase().replaceFirst
         }}
         if(roster && visibleRows.isEmpty() && w.loaded)item{Text(if(w.more)"Load more to check for additional members." else if(former)"No former members." else "No active players yet.")}
         if(!roster && visibleRows.isEmpty() && w.loaded)item{EmptyNotice("No "+w.page.title.lowercase()+" yet.",R.drawable.gc_club)}
-        if(w.rows.size>5 || search.isNotBlank())item{CompactField(search,{search=it},"Search loaded "+w.page.title.lowercase())}
-        items(visibleRows.filter{row->(filter.isEmpty() || row.optString(field.orEmpty())==filter) && listOf("display_name","name","address","player_name","claimant_name","claimant_username","username","jersey_number").any{row.optString(it).contains(search.trim(),true)}}){r->
+        if(w.rows.size>5 || search.isNotEmpty())item{LocalSearch(search,"Search loaded "+w.page.title.lowercase()){search=it}}
+        val fields = listOf("display_name","name","address","player_name","claimant_name",
+            "claimant_username","username","jersey_number","playing_role","bowling_style","surface")
+        val filtered = visibleRows.filter { row ->
+            (filter.isEmpty() || row.optString(field.orEmpty()) == filter) &&
+                (search.isBlank() || matchesQuery(search, *fields.map {
+                    if (row.isNull(it)) "" else row.optString(it).replace('_',' ')
+                }.toTypedArray()))
+        }
+        if(filtered.isEmpty() && visibleRows.isNotEmpty())item{ClearSearch{filter="";search=""}}
+        items(filtered){r->
             val type=when(w.page){WorkspacePage.PLAYERS->"PLAYER";WorkspacePage.TEAMS->"TEAM";WorkspacePage.VENUES->"VENUE";else->""}
             val id=r.optString("id")
             val directoryDraft=if(type.isEmpty())null else s.drafts.firstOrNull{it.kind==w.page.path && (it.target==id || it.id==id)}

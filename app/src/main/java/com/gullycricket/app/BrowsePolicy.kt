@@ -11,3 +11,17 @@ internal object BrowsePolicy {
     }
     fun fresh(key:String,stamp:Long?,now:Long)=stamp!=null && now-stamp in 0 until lifetime(key)
 }
+
+private val wordBreak = Regex("\\s+")
+internal fun matchesQuery(query: String, vararg fields: String): Boolean =
+    query.isBlank() || query.trim().split(wordBreak).all { term ->
+        fields.any { it.contains(term, ignoreCase = true) }
+    }
+
+internal fun chaseRequirement(needed: Int, balls: Int): String {
+    if (needed <= 0) return "Target reached"
+    if (balls <= 0) return "No balls remaining"
+    val rate = String.format(java.util.Locale.ROOT, "%.2f", needed * 6.0 / balls)
+    val unit = if (balls == 1) "ball" else "balls"
+    return "$needed needed from $balls $unit · Required RR $rate"
+}

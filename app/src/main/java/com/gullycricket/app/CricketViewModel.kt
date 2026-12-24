@@ -551,9 +551,9 @@ class CricketViewModel(app:Application):AndroidViewModel(app) {
                 return
             }
         }
-        if(!connected() && s.account!=null && !s.restoring){
+        if(!connected() && !s.restoring){
             mutable.update{it.copy(offline=true)}
-            if(tab=="CLUBS")return
+            if(tab=="CLUBS" || (tab=="MATCHES" && s.filter in s.loadedLists) || (tab=="TOURNAMENTS" && "TOURNAMENTS" in s.loadedLists))return
         }
         if(s.busy || s.refreshing || s.detail!=null || s.photo!=null || s.insights!=null || s.awards!=null)return
         when(tab){
@@ -616,14 +616,18 @@ class CricketViewModel(app:Application):AndroidViewModel(app) {
             if(memory!=null)displayList(key,memory) else mutable.update{it.copy(filter=key,matches=emptyList())}
         }
         val now=System.currentTimeMillis()
-        if(!manual && BrowsePolicy.fresh(key,memory?.savedAt,now))return
+        if(!manual && !mutable.value.offline && BrowsePolicy.fresh(key,memory?.savedAt,now))return
         browse("public:"+key,manual,!manual){
             val prior=memory ?: try {
                 pages.prune(origin,now-BrowsePolicy.maxAge)
                 pages.find(origin,path,now-BrowsePolicy.maxAge,now)?.also{displayList(key,it)}
             } catch(e:CancellationException){throw e}
               catch(e:Exception){Diagnostics.failure(Area.API,e);null}
-            if(!manual && BrowsePolicy.fresh(key,prior?.savedAt,now))return@browse
+            if(!manual && !mutable.value.offline && BrowsePolicy.fresh(key,prior?.savedAt,now))return@browse
+            if(!connected()){
+                mutable.update{it.copy(offline=true,message=if(manual && prior==null)"No saved list yet. Connect to load it." else it.message)}
+                return@browse
+            }
             val received=api.publicPage(path,prior)
             // Recovery can finish while the list request is in flight. Merge against the latest page.
             val latest=publicLists[key]?:prior
@@ -639,7 +643,14 @@ class CricketViewModel(app:Application):AndroidViewModel(app) {
     fun match(id:String)=browse("score:"+id){
         val safe=safeId(id)
         val cached=scores.get("matches/$safe/scorecard?full=true")
-        val card=if(cached!=null && (!connected() || System.currentTimeMillis()-cached.first.savedAt<30000L))cached.second else readScore(safe)
+        val revision=mutable.value.matches.firstOrNull{it.id==safe}?.revision?:0L
+        val online=connected()
+        if(!online && cached==null){
+            mutable.update{it.copy(offline=true,message="Connect to open this scorecard for the first time.")}
+            return@browse
+        }
+        val card=if(cached!=null && (!online || (cached.second.getJSONObject("match").optLong("revision")>=revision &&
+            System.currentTimeMillis()-cached.first.savedAt in 0L until 30000L)))cached.second else readScore(safe)
         mutable.update{it.copy(detail=card)}
     }
     fun closeDetail(){cancelRefresh();mutable.update{it.copy(detail=null)}}
@@ -707,8 +718,8 @@ class CricketViewModel(app:Application):AndroidViewModel(app) {
         if(hit==null || (connected() && !BrowsePolicy.fresh(w.page.name,hit.time,System.currentTimeMillis())))
             browse(key,quiet=hit!=null){loadWorkspace(w)}
     }
-    fun openOrganization(o:Organization){
-        navigateClub(Workspace(o))
+    fun openOrganization(o:Organization,page:WorkspacePage=WorkspacePage.PLAYERS){
+        navigateClub(Workspace(o,page))
         val id=mutable.value.account?.id?:return
         if(!connected())return
         viewModelScope.launch{
@@ -890,6 +901,7 @@ class CricketViewModel(app:Application):AndroidViewModel(app) {
                 val invites=jsonRows(api.authorized("organization-invitations?limit=50"))
                 mutable.update{it.copy(extras=it.extras.copy(unread=unread,invitations=invites))}
                 loadedAt["Invitations"]=System.currentTimeMillis()
+                mutable.update{it.copy(extras=it.extras.copy(loadedPages=it.extras.loadedPages+"Invitations"))}
             }
             "Privacy"->{
                 val response=JSONObject(api.authorized("users/me/privacy"))
@@ -921,6 +933,7 @@ class CricketViewModel(app:Application):AndroidViewModel(app) {
     fun accountSection(page:String,manual:Boolean=false){
         val s=mutable.value
         if(s.account==null || page=="Change password" || s.detail!=null)return
+        if(!manual && !connected())return
         if(page=="Profile"){
             if(manual || !s.extras.portraitChecked)browse("account:Profile",manual,quiet=!manual){
                 if(manual)loadAccount()
@@ -1382,8 +1395,13 @@ class CricketViewModel(app:Application):AndroidViewModel(app) {
             val status=mutable.value.detail?.optJSONObject("match")?.optString("status")
             if(status in setOf("COMPLETED","CORRECTED_FINALIZED","ABANDONED","CANCELLED"))return
             delay(when(status){"SCHEDULED","READY"->30000L;else->10000L})
+            if(!connected()){
+                mutable.update{it.copy(offline=true)}
+                continue
+            }
             try{
                 val next=readScore(safeId(id))
+                if(mutable.value.offline)mutable.update{it.copy(offline=false)}
                 mutable.update{s->
                     val old=s.detail?.optJSONObject("match")
                     val new=next.optJSONObject("match")

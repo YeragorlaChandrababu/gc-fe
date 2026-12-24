@@ -227,7 +227,7 @@ private enum class Tab(val label:String) { MATCHES("Matches"),TOURNAMENTS("Event
                 }
             }
         val keyboard=WindowInsets.ime.getBottom(androidx.compose.ui.platform.LocalDensity.current)>0
-        if(!keyboard && !overlay && !s.restoring && s.account!=null && !(tab==Tab.CLUBS && (m.scoringOpen || m.lineupTeam!=null || scheduling.value))){
+        if(!(tab==Tab.MATCHES && s.detail==null) && !keyboard && !overlay && !s.restoring && s.account!=null && !(tab==Tab.CLUBS && (m.scoringOpen || m.lineupTeam!=null || scheduling.value))){
             val live=s.recoverable.firstOrNull{!it.snapshot.blocked && it.context.localScore?.status in setOf("IN_PROGRESS","INNINGS_BREAK")}
             if(live!=null)ResumeTile(live,true,!s.busy){
                 leaveInbox(false);tab=Tab.CLUBS
@@ -259,7 +259,7 @@ private enum class Tab(val label:String) { MATCHES("Matches"),TOURNAMENTS("Event
                 Tab.TOURNAMENTS->"events-"+(s.publicTournamentDetail?.optJSONObject("tournament")?.optString("id")?:"list")
                 Tab.CLUBS->"clubs-"+(s.workspace?.let{workspacePath(it)}?:"home")
                 Tab.ACCOUNT->"account"
-            }+if(s.detail!=null)"-score" else ""
+            }+if(s.detail!=null)"-score-"+s.detail.optJSONObject("match")?.optString("id") else ""
             val entry=remember(screenKey){androidx.compose.animation.core.Animatable(0f)}
             LaunchedEffect(entry){entry.animateTo(1f,androidx.compose.animation.core.tween(150))}
             Box(Modifier.fillMaxSize().graphicsLayer{
@@ -311,6 +311,8 @@ private enum class Tab(val label:String) { MATCHES("Matches"),TOURNAMENTS("Event
             club?.let{org->{vm.openMemberMatch(org,detail.getJSONObject("match").getString("id"),showClub)}})
         return
     }
+    var query by rememberSaveable(s.filter){mutableStateOf("")}
+    val results=remember(s.matches,query){s.matches.filter{matchesQuery(query,it.home,it.away,it.venue,it.format)}}
     RefreshList(s.refreshing,vm::refreshMatches){
         if(s.account!=null)items(s.recoverable,key={"resume-"+it.snapshot.matchId}){entry->
             ResumeTile(entry,false,!s.busy && !s.restoring){vm.resumeCachedMatch(entry.snapshot.matchId)}
@@ -320,9 +322,12 @@ private enum class Tab(val label:String) { MATCHES("Matches"),TOURNAMENTS("Event
                 FilterChip(selected=s.filter==key,onClick={vm.selectFilter(key)},enabled=!s.busy && !s.restoring,label={Text(label)})
             }
         }}
+        if(s.matches.size>4 || query.isNotEmpty())item{LocalSearch(query,"Team or venue"){query=it}}
         if(s.filter !in s.loadedLists && (s.restoring || s.refreshing))item{ListPlaceholder()}
+        else if(s.filter !in s.loadedLists && s.offline)item{EmptyNotice("Connect to load these matches for the first time.",R.drawable.gc_cricket)}
         else if(s.matches.isEmpty())item{EmptyNotice(when(s.filter){"LIVE"->"No live matches right now.";"UPCOMING"->"No upcoming matches." ;else->"No results yet."},R.drawable.gc_cricket)}
-        items(s.matches,key={it.id}){m->
+        else if(results.isEmpty())item{ClearSearch{query=""}}
+        items(results,key={it.id}){m->
             val finished=m.status in setOf("COMPLETED","CORRECTED_FINALIZED","AWAITING_RESULT_APPROVAL")
             if((finished && (m.result==null || m.homeScore.isNullOrBlank() || m.awayScore.isNullOrBlank())) ||
                 (m.status in setOf("IN_PROGRESS","INNINGS_BREAK","SUSPENDED") && m.homeScore.isNullOrBlank() && m.awayScore.isNullOrBlank()))
@@ -364,8 +369,9 @@ private enum class Tab(val label:String) { MATCHES("Matches"),TOURNAMENTS("Event
             LinearProgressIndicator(progress={ (runs.toFloat()/target.coerceAtLeast(1)).coerceIn(0f,1f) },modifier=Modifier.fillMaxWidth())
             Text(when{
                 runs>=target->"Target reached in "+oversText(chase.optInt("legalBalls"))+" overs"
-                chase.optBoolean("complete")->"$runs scored · "+(target-1-runs)+" behind "+first.optString("battingTeam")
-                else->"${target-runs} needed from $left balls"
+                runs==target-1 && (chase.optBoolean("complete") || left==0)->"Scores level"
+                chase.optBoolean("complete") || left==0->"$runs scored · "+(target-1-runs)+" behind "+first.optString("battingTeam")
+                else->chaseRequirement(target-runs,left)
             },style=MaterialTheme.typography.bodySmall)
         }
         if(innings==null || innings.length()==0)item{Text("Waiting for the first innings.")}
@@ -395,10 +401,15 @@ private enum class Tab(val label:String) { MATCHES("Matches"),TOURNAMENTS("Event
         PublicTournamentDetail(d,vm::closePublicTournament,{offset->vm.publicTournament(id,offset)},s.busy,s.refreshing,vm::match)
         return
     }
+    var query by rememberSaveable{mutableStateOf("")}
+    val events=remember(s.publicTournaments,query){s.publicTournaments.filter{matchesQuery(query,it.optString("name"),it.optString("season"),it.optString("format"),human(it.optString("status")))}}
     RefreshList(s.refreshing,vm::tournaments){
+        if(s.publicTournaments.size>4 || query.isNotEmpty())item{LocalSearch(query,"Tournament, season or status"){query=it}}
         if("TOURNAMENTS" !in s.loadedLists && s.refreshing)item{ListPlaceholder()}
+        else if("TOURNAMENTS" !in s.loadedLists && s.offline)item{EmptyNotice("Connect to load tournaments for the first time.",R.drawable.gc_trophy)}
         else if(s.publicTournaments.isEmpty())item{EmptyNotice("No published tournaments yet.",R.drawable.gc_trophy)}
-        items(s.publicTournaments){t->OutlinedCard(onClick={vm.publicTournament(t.getString("id"))},enabled=!s.busy,modifier=Modifier.fillMaxWidth()){Column(Modifier.padding(12.dp)){
+        else if(events.isEmpty())item{ClearSearch{query=""}}
+        items(events,key={it.getString("id")}){t->OutlinedCard(onClick={vm.publicTournament(t.getString("id"))},enabled=!s.busy,modifier=Modifier.fillMaxWidth()){Column(Modifier.padding(12.dp)){
             Row(verticalAlignment=Alignment.CenterVertically){
                 Text(t.optString("name"),Modifier.weight(1f),style=MaterialTheme.typography.titleMedium)
                 StatusTag(t.optString("status"))
@@ -413,6 +424,8 @@ private enum class Tab(val label:String) { MATCHES("Matches"),TOURNAMENTS("Event
     var name by rememberSaveable{mutableStateOf("")}
     var kind by rememberSaveable{mutableStateOf("CLUB")}
     val creating by createOrg
+    var query by rememberSaveable{mutableStateOf("")}
+    val clubs=remember(s.organizations,query){s.organizations.filter{matchesQuery(query,it.name,it.description,it.kind,it.role)}}
     RefreshList(s.refreshing,if(s.account!=null)vm::refreshAccount else null,contentPadding=PaddingValues(16.dp),verticalArrangement=Arrangement.spacedBy(12.dp)){
         if(s.account==null)item{Card(Modifier.fillMaxWidth()){Column(Modifier.padding(12.dp)){
             Text("Sign in to create organizations, manage teams and score matches.")
@@ -431,7 +444,9 @@ private enum class Tab(val label:String) { MATCHES("Matches"),TOURNAMENTS("Event
                     }
                 }}
             }
-            items(s.organizations,key={it.id}){o->
+            if(s.organizations.size>4 || query.isNotEmpty())item{LocalSearch(query,"Organization or role"){query=it}}
+            if(clubs.isEmpty() && s.organizations.isNotEmpty())item{ClearSearch{query=""}}
+            items(clubs,key={it.id}){o->
                 Card(onClick={vm.openOrganization(o)},enabled=!s.busy,modifier=Modifier.fillMaxWidth(),
                     colors=CardDefaults.cardColors(containerColor=MaterialTheme.colorScheme.surfaceContainerLow)){
                     Row(Modifier.fillMaxWidth().padding(10.dp),verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(10.dp)){
@@ -445,6 +460,11 @@ private enum class Tab(val label:String) { MATCHES("Matches"),TOURNAMENTS("Event
                         }
                         StatusTag(o.role)
                         Icon(Icons.Default.KeyboardArrowRight,"Open organization")
+                    }
+                    Row(Modifier.horizontalScroll(rememberScrollState()).padding(horizontal=4.dp)){
+                        for(destination in listOf(WorkspacePage.MATCHES,WorkspacePage.TEAMS,WorkspacePage.VENUES,WorkspacePage.TOURNAMENTS)){
+                            TextButton(enabled=!s.busy,onClick={vm.openOrganization(o,destination)}){Text(destination.title)}
+                        }
                     }
                 }
             }
@@ -535,5 +555,18 @@ private enum class AuthMode(val label:String){LOGIN("Sign in"),REGISTER("Registe
             Text(if(entry.snapshot.blocked)"Review" else "Resume",style=MaterialTheme.typography.labelLarge)
             Icon(Icons.Default.KeyboardArrowRight,"Resume scoring")
         }
+    }
+}
+
+@Composable internal fun LocalSearch(value:String,label:String,change:(String)->Unit){
+    OutlinedTextField(value=value,onValueChange=change,singleLine=true,modifier=Modifier.fillMaxWidth(),
+        shape=MaterialTheme.shapes.large,leadingIcon={Icon(Icons.Default.Search,null)},
+        placeholder={Text(label,maxLines=1,overflow=androidx.compose.ui.text.style.TextOverflow.Ellipsis)},
+        trailingIcon={if(value.isNotEmpty())IconButton(onClick={change("")}){Icon(Icons.Default.Close,"Clear search")}})
+}
+@Composable internal fun ClearSearch(clear:()->Unit){
+    Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically){
+        Text("No matching results",Modifier.weight(1f),style=MaterialTheme.typography.bodyMedium)
+        TextButton(onClick=clear){Text("Clear search")}
     }
 }
