@@ -166,11 +166,11 @@ private enum class Tab(val label:String) { MATCHES("Matches"),TOURNAMENTS("Event
             while(true){vm.notificationCount();kotlinx.coroutines.delay(180000)}
         }
     }
-    LaunchedEffect(lifecycle,tab,s.restoring,s.account?.id,s.busy){
+    LaunchedEffect(lifecycle,tab,s.restoring,s.account?.id,s.busy,s.filter,s.detail!=null){
         lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED){
             while(true){
                 vm.visible(tab.name)
-                kotlinx.coroutines.delay(30000)
+                kotlinx.coroutines.delay(if(tab==Tab.MATCHES && s.filter=="LIVE" && s.detail==null)5500L else 30000L)
             }
         }
     }
@@ -339,6 +339,9 @@ private enum class Tab(val label:String) { MATCHES("Matches"),TOURNAMENTS("Event
 @Composable internal fun ScoreDetail(o:JSONObject,back:()->Unit,follow:(()->Unit)?=null,openClub:(()->Unit)?=null,refreshing:Boolean=false,refresh:(()->Unit)?=null) {
     val match=o.optJSONObject("match")
     val innings=o.optJSONArray("innings")
+    val sides=o.reportRows("innings")
+    var picked by rememberSaveable(match?.optString("id")){mutableStateOf(0)}
+    val selected=sides.firstOrNull{it.optInt("number")==picked} ?: sides.lastOrNull()
     RefreshList(refreshing,refresh,Modifier.fillMaxSize(),contentPadding=PaddingValues(12.dp),verticalArrangement=Arrangement.spacedBy(8.dp)){
         if(match!=null)item{
             Card(Modifier.fillMaxWidth(),colors=CardDefaults.cardColors(containerColor=MaterialTheme.colorScheme.surfaceContainerLow)){
@@ -376,8 +379,21 @@ private enum class Tab(val label:String) { MATCHES("Matches"),TOURNAMENTS("Event
             },style=MaterialTheme.typography.bodySmall)
         }
         if(innings==null || innings.length()==0)item{Text("Waiting for the first innings.")}
-        items(innings?.length()?:0){i->
-            val a=innings!!.getJSONObject(innings.length()-1-i)
+        if(sides.isNotEmpty())item{
+            Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.spacedBy(8.dp)){
+                sides.forEach{side->
+                    FilterChip(selected=selected===side,modifier=Modifier.weight(1f),
+                        onClick={picked=side.getInt("number")},
+                        label={Column(Modifier.padding(vertical=5.dp)){
+                            Text(side.optString("battingTeam"),maxLines=2,overflow=androidx.compose.ui.text.style.TextOverflow.Ellipsis)
+                            Text(side.optInt("runs").toString()+"/"+side.optInt("wickets")+" ("+oversText(side.optInt("legalBalls"))+")",
+                                style=MaterialTheme.typography.labelMedium)
+                        }})
+                }
+            }
+        }
+        if(selected!=null)item(key="innings-"+selected.optInt("number")){
+            val a=selected
             Column(verticalArrangement=Arrangement.spacedBy(6.dp)){
                 InningsScorecard(a,a.optString("battingTeam"),match?.optInt("overs")?:0,emptyMap())
                 o.reportRows("breakdown").firstOrNull{it.optInt("number")==a.optInt("number")}?.let{PublicBreakdown(it)}

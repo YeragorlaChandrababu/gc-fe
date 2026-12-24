@@ -50,13 +50,22 @@ private fun overs(balls:Int)="${balls/6}.${balls%6}"
     val selected=eligible.firstOrNull{it.toString()==bowler}
     val usable=local!=null && !local.snapshot.blocked && m.lease?.optBoolean("currentDevice")!=false
     val canBall=usable && local?.status=="IN_PROGRESS" && innings?.complete==false && selected!=null && !s.busy
-    LazyColumn(Modifier.fillMaxSize(),contentPadding=PaddingValues(12.dp),verticalArrangement=Arrangement.spacedBy(8.dp)){
-        item{Row(verticalAlignment=Alignment.CenterVertically){
+    Column(Modifier.fillMaxSize()){
+        Row(Modifier.fillMaxWidth().padding(horizontal=12.dp).heightIn(min=48.dp),verticalAlignment=Alignment.CenterVertically){
             Text(team(d.getString("home_team_id"))+" vs "+team(d.getString("away_team_id")),Modifier.weight(1f),style=MaterialTheme.typography.titleMedium)
-            if(usable)TextButton(onClick={showDevice=!showDevice}){Text(if(showDevice)"Hide" else if(local?.pending?.isNotEmpty()==true)"Sync · "+local.pending.size else "Device")}
-        }}
+            if(usable)TextButton(onClick={showDevice=!showDevice}){
+                Text(when{
+                    showDevice->"Hide details"
+                    s.syncingMatch==match->"Syncing…"
+                    local?.status=="CORRECTION_PENDING"->"Undo queued"
+                    local?.pending?.isNotEmpty()==true->"Pending · "+local.pending.size
+                    else->"Synced"
+                })
+            }
+        }
+        LazyColumn(Modifier.fillMaxWidth().weight(1f),contentPadding=PaddingValues(horizontal=12.dp,vertical=4.dp),verticalArrangement=Arrangement.spacedBy(8.dp)){
         if(pitchSummary(d)!=null)item{PitchSummary(d)}
-        if(!usable || showDevice || local?.pending?.isNotEmpty()==true)item{OutlinedCard(Modifier.fillMaxWidth()){Column(Modifier.padding(10.dp),verticalArrangement=Arrangement.spacedBy(4.dp)){
+        if(!usable || showDevice)item{OutlinedCard(Modifier.fillMaxWidth()){Column(Modifier.padding(10.dp),verticalArrangement=Arrangement.spacedBy(4.dp)){
             Text(when{local?.snapshot?.blocked==true->"Sync conflict — scoring blocked";m.lease?.optBoolean("currentDevice")==false->"Another device is authorized";local==null->"Authorization required";local.status=="CORRECTION_PENDING"->"Undo waiting for sync · Scoring paused";local.pending.isNotEmpty()->"Provisional score · ${local.pending.size} pending";else->"Last confirmed score"},style=MaterialTheme.typography.titleMedium,color=if(local?.snapshot?.blocked==true)MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.primary)
             if(BuildConfig.DEBUG && local!=null)Text("Revision ${local.snapshot.revision} · Device ${local.snapshot.generation}",style=MaterialTheme.typography.labelSmall)
             if(local?.snapshot?.blocked==true){
@@ -145,12 +154,13 @@ private fun overs(balls:Int)="${balls/6}.${balls%6}"
             }
         }
         if(local?.status=="AWAITING_RESULT_APPROVAL")item{Text(if(local.pending.isEmpty())"Return to match details for official result approval." else "Synchronize all deliveries before result approval.")}
-        if(local!=null && local.pending.isNotEmpty()){
+        if((showDevice || !usable) && local!=null && local.pending.isNotEmpty()){
             item{HorizontalDivider();Text("Pending events",style=MaterialTheme.typography.titleMedium)}
             items(local.pending.asReversed(),key={it.eventId}){row->
                 Text("#${row.expectedRevision+1} · "+eventText(row.body),style=MaterialTheme.typography.bodySmall)
             }
         }
+    }
     }
     undoPending?.let{row->
         AlertDialog(onDismissRequest={undoPending=null},title={Text("Undo unsent event?")},

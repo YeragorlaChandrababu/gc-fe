@@ -13,7 +13,7 @@ import org.json.JSONObject
 import java.io.IOException
 import java.util.UUID
 
-data class ClubDraft(val id:String,val club:String,val kind:String,val title:String,val problem:String="",val target:String="",val team:String="",val preview:List<JSONObject> = emptyList())
+data class ClubDraft(val id:String,val club:String,val kind:String,val title:String,val problem:String="",val target:String="",val team:String="",val preview:List<JSONObject> = emptyList(),val organizationId:String="")
 class MissingClubPage:IOException()
 
 // Private database, excluded from Android backups. Never share pages or receipts between origins or accounts.
@@ -119,12 +119,12 @@ internal class ClubStore(context:Context,private val api:ApiClient,private val o
     }
 
     suspend fun pending(account:String)=withContext(Dispatchers.IO){
-        readableDatabase.rawQuery("SELECT id,club,kind,title,problem,body FROM changes WHERE owner=? ORDER BY rowid",arrayOf(owner(account))).use{
+        readableDatabase.rawQuery("SELECT id,club,kind,title,problem,body,org FROM changes WHERE owner=? ORDER BY rowid",arrayOf(owner(account))).use{
             buildList{
                 while(it.moveToNext()){
                     val payload=JSONObject(it.getString(5))
                     add(ClubDraft(it.getString(0),it.getString(1),it.getString(2),it.getString(3),it.getString(4),
-                        payload.optString("target"),payload.optString("team"),payload.reportRows("_preview")))
+                        payload.optString("target"),payload.optString("team"),payload.reportRows("_preview"),it.getString(6)))
                 }
             }
         }

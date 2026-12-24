@@ -46,7 +46,16 @@ private fun teamName(m:MatchWorkspace,id:String)=m.teams.firstOrNull{it.optStrin
         }}
         item{ClubTabs(vm,w,s.busy)}
         item{DirectoryFilter(m.matches,"status",filter){filter=it}}
-        if(m.matches.isEmpty())item{if(!w.loaded && s.refreshing)ListPlaceholder() else if(w.loaded)Text("No scheduled matches.")}
+        val queued=s.drafts.filter{it.kind=="matches" && it.organizationId==w.org.id}
+        items(queued,key={"queued-"+it.id}){draft->
+            OutlinedCard(Modifier.fillMaxWidth()){Column(Modifier.padding(12.dp)){
+                Text(draft.title,style=MaterialTheme.typography.titleSmall)
+                Text(draft.problem.ifBlank{"Saved on device · Waiting to sync"},
+                    color=if(draft.problem.isEmpty())MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.error,
+                    style=MaterialTheme.typography.bodySmall)
+            }}
+        }
+        if(m.matches.isEmpty() && queued.isEmpty())item{if(!w.loaded && s.refreshing)ListPlaceholder() else if(w.loaded)Text("No scheduled matches.")}
         items(m.matches.filter{filter.isEmpty() || it.optString("status")==filter},key={it.getString("id")}){row->
             val finished=row.optString("status") in setOf("COMPLETED","CORRECTED_FINALIZED","AWAITING_RESULT_APPROVAL")
             if((finished && (row.isNull("outcome") || row.isNull("home_score") || row.isNull("away_score"))) ||
@@ -94,6 +103,7 @@ private fun teamName(m:MatchWorkspace,id:String)=m.teams.firstOrNull{it.optStrin
     // Leave form after successful scheduling, not on a rejected request.
     LaunchedEffect(m.detail?.optString("id")){if(m.detail!=null)back()}
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(12.dp),verticalArrangement=Arrangement.spacedBy(8.dp)){
+        if(s.offline)Text(if(m.teams.size<2 || m.venues.isEmpty())"Connect once to load two teams and a venue for offline scheduling." else "This match will sync when you reconnect.",style=MaterialTheme.typography.bodySmall)
         Choice("Home team",m.homeChoice,options(m.teams)){if(!s.busy)vm.matchTeams(true,it)}
         Choice("Away team",m.awayChoice,options(m.teams).filter{it.first!=m.homeChoice}){if(!s.busy)vm.matchTeams(false,it)}
         if(m.homeChoice.isNotEmpty())Choice("Home squad (optional)",homeSquad,listOf("" to "Any active roster player")+options(m.homeSquads)){homeSquad=it}
@@ -117,8 +127,8 @@ private fun teamName(m:MatchWorkspace,id:String)=m.teams.firstOrNull{it.optStrin
                 .put("homeSquadId",homeSquad.takeIf{it.isNotBlank()}?:JSONObject.NULL).put("awaySquadId",awaySquad.takeIf{it.isNotBlank()}?:JSONObject.NULL)
                 .put("kind",kind).put("format",format).put("overs",overs.toInt()).put("teamSize",size.toInt()).withPitchOptions(format,pitch)
                 .put("scheduledStart",requireNotNull(from).toString()).put("scheduledEnd",requireNotNull(to).toString())
-            vm.scheduleMatch(b)
-        },modifier=Modifier.fillMaxWidth()){if(s.saving=="schedule")SmallProgress();Text("Schedule match")}
+            vm.scheduleMatch(b,back)
+        },modifier=Modifier.fillMaxWidth()){if(s.saving=="schedule")SmallProgress();Text(if(s.offline)"Save on device" else "Schedule match")}
     }
 }
 @Composable private fun MatchDetailScreen(vm:CricketViewModel,s:CricketState,admin:Boolean){

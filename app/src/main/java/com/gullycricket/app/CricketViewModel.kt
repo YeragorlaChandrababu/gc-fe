@@ -650,7 +650,7 @@ class CricketViewModel(app:Application):AndroidViewModel(app) {
             return@browse
         }
         val card=if(cached!=null && (!online || (!cached.second.getJSONObject("match").optBoolean("publicPlayerNames") && cached.second.getJSONObject("match").optLong("revision")>=revision &&
-            System.currentTimeMillis()-cached.first.savedAt in 0L until 30000L)))cached.second else readScore(safe)
+            System.currentTimeMillis()-cached.first.savedAt in 0L until (publicScoreDelay(cached.second.getJSONObject("match").optString("status")).takeIf{it>0L}?:30000L))))cached.second else readScore(safe)
         mutable.update{it.copy(detail=card)}
     }
     fun refreshPublicScore(){
@@ -1024,7 +1024,7 @@ class CricketViewModel(app:Application):AndroidViewModel(app) {
         val old=mutable.value.matchWorkspace
         val offset=if(append)old.offset+50 else 0
         val byId=old.matches.associateBy{it.optString("id")}
-        val rows=jsonRows(clubRead(base+"/matches?limit=50&offset="+offset)).map{mergeClubMatch(it,byId[it.optString("id")])}
+        val rows=try{jsonRows(clubRead(base+"/matches?limit=50&offset="+offset))}catch(e:MissingClubPage){if(append)throw e else emptyList()}.map{mergeClubMatch(it,byId[it.optString("id")])}
         val teams=if(append)old.teams else try{allRows(base+"/teams")}catch(_:MissingClubPage){old.teams}
         val venues=if(append)old.venues else try{allRows(base+"/venues")}catch(_:MissingClubPage){old.venues}
         val members=if(append)old.members else try{allRows(base+"/members")}catch(_:MissingClubPage){old.members}
@@ -1047,7 +1047,12 @@ class CricketViewModel(app:Application):AndroidViewModel(app) {
         }
         val job=viewModelScope.launch(start=kotlinx.coroutines.CoroutineStart.LAZY){
             try{
-                val squads=if(id.isEmpty())emptyList() else jsonRows(clubRead(orgBase(w)+"/teams/"+safeId(id)+"/squads"))
+                val squads=if(id.isEmpty())emptyList() else try{
+                    jsonRows(clubRead(orgBase(w)+"/teams/"+safeId(id)+"/squads"))
+                }catch(_:MissingClubPage){
+                    // An uncached squad list must still allow the default active roster.
+                    emptyList()
+                }
                 currentCoroutineContext().ensureActive()
                 mutable.update{state->
                     val m=state.matchWorkspace
@@ -1074,11 +1079,22 @@ class CricketViewModel(app:Application):AndroidViewModel(app) {
         squadJobs[home]=job
         job.start()
     }
-    fun scheduleMatch(body:JSONObject)=content("schedule") save@{
+    fun scheduleMatch(body:JSONObject,onQueued:()->Unit={})=content("schedule") save@{
         if(mutable.value.pendingTeams.isNotEmpty())return@save
         clubCache.clear()
         val w=mutable.value.workspace?:return@save
-        val id=if(supportsChanges || !connected())submitClub(w,"matches",body)?:return@save
+        val m=mutable.value.matchWorkspace
+        fun teamLabel(field:String)=m.teams.firstOrNull{it.optString("id")==body.optString(field)}?.optString("name") ?: "Team"
+        val title=teamLabel("homeTeamId")+" vs "+teamLabel("awayTeamId")+" · "+activityTime(body.getString("scheduledStart"))
+        val id=if(supportsChanges || !connected()){
+            val before=mutable.value.drafts.map{it.id}.toSet()
+            val saved=submitClub(w,"matches",body,title=title)
+            if(saved==null){
+                if(mutable.value.drafts.any{it.id !in before && it.kind=="matches" && it.organizationId==w.org.id && it.problem.isEmpty()})onQueued()
+                return@save
+            }
+            saved
+        }
             else JSONObject(api.authorized(orgBase(w)+"/matches","POST",body)).getString("id")
         clubStore.expire(requireNotNull(mutable.value.account).id)
         loadMatchWorkspace(w);loadMatchDetail(w,id);mutable.update{it.copy(message="Match scheduled.")}
@@ -1296,13 +1312,18 @@ class CricketViewModel(app:Application):AndroidViewModel(app) {
         val s=mutable.value;val account=s.account?:return@run
         val id=s.matchWorkspace.detail?.getString("id")?:return@run
         if(!recovery.matchesSession(account.id,id,api.sessionMarker()?:throw JournalConflict("Sign in again")))throw JournalConflict("Reauthorize this scoring device first")
-        scoring.enqueue(account.id,id,delivery);refreshLocal(account.id,id);refreshRecovery()
+        scoring.enqueue(account.id,id,delivery)
+        refreshLocal(account.id,id)
+        syncDeliveries(automatic=true)
+        refreshRecovery()
     }
-    fun syncBalls(){
+    fun syncBalls()=syncDeliveries(automatic=false)
+    private fun syncDeliveries(automatic:Boolean){
         val s=mutable.value
         val account=s.account?:return
         val id=s.matchWorkspace.detail?.getString("id")?:return
-        if(s.syncingMatch!=null || s.busy || s.restoring)return
+        if(s.syncingMatch!=null || (!automatic && s.busy) || s.restoring)return
+        if(automatic && (!connected() || s.matchWorkspace.localScore?.pending?.isNotEmpty()!=true))return
         mutable.update{it.copy(syncingMatch=id)}
         fun visible(state:CricketState)=state.account?.id==account.id &&
             state.matchWorkspace.detail?.optString("id")==id && state.matchWorkspace.scoringOpen
@@ -1314,14 +1335,14 @@ class CricketViewModel(app:Application):AndroidViewModel(app) {
                 mutable.update{state->when{
                     !visible(state)->state
                     !ok->state.copy(error="Sync conflict. Pending deliveries are saved. Review the journal.")
-                    state.matchWorkspace.localScore?.pending?.isEmpty()==true->state.copy(message="Deliveries synchronized.")
+                    !automatic && state.matchWorkspace.localScore?.pending?.isEmpty()==true->state.copy(message="Deliveries synchronized.")
                     else->state
                 }}
             }catch(e:CancellationException){throw e}
             catch(e:Exception){
                 if(e is ApiError)Diagnostics.record(Area.SYNC,Outcome.RESPONSE,e.status,code=e.code)
                 else Diagnostics.failure(Area.SYNC,e)
-                mutable.update{if(visible(it))it.copy(error=describe(e)+" Check the saved journal.") else it}
+                mutable.update{if(visible(it) && !automatic)it.copy(error=describe(e)+" Check the saved journal.") else it}
             }finally{mutable.update{it.copy(syncingMatch=null)}}
         }
     }
@@ -1333,6 +1354,7 @@ class CricketViewModel(app:Application):AndroidViewModel(app) {
             throw JournalConflict("Reauthorize this scoring device first")
         operation(account,id)
         refreshLocal(account,id)
+        syncDeliveries(automatic=true)
         refreshRecovery()
     }
     fun startChaseOffline(striker:String,non:String)=localEdit{a,id->scoring.chase(a,id,striker,non)}
@@ -1406,15 +1428,31 @@ class CricketViewModel(app:Application):AndroidViewModel(app) {
         }finally{status("Last received score")}
     }
     suspend fun watchPublicScore(id:String){
+        var summary:PublicPage?=null
         while(currentCoroutineContext().isActive){
             val status=mutable.value.detail?.optJSONObject("match")?.optString("status")
-            if(status in setOf("COMPLETED","CORRECTED_FINALIZED","ABANDONED","CANCELLED"))return
-            delay(when(status){"SCHEDULED","READY"->30000L;else->10000L})
+            val interval=publicScoreDelay(status)
+            if(interval==0L)return
+            delay(interval)
             if(!connected()){
                 mutable.update{it.copy(offline=true)}
                 continue
             }
             try{
+                // Check the lightweight score before asking for the full delivery history.
+                val path="matches/"+safeId(id)+"/scorecard"
+                val page=api.publicPage(path,summary)
+                val previous=summary
+                summary=page
+                if(previous?.body==page.body && !mutable.value.offline)continue
+                val current=mutable.value.detail?.optJSONObject("match")?:return
+                if(current.optString("id")!=id)return
+                val latest=JSONObject(page.body).getJSONObject("match")
+                if(latest.optLong("revision")==current.optLong("revision") && latest.optString("status")==current.optString("status")){
+                    if(mutable.value.offline)mutable.update{it.copy(offline=false)}
+                    continue
+                }
+                summary=null
                 val next=readScore(safeId(id))
                 if(mutable.value.offline)mutable.update{it.copy(offline=false)}
                 mutable.update{s->
@@ -1423,7 +1461,7 @@ class CricketViewModel(app:Application):AndroidViewModel(app) {
                     if(s.detail!==next && old!=null && new!=null && old.optString("id")==id && new.optString("id")==id && new.optLong("revision")>=old.optLong("revision"))s.copy(detail=next) else s
                 }
             }catch(e:CancellationException){throw e}
-            catch(e:ApiError){if(e.status==404){mutable.update{s->if(s.detail?.optJSONObject("match")?.optString("id")==id)s.copy(detail=null,error="Match is no longer public.") else s};return}}
+            catch(e:ApiError){if(e.status==404){scores.remove("matches/$id/scorecard?full=true");mutable.update{s->if(s.detail?.optJSONObject("match")?.optString("id")==id)s.copy(detail=null,error="Match is no longer public.") else s};return}}
             catch(_:Exception){}
         }
     }

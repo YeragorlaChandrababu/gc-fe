@@ -5,8 +5,8 @@ import org.junit.Test
 
 class BrowsePolicyTest {
     @Test fun revalidateAtDeadlineAndAfterClockRollback(){
-        assertTrue(BrowsePolicy.fresh("LIVE",100L,30099L))
-        assertFalse(BrowsePolicy.fresh("LIVE",100L,30100L))
+        assertTrue(BrowsePolicy.fresh("LIVE",100L,5099L))
+        assertFalse(BrowsePolicy.fresh("LIVE",100L,5100L))
         assertFalse(BrowsePolicy.fresh("LIVE",200L,100L))
         assertFalse(BrowsePolicy.fresh("LIVE",null,100L))
     }
@@ -17,6 +17,12 @@ class BrowsePolicyTest {
         assertFalse(BrowsePolicy.fresh("TEAMS",0L,300000L))
     }
 
+    @Test fun onlyActivePublicCardsPollFrequently(){
+        assertEquals(3000L,publicScoreDelay("IN_PROGRESS"))
+        assertEquals(0L,publicScoreDelay("COMPLETED"))
+        assertEquals(0L,publicScoreDelay("CORRECTED_FINALIZED"))
+        assertTrue(publicScoreDelay("SCHEDULED")>publicScoreDelay("IN_PROGRESS"))
+    }
     @Test fun searchAcrossTeamAndVenue() {
         assertTrue(matchesQuery("  ground   RAVI ", "Ravi Team", "Ramachandrapura Ground"))
         assertTrue(matchesQuery(" ", "Suri"))
