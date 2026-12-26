@@ -25,11 +25,11 @@ internal class PitchOptions(
     val last:MutableState<Boolean>,val consecutive:MutableState<Boolean>,val tip:MutableState<Boolean>,
     val cap:MutableState<String>,val retirement:MutableState<String>
 )
-@Composable internal fun rememberPitchOptions()=PitchOptions(
-    rememberSaveable{mutableStateOf(true)},rememberSaveable{mutableStateOf(true)},
-    rememberSaveable{mutableStateOf(true)},rememberSaveable{mutableStateOf(true)},
-    rememberSaveable{mutableStateOf(false)},rememberSaveable{mutableStateOf(false)},rememberSaveable{mutableStateOf(false)},
-    rememberSaveable{mutableStateOf("0")},rememberSaveable{mutableStateOf("")}
+@Composable internal fun rememberPitchOptions(row:JSONObject?=null)=PitchOptions(
+    rememberSaveable{mutableStateOf(row?.optBoolean("six_out",true)?:true)},rememberSaveable{mutableStateOf(row?.optBoolean("wide_run",true)?:true)},
+    rememberSaveable{mutableStateOf(row?.optBoolean("no_ball_run",true)?:true)},rememberSaveable{mutableStateOf(row?.optBoolean("free_hit_enabled",true)?:true)},
+    rememberSaveable{mutableStateOf(row?.optBoolean("last_batter")?:false)},rememberSaveable{mutableStateOf(row?.optBoolean("consecutive_overs")?:false)},rememberSaveable{mutableStateOf(row?.optBoolean("one_tip")?:false)},
+    rememberSaveable{mutableStateOf(row?.optString("max_bowler_overs","0")?:"0")},rememberSaveable{mutableStateOf(row?.optInt("retire_at")?.takeIf{it>0}?.toString().orEmpty())}
 )
 
 internal fun JSONObject.withPitchOptions(format:String,options:PitchOptions):JSONObject {

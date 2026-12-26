@@ -134,6 +134,10 @@ class CricketViewModel(app:Application):AndroidViewModel(app) {
     }
     private suspend fun submitClub(w:Workspace,kind:String,body:JSONObject,target:String?=null,match:MatchWorkspace?=null,title:String?=null):String?{
         val account=mutable.value.account?.id?:throw AccountChanged()
+        if(kind in managementEdits && connected() && changeVersion<6){
+            loadAccount()
+            if(changeVersion<6)throw JournalConflict("Update the server before saving this change.")
+        }
         val key=clubStore.enqueue(account,w,kind,body,target,match,title)
         updateDrafts(account)
         val result=if(connected() && supportsChanges)clubStore.flush(account,changeVersion)[key] else null
@@ -168,6 +172,7 @@ class CricketViewModel(app:Application):AndroidViewModel(app) {
                     }
                 }
                 updateDrafts(id)
+                if(state.drafts.any{it.kind=="clubEdit"} && connected() && mutable.value.account?.id==id)loadOrganizations()
                 if(retryEdit!=null && mutable.value.account?.id==id){
                     mutable.value.drafts.firstOrNull{it.id==retryEdit}?.let{draft->
                         mutable.update{it.copy(message="Edit still saved locally. "+draft.problem)}
@@ -186,9 +191,9 @@ class CricketViewModel(app:Application):AndroidViewModel(app) {
                     clubCache.clear()
                     when{
                         match.detail!=null && !match.scoringOpen && !match.recovered && match.lineupTeam==null &&
-                            state.drafts.any{it.kind=="lineup" && it.target==match.detail.optString("id")} ->
+                            state.drafts.any{it.kind in setOf("lineup","reschedule") && it.target==match.detail.optString("id")} ->
                             browse("lineup-sync",quiet=true){loadMatchDetail(w,match.detail.getString("id"))}
-                        tournament!=null && state.drafts.any{(it.kind=="entry" || it.kind in tournamentChanges) && it.target==tournament.optString("id")} ->
+                        tournament!=null && state.drafts.any{it.kind=="reschedule" || (it.kind=="entry" || it.kind in tournamentChanges) && it.target==tournament.optString("id")} ->
                             browse("entry-sync",quiet=true){loadTournament(w,tournament.getString("id"))}
                         match.detail==null && tournament==null ->browse(workspacePath(w),quiet=true){loadWorkspace(w)}
                     }
@@ -711,6 +716,14 @@ class CricketViewModel(app:Application):AndroidViewModel(app) {
         }
     }
     fun closeDetail(){cancelRefresh();mutable.update{it.copy(detail=null)}}
+    fun editClub(org:Organization,name:String,kind:String,description:String)=content("editClub"){
+        val before=JSONObject().put("name",org.name).put("kind",org.kind).put("description",org.description)
+        val body=JSONObject().put("name",name.trim()).put("kind",kind).put("description",description.trim()).put("_before",before)
+        if(submitClub(Workspace(org),"clubEdit",body,org.id,title="Edit club · "+org.name)!=null){
+            loadOrganizations()
+            mutable.update{it.copy(message="Club updated.")}
+        }
+    }
     fun createOrganization(name:String,kind:String)=content("createOrganization") save@{
         api.authorized("organizations","POST",JSONObject().put("name",name.trim()).put("kind",kind))
         loadOrganizations()
@@ -776,7 +789,7 @@ class CricketViewModel(app:Application):AndroidViewModel(app) {
         val key=workspacePath(w)
         if(s.workspace?.let{workspacePath(it)}==key && s.refreshing && activeKey==key)return
         cancelRefresh()
-        val hit=clubCache[key]?.takeIf{it.workspace.org==w.org}
+        val hit=clubCache[key]?.takeIf{it.workspace.org==w.org && it.workspace.fromTournament==w.fromTournament}
         mutable.update{it.copy(workspace=hit?.workspace?:w.copy(rows=emptyList(),choices=emptyList(),offset=0,more=false,loaded=false),
             matchWorkspace=hit?.matches?:MatchWorkspace(),tournamentWorkspace=hit?.events?:TournamentWorkspace())}
         if(hit==null || (connected() && !BrowsePolicy.fresh(w.page.name,hit.time,System.currentTimeMillis())))
@@ -806,11 +819,18 @@ class CricketViewModel(app:Application):AndroidViewModel(app) {
     fun workspaceTeam(id:String,name:String,page:WorkspacePage){
         val w=mutable.value.workspace?:return
         if(page in setOf(WorkspacePage.STAFF,WorkspacePage.ROSTER,WorkspacePage.SQUADS))
-            navigateClub(Workspace(w.org,page,teamId=safeId(id),teamName=name))
+            navigateClub(Workspace(w.org,page,teamId=safeId(id),teamName=name,fromTournament=if(w.page==WorkspacePage.TOURNAMENTS)mutable.value.tournamentWorkspace.detail?.optString("id") else null))
     }
     fun workspaceSquad(id:String,name:String){
         val w=mutable.value.workspace?:return
         navigateClub(w.copy(page=WorkspacePage.SQUAD_PLAYERS,squadId=safeId(id),squadName=name))
+    }
+    private suspend fun returnTournament(w:Workspace,page:String){
+        val id=w.fromTournament?:return
+        val parent=Workspace(w.org,WorkspacePage.TOURNAMENTS)
+        loadTournamentList(parent)
+        loadTournament(parent,id,force=true)
+        mutable.update{it.copy(matchWorkspace=MatchWorkspace(),tournamentWorkspace=it.tournamentWorkspace.copy(returnPage=page))}
     }
     fun workspaceBack(){
         cancelSquads()
@@ -819,7 +839,7 @@ class CricketViewModel(app:Application):AndroidViewModel(app) {
         cancelRefresh()
         when(w.page){
             WorkspacePage.SQUAD_PLAYERS->navigateClub(w.copy(page=WorkspacePage.SQUADS,squadId=null,squadName=null))
-            WorkspacePage.STAFF,WorkspacePage.ROSTER,WorkspacePage.SQUADS->navigateClub(Workspace(w.org,WorkspacePage.TEAMS))
+            WorkspacePage.STAFF,WorkspacePage.ROSTER,WorkspacePage.SQUADS->if(w.fromTournament!=null)refresh{returnTournament(w,"Entries")} else navigateClub(Workspace(w.org,WorkspacePage.TEAMS))
             else->mutable.update{it.copy(workspace=null,matchWorkspace=MatchWorkspace(),tournamentWorkspace=TournamentWorkspace())}
         }
     }
@@ -1232,13 +1252,14 @@ class CricketViewModel(app:Application):AndroidViewModel(app) {
             m.recovered->mutable.update{it.copy(workspace=null,matchWorkspace=MatchWorkspace())}
             m.scoringOpen->mutable.update{it.copy(matchWorkspace=m.copy(scoringOpen=false,localScore=null,lease=null))}
             m.lineupTeam!=null->mutable.update{it.copy(matchWorkspace=m.copy(lineupTeam=null,roster=emptyList()))}
+            w.fromTournament!=null->returnTournament(w,"Fixtures")
             m.detail!=null->{
                 val updated=m.matches.map{row->
                     val card=m.scorecard
                     if(row.optString("id")!=m.detail.optString("id") || card==null || card.optLong("revision")<row.optLong("revision"))row
                     else {
                         val next=withClubScore(row,card)
-                        for(key in listOf("toss_winner_id","toss_decision","visibility"))if(m.detail.has(key))next.put(key,m.detail.opt(key))
+                        for(key in listOf("toss_winner_id","toss_decision","visibility","scheduled_start","scheduled_end","venue_id"))if(m.detail.has(key))next.put(key,m.detail.opt(key))
                         next
                     }
                 }
@@ -1330,6 +1351,17 @@ class CricketViewModel(app:Application):AndroidViewModel(app) {
         if(action=="visibility")scores.remove("matches/$matchId/scorecard?full=true")
         clubStore.expire(requireNotNull(mutable.value.account).id)
         loadMatchDetail(w,matchId);mutable.update{it.copy(message="Match updated.")}
+    }
+    fun moveMatch(row:JSONObject,body:JSONObject)=content("moveMatch") save@{
+        val w=mutable.value.workspace?:return@save
+        val fixture=w.page==WorkspacePage.TOURNAMENTS
+        val id=row.getString(if(fixture)"current_match_id" else "id")
+        body.put("_before",JSONObject().put("revision",row.getLong("revision")))
+        if(submitClub(w,"reschedule",body,id,title="Reschedule · "+activityTime(body.getString("scheduledStart")))!=null){
+            if(fixture)loadTournament(w,requireNotNull(mutable.value.tournamentWorkspace.detail).getString("id"))
+            else loadMatchDetail(w,id)
+            mutable.update{it.copy(message="Schedule updated.")}
+        }
     }
     fun enterScoring()=run{
         val s=mutable.value;val account=s.account?:return@run
@@ -1573,18 +1605,18 @@ class CricketViewModel(app:Application):AndroidViewModel(app) {
         mutable.update{it.copy(workspace=w.copy(loaded=true),tournamentWorkspace=TournamentWorkspace(
             if(append)previous.tournaments+rows else rows,offset,rows.size==50,teams=teams,venues=venues))}
     }
-    private suspend fun loadTournament(w:Workspace,id:String,append:Boolean=false){
+    private suspend fun loadTournament(w:Workspace,id:String,append:Boolean=false,force:Boolean=false){
         val p=orgBase(w)+"/tournaments/"+safeId(id)
         val previous=mutable.value.tournamentWorkspace
         val offset=if(append)previous.fixtureOffset+50 else 0
-        val detail=JSONObject(clubRead(p))
-        val entries=jsonRows(clubRead(p+"/entries"))
-        val fixtures=jsonRows(clubRead(p+"/fixtures?limit=50&offset=$offset"))
-        val standings=if(detail.getString("competition_type")=="KNOCKOUT")emptyList() else jsonRows(clubRead(p+"/standings"))
-        mutable.update{it.copy(tournamentWorkspace=previous.copy(detail=detail,entries=entries,
+        val detail=JSONObject(clubRead(p,force))
+        val entries=jsonRows(clubRead(p+"/entries",force))
+        val fixtures=jsonRows(clubRead(p+"/fixtures?limit=50&offset=$offset",force))
+        val standings=if(detail.getString("competition_type")=="KNOCKOUT")emptyList() else jsonRows(clubRead(p+"/standings",force))
+        mutable.update{it.copy(tournamentWorkspace=previous.copy(detail=detail,entries=entries,tournaments=previous.tournaments.map{if(it.optString("id")==id)detail else it},
             fixtures=if(append)previous.fixtures+fixtures else fixtures,standings=standings,fixtureOffset=offset,moreFixtures=fixtures.size==50,attempts=null))}
     }
-    fun tournamentOpen(id:String)=refresh run@{mutable.value.workspace?.let{loadTournament(it,id)}}
+    fun tournamentOpen(id:String)=refresh run@{mutable.value.workspace?.let{loadTournament(it,id,force=true)}}
     fun tournamentBack()=refresh run@{
         val w=mutable.value.workspace?:return@run
         val t=mutable.value.tournamentWorkspace
@@ -1598,11 +1630,11 @@ class CricketViewModel(app:Application):AndroidViewModel(app) {
     fun tournamentRefresh(more:Boolean=false)=refresh run@{
         val w=mutable.value.workspace?:return@run
         val id=mutable.value.tournamentWorkspace.detail?.optString("id")
-        if(id==null)loadTournamentList(w,more) else loadTournament(w,id,more)
+        if(id==null)loadTournamentList(w,more) else loadTournament(w,id,more,force=!more)
     }
     fun tournamentTeam(id:String)=refresh run@{
         val w=mutable.value.workspace?:return@run
-        val squads=jsonRows(clubRead(orgBase(w)+"/teams/"+safeId(id)+"/squads"))
+        val squads=jsonRows(clubRead(orgBase(w)+"/teams/"+safeId(id)+"/squads",true))
         mutable.update{it.copy(tournamentWorkspace=it.tournamentWorkspace.copy(selectedTeam=id,squads=squads))}
     }
     fun tournamentWrite(action:String,body:JSONObject=JSONObject(),target:String?=null)=content run@{
@@ -1625,10 +1657,15 @@ class CricketViewModel(app:Application):AndroidViewModel(app) {
                 }
                 return@run
             }
-            if(action in tournamentChanges && (changeVersion>=4 || !connected())){
+            if(action in tournamentChanges && (action in managementEdits || changeVersion>=4 || !connected())){
                 val t=mutable.value.tournamentWorkspace
                 val d=requireNotNull(t.detail)
                 val label=when(action){
+                    "editTournament","editEntry","removeEntry"->{
+                        body.put("_before",JSONObject().put("version",d.getString("progressVersion")))
+                        if(target!=null)body.put("_scope",target)
+                        when(action){"editTournament"->"Edit rules";"editEntry"->"Edit registration";else->"Remove registration"}
+                    }
                     "schedule"->{
                         val fixture=t.fixtures.first{it.getString("id")==target}
                         body.put("_scope",target).put("_before",JSONObject().put("attempt",fixture.opt("current_match_id")?:JSONObject.NULL))
@@ -1640,6 +1677,14 @@ class CricketViewModel(app:Application):AndroidViewModel(app) {
                     }
                     else->{
                         val version=d.optString("progressVersion")
+                        if(action in progressChanges && connected()){
+                            val fresh=JSONObject(clubRead(p+"/"+safeId(id),true))
+                            if(fresh.optString("progressVersion")!=version || fresh.optString("status")!=d.optString("status")){
+                                loadTournament(w,id,force=true)
+                                mutable.update{it.copy(message="Tournament refreshed. Review the changes and confirm again.")}
+                                return@run
+                            }
+                        }
                         if(version.isBlank())throw JournalConflict("Refresh the tournament online before changing rounds.")
                         if(mutable.value.drafts.any{it.target==id || it.kind=="selection" && t.entries.any{row->row.optString("squad_id")==it.target}})
                             throw JournalConflict("Sync the entries, squads and fixtures first.")
@@ -1648,8 +1693,10 @@ class CricketViewModel(app:Application):AndroidViewModel(app) {
                     }
                 }
                 if(submitClub(w,action,body,id,title=label+" · "+d.optString("name"))!=null){
-                    loadTournament(w,id)
-                    mutable.update{it.copy(message="Tournament saved.")}
+                    loadTournament(w,id,force=true)
+                    mutable.update{it.copy(message=if(action=="editEntry")"Entry updated. Review it for approval." else "Tournament saved.")}
+                }else if(connected() && mutable.value.drafts.any{it.kind==action && it.target==id && it.problem.isNotEmpty()}){
+                    loadTournament(w,id,force=true)
                 }
                 return@run
             }
@@ -1672,7 +1719,7 @@ class CricketViewModel(app:Application):AndroidViewModel(app) {
     }
     fun tournamentMatch(id:String)=run{
         val w=mutable.value.workspace?:return@run
-        val matches=Workspace(w.org,WorkspacePage.MATCHES)
+        val matches=Workspace(w.org,WorkspacePage.MATCHES,fromTournament=mutable.value.tournamentWorkspace.detail?.optString("id"))
         loadMatchWorkspace(matches);loadMatchDetail(matches,id)
     }
     fun publicTournament(id:String,offset:Int=0)=refresh run@{

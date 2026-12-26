@@ -510,6 +510,8 @@ private enum class Tab(val label:String) { MATCHES("Matches"),TOURNAMENTS("Event
             if(s.organizations.size>4 || query.isNotEmpty())item{LocalSearch(query,"Organization or role"){query=it}}
             if(clubs.isEmpty() && s.organizations.isNotEmpty())item{ClearSearch{query=""}}
             items(clubs,key={it.id}){o->
+                var editing by remember(o.id){mutableStateOf(false)}
+                if(editing)ClubEditor(vm,o,s.busy){editing=false}
                 Card(onClick={vm.openOrganization(o)},enabled=!s.busy,modifier=Modifier.fillMaxWidth(),
                     colors=CardDefaults.cardColors(containerColor=MaterialTheme.colorScheme.surfaceContainerLow)){
                     Row(Modifier.fillMaxWidth().padding(10.dp),verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(10.dp)){
@@ -522,7 +524,8 @@ private enum class Tab(val label:String) { MATCHES("Matches"),TOURNAMENTS("Event
                             Text(human(o.kind),style=MaterialTheme.typography.bodySmall,color=MaterialTheme.colorScheme.onSurfaceVariant)
                         }
                         StatusTag(o.role)
-                        Icon(Icons.Default.KeyboardArrowRight,"Open organization")
+                        if(o.role in setOf("OWNER","ADMIN"))IconButton(enabled=!s.busy,onClick={editing=true}){Icon(Icons.Default.Edit,"Edit "+o.name)}
+                        else Icon(Icons.Default.KeyboardArrowRight,"Open organization")
                     }
                     Row(Modifier.horizontalScroll(rememberScrollState()).padding(horizontal=4.dp)){
                         for(destination in listOf(WorkspacePage.MATCHES,WorkspacePage.TEAMS,WorkspacePage.VENUES,WorkspacePage.TOURNAMENTS)){

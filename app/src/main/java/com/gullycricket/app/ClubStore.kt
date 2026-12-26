@@ -167,7 +167,7 @@ internal class ClubStore(context:Context,private val api:ApiClient,private val o
                 if(rows.size!=selected.size)throw JournalConflict("Check the active roster before saving.")
                 command.put("_preview",org.json.JSONArray(rows))
             }
-            if(kind in tournamentChanges || kind=="photo"){
+            if(kind in tournamentChanges || kind in managementEdits || kind=="photo"){
                 val fields=JSONObject(body.toString())
                 if(fields.has("_scope"))command.put("team",safeId(fields.getString("_scope")))
                 if(fields.has("_before"))command.put("before",fields.getJSONObject("_before"))
@@ -267,12 +267,17 @@ internal class ClubStore(context:Context,private val api:ApiClient,private val o
 
     private fun expireAffected(user:String,org:String,kind:String){
         val areas=when(kind){
+            "clubEdit"->{
+                writableDatabase.execSQL("UPDATE pages SET stamp=0 WHERE owner=? AND path='organizations'",arrayOf(user))
+                return
+            }
+            "reschedule"->listOf("matches","tournaments","venues")
             "lineup"->listOf("matches")
             "claim","withdraw"->listOf("players","player-claims")
             "entry",in tournamentChanges->listOf("tournaments","matches")
             "photo"->listOf("players","teams","venues")
             "selection"->listOf("teams","matches","tournaments")
-            "roster","squads","jersey","endRoster"->listOf("teams","players")
+            "roster","squads","jersey","endRoster"->listOf("teams","players","tournaments")
             else->listOf(kind)
         }
         for(area in areas)writableDatabase.execSQL("UPDATE pages SET stamp=0 WHERE owner=? AND path LIKE ?",arrayOf(user,"organizations/$org/$area%"))
@@ -303,7 +308,7 @@ internal class ClubStore(context:Context,private val api:ApiClient,private val o
                         404,405->if(draft.isDirectoryEdit())"Edit could not be confirmed. Check the club and retry the saved edit." else if(version>=2)"Record no longer available. Refresh the club." else break
                         400,413,422->"Check the entered details."
                         403->"Permission changed. Contact the club owner."
-                        409->if(draft.kind=="portrait")"Your profile photo changed on another device. Review it before trying again." else "The record changed or conflicts with another entry. Review the latest club data."
+                        409->if(draft.kind=="generate")"Registration changed or squads are not ready. Check Entries before generating again." else if(draft.kind in setOf("schedule","reschedule"))"Check team and ground availability or refresh the match schedule." else if(draft.kind=="portrait")"Your profile photo changed on another device. Review it before trying again." else "The record changed or conflicts with another entry. Review the latest club data."
                         else->break
                     }
                     expireAffected(owner(account),entry.first,draft.kind)
@@ -340,6 +345,7 @@ internal fun mergeClubMatch(fresh:JSONObject,prior:JSONObject?):JSONObject{
 
 internal val rosterChanges=setOf("endRoster","jersey")
 internal fun changeLevel(kind:String)=when(kind){
+    in managementEdits->6
     "portrait"->5
     "photo","selection",in tournamentChanges->4
     in rosterChanges->3
@@ -348,7 +354,8 @@ internal fun changeLevel(kind:String)=when(kind){
 }
 
 internal val progressChanges=setOf("generate","advance","finish")
-internal val tournamentChanges=progressChanges+setOf("schedule","review")
+internal val managementEdits=setOf("clubEdit","editTournament","editEntry","removeEntry","reschedule")
+internal val tournamentChanges=progressChanges+setOf("schedule","review","editTournament","editEntry","removeEntry")
 
 internal fun withClubScore(row:JSONObject,card:JSONObject):JSONObject {
     if(card.optLong("revision")<row.optLong("revision"))return row

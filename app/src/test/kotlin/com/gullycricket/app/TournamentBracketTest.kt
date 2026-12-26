@@ -4,6 +4,15 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class TournamentBracketTest {
+    @Test fun checkRegisteredSquadsBeforeGenerating(){
+        val a=EntryCheck("A","APPROVED",1,3,0,0)
+        val b=a.copy(team="B")
+        assertTrue(generationIssues("ROUND_ROBIN",1,3,listOf(a,b)).isEmpty())
+        assertEquals(3,generationIssues("ROUND_ROBIN",1,3,listOf(a,b.copy(active=2,inactive=1,shared=1))).size)
+        assertTrue(generationIssues("KNOCKOUT",1,3,listOf(a,b,a.copy(team="C"))).isNotEmpty())
+        assertTrue(generationIssues("GROUP_LEAGUE",2,3,listOf(a,b)).isNotEmpty())
+        assertTrue(generationIssues("ROUND_ROBIN",1,3,listOf(a,b.copy(state="PENDING"))).isNotEmpty())
+    }
     @Test fun missingFutureRoundsArePlaceholders(){
         val rounds=knockoutRounds((1..4).map{BracketPosition(1,it)})
         assertEquals(listOf(4,2,1),rounds.map{it.size})

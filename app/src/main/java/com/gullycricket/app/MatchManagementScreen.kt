@@ -150,6 +150,8 @@ private fun teamName(m:MatchWorkspace,id:String)=m.teams.firstOrNull{it.optStrin
     val scorer=m.officials.any{it.optString("user_id")==s.account?.id && it.optString("role")=="SCORER"}
     val approver=admin || m.officials.any{it.optString("user_id")==s.account?.id && it.optString("role") in setOf("REFEREE","UMPIRE")}
     val isUmpire=m.officials.any{it.optString("user_id")==s.account?.id && it.optString("role")=="UMPIRE"}
+    var moving by remember(match){mutableStateOf(false)}
+    if(moving)MoveMatchDialog(vm,d,m.venues,s.busy){moving=false}
     var action by remember(d.getString("id")){mutableStateOf<String?>(null)}
     var official by androidx.compose.runtime.saveable.rememberSaveable{mutableStateOf("")}
     var officialRole by androidx.compose.runtime.saveable.rememberSaveable{mutableStateOf("SCORER")}
@@ -182,6 +184,11 @@ private fun teamName(m:MatchWorkspace,id:String)=m.teams.firstOrNull{it.optStrin
                         }
                         if(status in setOf("SCHEDULED","READY","TOSS_COMPLETED"))
                             TextButton(enabled=!s.busy,onClick={action="Cancel match"}){Text("Cancel match",color=MaterialTheme.colorScheme.error)}
+                    }
+                    if(admin && !m.recovered && status in setOf("SCHEDULED","READY")){
+                        val draft=s.drafts.firstOrNull{it.kind=="reschedule" && it.target==match}
+                        if(draft==null)OutlinedButton(enabled=!s.busy,onClick={moving=true}){Text("Edit schedule")}
+                        else Text(if(draft.problem.isBlank())"Schedule waiting to sync" else draft.problem+" Open Club changes.",style=MaterialTheme.typography.bodySmall)
                     }
                     ClubScores(vm,s,d,m.scorecard)
                     PitchSummary(d)

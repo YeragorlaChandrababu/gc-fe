@@ -12,6 +12,8 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.ArrowDropDown
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -197,9 +199,10 @@ internal fun human(value:String)=value.replace('_',' ').lowercase().replaceFirst
                             Text(detail,style=MaterialTheme.typography.bodySmall,color=MaterialTheme.colorScheme.onSurfaceVariant)
                         }
                     }
+                    if(admin && type.isNotEmpty() && !pending)IconButton(enabled=!s.busy && directoryDraft==null,onClick={target=r;dialog="Edit "+type.lowercase()}){Icon(Icons.Default.Edit,"Edit "+name)}
                     if(type.isNotEmpty() && !pending)Options("Options for "+name,!s.busy,buildList<Pair<String,()->Unit>>{
                         add("Details" to {expanded=if(expanded==id)"" else id})
-                        if(admin)add("Edit "+type.lowercase() to {target=r;dialog="Edit "+type.lowercase()})
+
                         if(type!="VENUE")add("Statistics" to {vm.openInsights(type,id,name)})
                         add("Photo" to {vm.openPhoto(type,id,name)})
                         add("Report "+type.lowercase()+" or photo" to {report=type to id})
@@ -221,7 +224,7 @@ internal fun human(value:String)=value.replace('_',' ').lowercase().replaceFirst
                     if(w.page==WorkspacePage.STAFF && admin)TextButton(onClick={target=r;dialog="Revoke team role"},enabled=!s.busy){Text("Revoke")}
                     if(w.page==WorkspacePage.ROSTER && r.isNull("left_at") && admin)
                         Options("Roster options",!s.busy && rosterDraft==null,listOf("Change jersey" to {target=r;dialog="Change jersey"},"End membership" to {target=r;dialog="Remove player"}))
-                    if(w.page==WorkspacePage.SQUADS)Options("Squad actions",!s.busy,listOf("Edit squad" to {target=r;dialog="Edit squad"}))
+                    if(w.page==WorkspacePage.SQUADS)IconButton(enabled=!s.busy,onClick={target=r;dialog="Edit squad"}){Icon(Icons.Default.Edit,"Edit squad "+name)}
                     if(w.page==WorkspacePage.SQUADS)TextButton(onClick={vm.workspaceSquad(id,name)},enabled=!s.busy){Text("Players")}
                 }
                 if(type.isNotEmpty() && expanded==id)Column(Modifier.fillMaxWidth().padding(horizontal=12.dp,vertical=6.dp),verticalArrangement=Arrangement.spacedBy(5.dp)){
