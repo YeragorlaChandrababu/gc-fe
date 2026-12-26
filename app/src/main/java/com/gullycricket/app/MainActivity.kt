@@ -4,6 +4,7 @@ import android.os.Bundle
 import androidx.core.splashscreen.SplashScreen.Companion.installSplashScreen
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.rememberScrollState
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
@@ -356,6 +357,28 @@ private enum class Tab(val label:String) { MATCHES("Matches"),TOURNAMENTS("Event
     val match=o.optJSONObject("match")
     val innings=o.optJSONArray("innings")
     val sides=o.reportRows("innings")
+    val named=match?.optBoolean("publicPlayerNames")==true
+    var focus by remember(match?.optString("id"),named){mutableStateOf<String?>(null)}
+    if(named)focus?.let { label ->
+        val bat=sides.firstNotNullOfOrNull{it.optJSONObject("batting")?.optJSONObject(label)}
+        val bowl=sides.firstNotNullOfOrNull{it.optJSONObject("bowling")?.optJSONObject(label)}
+        val stats=o.optJSONObject("playerStats")?.optJSONObject(label)
+        if(bat!=null || bowl!=null)AlertDialog(onDismissRequest={focus=null},title={Text(label)},text={
+            Column(Modifier.verticalScroll(rememberScrollState()),verticalArrangement=Arrangement.spacedBy(8.dp)){
+                Text("This match",style=MaterialTheme.typography.titleMedium,color=MaterialTheme.colorScheme.primary)
+                bat?.let{Text("Batting   "+it.optInt("runs")+" ("+it.optInt("balls")+")   ·   "+it.optInt("fours")+" fours   ·   "+it.optInt("sixes")+" sixes")}
+                bowl?.let{Text("Bowling   "+it.optInt("wickets")+"/"+it.optInt("runs")+"   ·   "+oversText(it.optInt("balls"))+" overs")}
+                HorizontalDivider()
+                Text("Public club career",style=MaterialTheme.typography.titleMedium,color=MaterialTheme.colorScheme.primary)
+                if(stats!=null){
+                    Text(stats.optInt("matches").toString()+" matches   ·   "+stats.optInt("runs")+" runs   ·   "+stats.optInt("wickets")+" wickets")
+                    Text("Batting   "+stats.optInt("balls")+" balls   ·   "+stats.optInt("fours")+" fours   ·   "+stats.optInt("sixes")+" sixes")
+                    Text("Bowling   "+oversText(stats.optInt("deliveries"))+" overs   ·   "+stats.optInt("conceded")+" conceded")
+                }else Text("No published career totals yet.")
+                Text("Includes completed public matches with player names visible.",style=MaterialTheme.typography.bodySmall)
+            }
+        },confirmButton={TextButton(onClick={focus=null}){Text("Close")}})
+    }
     var picked by rememberSaveable(match?.optString("id")){mutableStateOf(0)}
     val selected=sides.firstOrNull{it.optInt("number")==picked} ?: sides.lastOrNull()
     RefreshList(refreshing,refresh,Modifier.fillMaxSize(),contentPadding=PaddingValues(12.dp),verticalArrangement=Arrangement.spacedBy(8.dp)){
@@ -411,7 +434,14 @@ private enum class Tab(val label:String) { MATCHES("Matches"),TOURNAMENTS("Event
         if(selected!=null)item(key="innings-"+selected.optInt("number")){
             val a=selected
             Column(verticalArrangement=Arrangement.spacedBy(6.dp)){
-                InningsScorecard(a,a.optString("battingTeam"),match?.optInt("overs")?:0,emptyMap())
+                val labels=remember(a,named){
+                    publicFigureLabels(named,listOf("batting","bowling").flatMap{key->
+                        a.optJSONObject(key)?.keys()?.asSequence()?.toList().orEmpty()
+                    })
+                }
+                if(labels.isNotEmpty())Text("Tap a player for match and career stats",style=MaterialTheme.typography.labelSmall,color=MaterialTheme.colorScheme.onSurfaceVariant)
+                InningsScorecard(a,a.optString("battingTeam"),match?.optInt("overs")?:0,labels,
+                    onPlayer=if(named)({label:String->if(label in labels)focus=label}) else null)
                 o.reportRows("breakdown").firstOrNull{it.optInt("number")==a.optInt("number")}?.let{PublicBreakdown(it)}
             }
         }
@@ -603,4 +633,9 @@ private enum class AuthMode(val label:String){LOGIN("Sign in"),REGISTER("Registe
         Text("No matching results",Modifier.weight(1f),style=MaterialTheme.typography.bodyMedium)
         TextButton(onClick=clear){Text("Clear search")}
     }
+}
+
+internal fun publicFigureLabels(named:Boolean,keys:List<String>):Map<String,String> {
+    if(!named)return emptyMap()
+    return keys.filter{it.isNotBlank() && !it.matches(Regex("(?i)[a-f0-9]{8}(-[a-f0-9]{4}){3}-[a-f0-9]{12}"))}.associateWith{it}
 }

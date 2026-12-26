@@ -716,6 +716,10 @@ class CricketViewModel(app:Application):AndroidViewModel(app) {
         loadOrganizations()
         mutable.update{it.copy(message="Organization created.")}
     }
+    fun sharingDefault(account:String)=prefs.getInt("sharing.$account",0).coerceIn(0,2)
+    fun setSharingDefault(account:String,level:Int){
+        if(account==mutable.value.account?.id && level in 0..2)prefs.edit().putInt("sharing.$account",level).apply()
+    }
     fun theme(value:String) {
         if(value !in setOf("SYSTEM","LIGHT","DARK","DIM"))return
         prefs.edit().putString("deviceTheme",value).apply()
@@ -1759,8 +1763,9 @@ class CricketViewModel(app:Application):AndroidViewModel(app) {
     private suspend fun fetchAwards(org:String,kind:String,id:String,admin:Boolean){
         require(kind in setOf("matches","tournaments"))
         val base="organizations/"+safeId(org)
-        val rows=jsonRows(clubRead(base+"/"+kind+"/"+safeId(id)+"/awards"))
-        val players=if(admin)allRows(base+"/players")else emptyList()
+        val path=base+"/"+kind+"/"+safeId(id)+"/awards"
+        val rows=jsonRows(clubRead(path,force=true))
+        val players=if(admin)jsonRows(clubRead("$path?candidates=true",force=true)).filter{it.has("matches")} else emptyList()
         mutable.update{it.copy(awards=AwardPanel(org,kind,id,admin,rows,players))}
     }
     fun openAwards(kind:String,id:String)=refresh run@{

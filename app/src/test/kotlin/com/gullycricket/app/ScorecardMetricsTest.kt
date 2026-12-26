@@ -5,6 +5,11 @@ import org.junit.Test
 import java.text.NumberFormat
 
 class ScorecardMetricsTest {
+    @Test fun publishedFiguresPreserveCaptainLabelsAndHideIdentifiers(){
+        val keys=listOf("Charan (VC)","Suri (C)","Charan (VC)","00000000-0000-0000-0000-000000000000")
+        assertTrue(publicFigureLabels(false,keys).isEmpty())
+        assertEquals(mapOf("Charan (VC)" to "Charan (VC)","Suri (C)" to "Suri (C)"),publicFigureLabels(true,keys))
+    }
     @Test fun tossAndScheduledStart(){
         assertNull(tossText("null","FIELD"))
         assertEquals("Reds won the toss and chose to field",tossText("Reds","FIELD"))

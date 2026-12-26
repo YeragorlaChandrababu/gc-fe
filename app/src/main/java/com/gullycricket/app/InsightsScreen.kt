@@ -192,25 +192,99 @@ private fun JSONObject.value(key:String)=if(isNull(key))"—" else optString(key
         }
     }
 }
+private fun awardFigures(p:JSONObject):String =
+    p.optInt("runs").toString()+" ("+p.optInt("balls")+")   ·   "+p.optInt("wickets")+"/"+p.optInt("conceded")+" in "+oversText(p.optInt("deliveries"))+" ov"
+
 @Composable internal fun AwardsScreen(vm:CricketViewModel,s:CricketState){
     val a=s.awards?:return
-    var player by remember(a.id){mutableStateOf("")}
-    var reason by remember(a.id){mutableStateOf("")}
-    var revoke by remember(a.id){mutableStateOf<String?>(null)}
-    val active=a.rows.any{it.isNull("revoked_at")}
+    val active=a.rows.firstOrNull{it.isNull("revoked_at")}
+    val history=a.rows.filterNot{it.isNull("revoked_at")}
+    var player by remember(a.id,active?.optString("id")){mutableStateOf("")}
+    var reason by remember(a.id,player){mutableStateOf("")}
+    var revoke by remember(a.id){mutableStateOf(false)}
+    var note by remember(a.id){mutableStateOf("")}
+    var bowling by remember(a.id){mutableStateOf(false)}
+    var query by remember(a.id){mutableStateOf("")}
+    var confirm by remember(a.id,player){mutableStateOf(false)}
+    val selected=a.players.firstOrNull{it.optString("id")==player}
+    val candidates=remember(a.players,bowling,query){
+        a.players.filter{it.optString("display_name").contains(query.trim(),ignoreCase=true)}
+            .sortedWith(compareByDescending<JSONObject>{it.optInt(if(bowling)"wickets" else "runs")}
+                .thenBy{if(bowling)it.optInt("conceded") else it.optInt("balls")})
+    }
     BackHandler(enabled=!s.busy){vm.closeAwards()}
-    LazyColumn(Modifier.fillMaxSize(),contentPadding=PaddingValues(12.dp),verticalArrangement=Arrangement.spacedBy(8.dp)){
-        items(a.rows){r->OutlinedCard(Modifier.fillMaxWidth()){Column(Modifier.padding(12.dp)){
-            Text(r.optString("display_name"),style=MaterialTheme.typography.titleMedium)
-            Text(r.optString("reason"));Text(if(r.isNull("revoked_at"))"Active award" else "Revoked: "+r.optString("revocation_reason"))
-            if(a.admin && r.isNull("revoked_at"))Actions{TextButton(onClick={revoke=r.getString("id");reason=""},enabled=!s.busy){Text("Revoke")}}
-        }}}
-        if(a.admin && !active)item{
-            Choice("Player",player,a.players.map{it.getString("id") to it.optString("display_name")}){player=it}
-            CompactField(reason,{reason=it},"Award reason")
-            Text("Only players from finalized matches are eligible.",style=MaterialTheme.typography.bodySmall)
-            Button(onClick={vm.saveAward(player,reason)},enabled=!s.busy && player.isNotEmpty() && reason.isNotBlank() && reason.length<=500){Text("Grant award")}
+    LazyColumn(Modifier.fillMaxSize(),contentPadding=PaddingValues(14.dp),verticalArrangement=Arrangement.spacedBy(8.dp)){
+        item{
+            Card(Modifier.fillMaxWidth(),colors=CardDefaults.cardColors(containerColor=MaterialTheme.colorScheme.primaryContainer)){
+                Column(Modifier.padding(16.dp),verticalArrangement=Arrangement.spacedBy(6.dp)){
+                    Row(verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(10.dp)){
+                        Mark(R.drawable.gc_trophy)
+                        Text(if(active!=null)"Award winner" else "No award yet",style=MaterialTheme.typography.labelLarge)
+                    }
+                    if(active!=null){
+                        Text(active.optString("display_name"),style=MaterialTheme.typography.headlineSmall)
+                        a.players.firstOrNull{it.optString("id")==active.optString("player_id")}?.let{Text(awardFigures(it))}
+                        Text(active.optString("reason"))
+                        Text(activityTime(active.optString("awarded_at")),style=MaterialTheme.typography.bodySmall)
+                    }else if(a.admin && a.players.isNotEmpty()){
+                        Text("Choose from "+a.players.size+" eligible players",style=MaterialTheme.typography.titleMedium)
+                        Text("Compare batting and bowling, then add a reason for your choice.")
+                    }else Text(if(a.admin)"Eligible players appear once the competition is complete and results are finalized." else "A club admin can grant this award after completion.")
+                }
+            }
+            if(active!=null && a.admin)TextButton(onClick={note="";revoke=true},enabled=!s.busy){Text("Revoke award",color=MaterialTheme.colorScheme.error)}
+        }
+        if(a.admin && active==null && a.players.isNotEmpty()){
+            item{
+                Row(horizontalArrangement=Arrangement.spacedBy(8.dp)){
+                    FilterChip(selected=!bowling,onClick={bowling=false},label={Text("Most runs")})
+                    FilterChip(selected=bowling,onClick={bowling=true},label={Text("Most wickets")})
+                }
+                if(a.players.size>8)CompactField(query,{query=it},"Find a player")
+                if(candidates.isEmpty())Text("No players match your search.")
+            }
+            items(candidates,key={it.getString("id")}){p->
+                val id=p.getString("id")
+                Card(onClick={player=id},enabled=!s.busy,modifier=Modifier.fillMaxWidth(),
+                    colors=CardDefaults.cardColors(containerColor=if(id==player)MaterialTheme.colorScheme.secondaryContainer else MaterialTheme.colorScheme.surfaceContainerLow)){
+                    Row(Modifier.padding(12.dp),verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(12.dp)){
+                        RadioButton(selected=player==id,onClick=null)
+                        Column(Modifier.weight(1f)){
+                            Text(p.optString("display_name"),style=MaterialTheme.typography.titleSmall)
+                            Text(awardFigures(p),style=MaterialTheme.typography.bodyMedium)
+                            Text(p.optInt("fours").toString()+" fours  ·  "+p.optInt("sixes")+" sixes"+if(a.kind=="tournaments")"  ·  "+p.optInt("matches")+" matches" else "",style=MaterialTheme.typography.bodySmall)
+                        }
+                    }
+                }
+                if(player==id){
+                    val suggestion=when{
+                        p.optInt("wickets")>0 && p.optInt("runs")>0 -> "All-round contribution of "+p.optInt("runs")+" runs and "+p.optInt("wickets")+" wicket(s)"
+                        p.optInt("wickets")>0 -> "Bowling figures of "+p.optInt("wickets")+"/"+p.optInt("conceded")
+                        p.optInt("runs")>0 -> "Scored "+p.optInt("runs")+" runs from "+p.optInt("balls")+" balls"
+                        else -> ""
+                    }
+                    if(suggestion.isNotEmpty())TextButton(onClick={reason=suggestion}){Text("Use performance as reason")}
+                    CompactField(reason,{reason=it.take(500)},"Award reason")
+                    Button(onClick={confirm=true},enabled=!s.busy && reason.isNotBlank(),modifier=Modifier.fillMaxWidth()){Text("Review award")}
+                }
+            }
+        }
+        if(history.isNotEmpty())item{Text("Award history",style=MaterialTheme.typography.titleMedium)}
+        items(history){r->
+            OutlinedCard(Modifier.fillMaxWidth()){Column(Modifier.padding(12.dp)){
+                Text(r.optString("display_name"),style=MaterialTheme.typography.titleSmall)
+                Text(r.optString("reason"))
+                Text("Revoked · "+activityTime(r.optString("revoked_at")),style=MaterialTheme.typography.labelMedium)
+                Text(r.optString("revocation_reason"))
+            }}
         }
     }
-    revoke?.let{id->AlertDialog(onDismissRequest={revoke=null},title={Text("Revoke award")},text={CompactField(reason,{reason=it},"Reason")},confirmButton={Button(onClick={vm.saveAward("",reason,id);revoke=null},enabled=!s.busy && reason.isNotBlank() && reason.length<=500){Text("Confirm")}},dismissButton={TextButton(onClick={revoke=null}){Text("Cancel")}})}
+    if(confirm && selected!=null && active==null)AlertDialog(onDismissRequest={confirm=false},
+        title={Text("Grant award to "+selected.optString("display_name")+"?")},text={Text(reason)},
+        confirmButton={Button(onClick={confirm=false;vm.saveAward(player,reason)},enabled=!s.busy){Text("Grant award")}},
+        dismissButton={TextButton(onClick={confirm=false}){Text("Cancel")}})
+    if(revoke && active!=null)AlertDialog(onDismissRequest={revoke=false},title={Text("Revoke award for "+active.optString("display_name")+"?")},
+        text={CompactField(note,{note=it.take(500)},"Reason for revoking")},
+        confirmButton={Button(onClick={vm.saveAward("",note,active.getString("id"));revoke=false},enabled=!s.busy && note.isNotBlank()){Text("Revoke")}},
+        dismissButton={TextButton(onClick={revoke=false}){Text("Cancel")}})
 }

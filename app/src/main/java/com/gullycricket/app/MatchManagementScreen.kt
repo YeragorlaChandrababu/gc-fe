@@ -66,10 +66,7 @@ private fun teamName(m:MatchWorkspace,id:String)=m.teams.firstOrNull{it.optStrin
                     Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically){
                         Text(formatLabel(row.optString("format"))+" · "+row.optInt("overs")+" overs",Modifier.weight(1f),style=MaterialTheme.typography.labelLarge)
                         StatusTag(row.optString("status"))
-                        Options("Match actions",!s.busy,listOf(
-                            "Manage match" to {vm.openMatch(row.getString("id"))},
-                            "Match awards" to {vm.openAwards("matches",row.getString("id"))}
-                        ))
+                        IconButton(enabled=!s.busy,onClick={vm.openAwards("matches",row.getString("id"))}){Mark(R.drawable.gc_trophy,"Match awards")}
                     }
                     ClubScores(vm,s,row)
                     val ground=m.venues.firstOrNull{it.optString("id")==row.optString("venue_id")}
@@ -91,6 +88,8 @@ private fun teamName(m:MatchWorkspace,id:String)=m.teams.firstOrNull{it.optStrin
     var format by androidx.compose.runtime.saveable.rememberSaveable{mutableStateOf("T20")}
     var kind by androidx.compose.runtime.saveable.rememberSaveable{mutableStateOf("FRIENDLY")}
     val pitch=rememberPitchOptions()
+    val accountId=s.account?.id.orEmpty()
+    var sharing by androidx.compose.runtime.saveable.rememberSaveable(accountId){mutableIntStateOf(vm.sharingDefault(accountId))}
     var overs by androidx.compose.runtime.saveable.rememberSaveable{mutableStateOf("20")}
     var size by androidx.compose.runtime.saveable.rememberSaveable{mutableStateOf("11")}
     var start by androidx.compose.runtime.saveable.rememberSaveable{mutableStateOf("")}
@@ -121,12 +120,15 @@ private fun teamName(m:MatchWorkspace,id:String)=m.teams.firstOrNull{it.optStrin
         Text("Local time zone: "+ZoneId.systemDefault().id,style=MaterialTheme.typography.labelMedium)
         SchedulePicker("Start",start){start=it}
         SchedulePicker("End",end,start){end=it};if(end.isNotEmpty() && from!=null && to!=null && (!to.isAfter(from) || java.time.Duration.between(from,to)>java.time.Duration.ofDays(1)))Text("Choose an end within 24 hours after the start.",color=MaterialTheme.colorScheme.error)
+        SharingControl(sharing,schedule=true){sharing=it}
+        if(sharing==2)Text("Scheduling publishes player names and stats. Check player permissions first.",style=MaterialTheme.typography.bodySmall)
         if(listOf(m.teams,m.venues).any{it.size>=500})Text("Selection limited to first 500 records.")
         Button(enabled=valid && !s.busy && s.pendingTeams.isEmpty(),onClick={
             val b=JSONObject().put("homeTeamId",m.homeChoice).put("awayTeamId",m.awayChoice).put("venueId",venue)
                 .put("homeSquadId",homeSquad.takeIf{it.isNotBlank()}?:JSONObject.NULL).put("awaySquadId",awaySquad.takeIf{it.isNotBlank()}?:JSONObject.NULL)
                 .put("kind",kind).put("format",format).put("overs",overs.toInt()).put("teamSize",size.toInt()).withPitchOptions(format,pitch)
                 .put("scheduledStart",requireNotNull(from).toString()).put("scheduledEnd",requireNotNull(to).toString())
+            if(sharing>0)b.put("publishMatch",true).put("publicPlayerNames",sharing==2)
             vm.scheduleMatch(b,back)
         },modifier=Modifier.fillMaxWidth()){if(s.saving=="schedule")SmallProgress();Text(if(s.offline)"Save on device" else "Schedule match")}
     }
@@ -162,15 +164,24 @@ private fun teamName(m:MatchWorkspace,id:String)=m.teams.firstOrNull{it.optStrin
                     Row(verticalAlignment=Alignment.CenterVertically){
                         Text(formatLabel(d.optString("format"))+" · "+d.optInt("overs")+" overs · "+d.optInt("team_size")+" a side",Modifier.weight(1f),style=MaterialTheme.typography.labelLarge)
                         StatusTag(status)
-                        Options("Match options",!s.busy,buildList<Pair<String,()->Unit>>{
-                            add("Match awards" to {vm.openAwards("matches",d.getString("id"))})
-                            if(admin){
-                                add((if(d.optString("visibility")=="PUBLIC")"Make private" else "Publish match") to {action="Visibility"})
-                                if(d.optString("visibility")=="PUBLIC" && d.has("public_player_names"))
-                                    add((if(d.optBoolean("public_player_names"))"Hide public player names" else "Publish player names") to {action="Player names"})
+                        IconButton(enabled=!s.busy,onClick={vm.openAwards("matches",match)}){Mark(R.drawable.gc_trophy,"Match awards")}
+                    }
+                    if(admin)Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically){
+                        val level=when{
+                            d.optString("visibility")!="PUBLIC"->0
+                            d.optBoolean("public_player_names")->2
+                            else->1
+                        }
+                        Box(Modifier.weight(1f)){
+                            key(match,d.optLong("revision")){
+                                SharingControl(level,enabled=!s.busy && !m.recovered){next->
+                                    vm.matchWrite("visibility",JSONObject().put("public",next>0)
+                                        .put("publicPlayerNames",next==2).put("expectedRevision",d.getLong("revision")))
+                                }
                             }
-                            if(admin && status in setOf("SCHEDULED","READY","TOSS_COMPLETED"))add("Cancel match" to {action="Cancel match"})
-                        })
+                        }
+                        if(status in setOf("SCHEDULED","READY","TOSS_COMPLETED"))
+                            TextButton(enabled=!s.busy,onClick={action="Cancel match"}){Text("Cancel match",color=MaterialTheme.colorScheme.error)}
                     }
                     ClubScores(vm,s,d,m.scorecard)
                     PitchSummary(d)
@@ -246,7 +257,7 @@ private fun teamName(m:MatchWorkspace,id:String)=m.teams.firstOrNull{it.optStrin
 
     }
     action?.let{a->
-        var publishNames by remember(a,d.getString("id")){mutableStateOf(false)}
+
         val valid=when(a){"Assign official"->official.isNotBlank();"Cancel match"->reason.isNotBlank() && reason.length<=500;else->true}
         AlertDialog(onDismissRequest={action=null},title={Text(a)},text={
             Column(verticalArrangement=Arrangement.spacedBy(6.dp)){
@@ -256,20 +267,6 @@ private fun teamName(m:MatchWorkspace,id:String)=m.teams.firstOrNull{it.optStrin
                     "Cancel match"->CompactField(reason,{reason=it},"Reason")
                     "Approve result"->Text("Confirm the server scorecard is correct. Approval finalizes this match.")
                     "Mark ready"->Text("Both lineups and an active scorer are required. Lineups and officials will be locked.")
-                    "Visibility"->{
-                        if(d.optString("visibility")=="PUBLIC")Text("Hide this match from public browsing?")
-                        else{
-                            Text("Publish scores and team and venue names?")
-                            if(d.has("public_player_names")){
-                                Row(verticalAlignment=Alignment.CenterVertically){
-                                    Checkbox(checked=publishNames,onCheckedChange={publishNames=it})
-                                    Text("Include player display names")
-                                }
-                                if(publishNames)Text("Anyone can view the names. Confirm that you have permission from the players and guardians where applicable.",style=MaterialTheme.typography.bodySmall)
-                            }
-                        }
-                    }
-                    "Player names"->Text(if(d.optBoolean("public_player_names"))"Use anonymous player labels in new public scorecard requests. Previously shared copies may remain." else "Publish player display names in scorecards, overs and partnerships? Confirm that you have permission from all participating players and guardians where applicable.")
                     else->Text("Remove this official?")
                 }
             }
@@ -281,8 +278,6 @@ private fun teamName(m:MatchWorkspace,id:String)=m.teams.firstOrNull{it.optStrin
                 "Mark ready"->vm.matchWrite("ready")
                 "Record toss"->vm.matchWrite("toss",JSONObject().put("winnerTeamId",tossTeam).put("decision",decision))
                 "Cancel match"->vm.matchWrite("cancel",JSONObject().put("reason",reason))
-                "Visibility"->vm.matchWrite("visibility",JSONObject().put("public",d.optString("visibility")!="PUBLIC").put("expectedRevision",d.getLong("revision")).apply{if(d.has("public_player_names"))put("publicPlayerNames",publishNames)})
-                "Player names"->vm.matchWrite("visibility",JSONObject().put("public",true).put("expectedRevision",d.getLong("revision")).put("publicPlayerNames",!d.optBoolean("public_player_names")))
             };action=null
         }){Text("Confirm")}},dismissButton={TextButton(onClick={action=null}){Text("Back")}})
     }

@@ -56,7 +56,7 @@ private val extraKeys=listOf("wides","noBalls","byes","legByes")
             if(!complete && overs>0)Text("Overs left  "+oversText((overs*6-balls).coerceAtLeast(0))+
                 (if(row.optBoolean("freeHit"))"   ·   Free hit" else ""),style=MaterialTheme.typography.labelMedium)
             if(playerNames!=null && row.optJSONObject("batting")!=null && !complete && !expanded)
-                PlayerFigures(row,playerNames,live=true)
+                PlayerFigures(row,playerNames,live=true,onPlayer=onPlayer)
             // Older servers do not send the public extras breakdown. Missing means unknown, not zero.
             val figures=row.optJSONObject("batting")
             if(row.has("fours") || figures!=null){
