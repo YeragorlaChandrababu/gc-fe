@@ -197,6 +197,15 @@ class ApiClient(private val origin:String,private val sessions:SessionStorage) {
         if(accountLocked()!=account)throw AccountChanged()
         authorizedLocked(path,method,body)
     }}
+    suspend fun updateSharing(account:String,level:Int):JSONObject=withContext(Dispatchers.IO){lock.withLock{
+        if(accountLocked()!=account)throw AccountChanged()
+        val profile=JSONObject(authorizedLocked("users/me/profile?sharing=true","PUT",JSONObject().put("level",level)))
+        if(profile.getString("id")!=account)throw AccountChanged()
+        check(profile.getInt("matchSharingDefault")==level)
+        val current=sessions.read()?:throw AccountChanged()
+        sessions.write(current.copy(profile=profile.toString()))
+        profile
+    }}
     suspend fun profile():JSONObject=withContext(Dispatchers.IO){lock.withLock{
         val profile=JSONObject(authorizedLocked("users/me/profile"))
         val current=sessions.read()?:throw ApiError(401)

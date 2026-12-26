@@ -45,7 +45,7 @@ private val levels=listOf("Private","Scores only","Names & stats")
         var choice by remember(level){mutableIntStateOf(level)}
         AlertDialog(onDismissRequest={open=false},title={Text(if(defaults)"Default match visibility" else "Match visibility")},text={
             Column(Modifier.verticalScroll(rememberScrollState()).selectableGroup()){
-                if(defaults)Text("For new club matches scheduled by this account on this device. Existing matches stay unchanged.")
+                if(defaults)Text("For new club matches scheduled by this account across your clubs. Existing matches stay unchanged.")
                 levels.forEachIndexed{i,title->
                     Row(Modifier.fillMaxWidth().selectable(choice==i,role=Role.RadioButton,onClick={choice=i}).padding(vertical=12.dp),
                         verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(12.dp)){

@@ -25,7 +25,7 @@ import org.json.JSONObject
 import org.json.JSONArray
 
 data class Organization(val id:String,val name:String,val role:String,val kind:String,val description:String="")
-data class Account(val name:String,val email:String,val username:String,val theme:String,val id:String,val bio:String)
+data class Account(val name:String,val email:String,val username:String,val theme:String,val id:String,val bio:String,val sharing:Int=0)
 data class CricketState(val drafts:List<ClubDraft> = emptyList(),val busy:Boolean=false,val refreshing:Boolean=false,val manual:Boolean=false,val offline:Boolean=false,val loadedLists:Set<String> = emptySet(),val saving:String?=null,val pendingTeams:Set<Boolean> = emptySet(),val syncingMatch:String?=null,val account:Account?=null,val restoring:Boolean=true,
     val message:String?=null,val error:String?=null,val matches:List<PublicMatch> = emptyList(),
     val filter:String="LIVE",val organizations:List<Organization> = emptyList(),val theme:String="SYSTEM",
@@ -401,7 +401,7 @@ class CricketViewModel(app:Application):AndroidViewModel(app) {
         refreshRecovery()
     }
     private fun applyProfile(o:JSONObject,offline:Boolean){
-        val a=Account(o.getString("displayName"),o.getString("email"),o.getString("username"),o.getString("theme"),o.getString("id"),o.optString("bio"))
+        val a=Account(o.getString("displayName"),o.getString("email"),o.getString("username"),o.getString("theme"),o.getString("id"),o.optString("bio"),o.optInt("matchSharingDefault").takeIf{it in 0..2}?:0)
         val changed=mutable.value.account?.id!=a.id
         if(changed)clearPrivate()
         supportsChanges=o.optBoolean("clubChanges")
@@ -716,9 +716,12 @@ class CricketViewModel(app:Application):AndroidViewModel(app) {
         loadOrganizations()
         mutable.update{it.copy(message="Organization created.")}
     }
-    fun sharingDefault(account:String)=prefs.getInt("sharing.$account",0).coerceIn(0,2)
-    fun setSharingDefault(account:String,level:Int){
-        if(account==mutable.value.account?.id && level in 0..2)prefs.edit().putInt("sharing.$account",level).apply()
+    fun setSharingDefault(account:String,level:Int)=content("sharing") save@{
+        if(account!=mutable.value.account?.id || level !in 0..2)return@save
+        val updated=api.updateSharing(account,level)
+        if(account!=mutable.value.account?.id)return@save
+        applyProfile(updated,false)
+        mutable.update{it.copy(message="Match visibility default saved.")}
     }
     fun theme(value:String) {
         if(value !in setOf("SYSTEM","LIGHT","DARK","DIM"))return

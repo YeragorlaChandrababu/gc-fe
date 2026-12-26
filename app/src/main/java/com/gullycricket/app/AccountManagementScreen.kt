@@ -108,8 +108,7 @@ import androidx.compose.ui.unit.dp
                     Text("Settings and security",style=MaterialTheme.typography.titleMedium,modifier=Modifier.padding(vertical=8.dp))
                     AccountGroup {
                         ThemeChooser(s.theme,vm::theme)
-                        var sharing by remember(a.id){mutableIntStateOf(vm.sharingDefault(a.id))}
-                        SharingControl(sharing,defaults=true){sharing=it;vm.setSharingDefault(a.id,it)}
+                        SharingControl(a.sharing,enabled=!s.busy && !s.restoring,defaults=true){vm.setSharingDefault(a.id,it)}
                         AccountLink("Notifications",Icons.Default.Notifications){page="Notifications"}
                         AccountLink("Devices",Icons.Default.Phone){page="Devices"}
                         AccountLink("Security activity",Icons.Default.List){page="Security activity"}

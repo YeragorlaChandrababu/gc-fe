@@ -89,7 +89,7 @@ private fun teamName(m:MatchWorkspace,id:String)=m.teams.firstOrNull{it.optStrin
     var kind by androidx.compose.runtime.saveable.rememberSaveable{mutableStateOf("FRIENDLY")}
     val pitch=rememberPitchOptions()
     val accountId=s.account?.id.orEmpty()
-    var sharing by androidx.compose.runtime.saveable.rememberSaveable(accountId){mutableIntStateOf(vm.sharingDefault(accountId))}
+    var sharing by androidx.compose.runtime.saveable.rememberSaveable(accountId){mutableIntStateOf(s.account?.sharing ?: 0)}
     var overs by androidx.compose.runtime.saveable.rememberSaveable{mutableStateOf("20")}
     var size by androidx.compose.runtime.saveable.rememberSaveable{mutableStateOf("11")}
     var start by androidx.compose.runtime.saveable.rememberSaveable{mutableStateOf("")}
