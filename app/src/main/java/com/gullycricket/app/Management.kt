@@ -25,7 +25,7 @@ import org.json.JSONObject
         dismissButton={TextButton(onClick=close){Text("Cancel")}})
 }
 
-private fun localSchedule(value:String)=runCatching{
+internal fun localSchedule(value:String)=runCatching{
     java.time.Instant.parse(value).atZone(java.time.ZoneId.systemDefault())
         .format(java.time.format.DateTimeFormatter.ofPattern("uuuu-MM-dd HH:mm",java.util.Locale.ROOT))
 }.getOrDefault("")

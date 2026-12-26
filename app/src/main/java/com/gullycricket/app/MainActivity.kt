@@ -146,7 +146,7 @@ private enum class Tab(val label:String) { MATCHES("Matches"),TOURNAMENTS("Event
         tab==Tab.ACCOUNT->if(restoringAccount)"Account" else if(s.account==null)authMode.value.label else if(accountPage.value=="Home")"Account" else accountPage.value
         w==null->if(creating.value)"Create organization" else "My organizations"
         w.page==WorkspacePage.MATCHES->when{
-            scheduling.value->"Schedule match"
+            scheduling.value->if(m.detail!=null)"Edit match" else "Schedule match"
             m.scoringOpen->"Score match"
             m.lineupTeam!=null->"Playing lineup"
             m.detail!=null->"Match details"

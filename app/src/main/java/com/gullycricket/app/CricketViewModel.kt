@@ -191,7 +191,7 @@ class CricketViewModel(app:Application):AndroidViewModel(app) {
                     clubCache.clear()
                     when{
                         match.detail!=null && !match.scoringOpen && !match.recovered && match.lineupTeam==null &&
-                            state.drafts.any{it.kind in setOf("lineup","reschedule") && it.target==match.detail.optString("id")} ->
+                            state.drafts.any{it.kind in setOf("lineup","reschedule","editMatch") && it.target==match.detail.optString("id")} ->
                             browse("lineup-sync",quiet=true){loadMatchDetail(w,match.detail.getString("id"))}
                         tournament!=null && state.drafts.any{it.kind=="reschedule" || (it.kind=="entry" || it.kind in tournamentChanges) && it.target==tournament.optString("id")} ->
                             browse("entry-sync",quiet=true){loadTournament(w,tournament.getString("id"))}
@@ -1154,7 +1154,7 @@ class CricketViewModel(app:Application):AndroidViewModel(app) {
                 Diagnostics.failure(Area.REFRESH,e)
                 mutable.update{state->
                     val m=state.matchWorkspace
-                    state.copy(error=describe(e),matchWorkspace=if(home)m.copy(homeChoice="") else m.copy(awayChoice=""))
+                    state.copy(error=describe(e),matchWorkspace=if(m.detail!=null)m else if(home)m.copy(homeChoice="") else m.copy(awayChoice=""))
                 }
             }finally{
                 if(squadJobs[home]===currentCoroutineContext()[kotlinx.coroutines.Job]){
@@ -1165,6 +1165,18 @@ class CricketViewModel(app:Application):AndroidViewModel(app) {
         }
         squadJobs[home]=job
         job.start()
+    }
+    fun updateMatch(row:JSONObject,body:JSONObject,back:()->Unit)=content("schedule") save@{
+        val w=mutable.value.workspace?:return@save
+        val id=row.getString("id")
+        if(mutable.value.matchWorkspace.detail?.optString("id")!=id)return@save
+        body.put("_before",JSONObject().put("revision",row.getLong("revision")))
+        val result=submitClub(w,"editMatch",body,id,title="Match · "+activityTime(body.getString("scheduledStart")))
+        if(result!=null){
+            loadMatchDetail(w,id)
+            mutable.update{it.copy(message="Match updated.")}
+            back()
+        }else if(mutable.value.drafts.any{it.target==id && it.kind=="editMatch" && it.problem.isBlank()})back()
     }
     fun scheduleMatch(body:JSONObject,onQueued:()->Unit={})=content("schedule") save@{
         if(mutable.value.pendingTeams.isNotEmpty())return@save
@@ -1259,7 +1271,11 @@ class CricketViewModel(app:Application):AndroidViewModel(app) {
                     if(row.optString("id")!=m.detail.optString("id") || card==null || card.optLong("revision")<row.optLong("revision"))row
                     else {
                         val next=withClubScore(row,card)
-                        for(key in listOf("toss_winner_id","toss_decision","visibility","scheduled_start","scheduled_end","venue_id"))if(m.detail.has(key))next.put(key,m.detail.opt(key))
+                        m.venues.firstOrNull{it.optString("id")==m.detail.optString("venue_id")}?.let{next.put("venue_name",it.optString("name"))}
+                        if(row.optString("home_team_id")!=m.detail.optString("home_team_id") || row.optString("away_team_id")!=m.detail.optString("away_team_id")){
+                            for(side in listOf("home","away"))m.teams.firstOrNull{it.optString("id")==m.detail.optString(side+"_team_id")}?.let{team->next.put(side,team.optString("name")).put(side+"_name",team.optString("name"))}
+                        }
+                        for(key in listOf("toss_winner_id","toss_decision","visibility","scheduled_start","scheduled_end","venue_id","home_team_id","away_team_id","format","kind","team_size","overs","home_squad_id","away_squad_id"))if(m.detail.has(key))next.put(key,m.detail.opt(key))
                         next
                     }
                 }

@@ -39,7 +39,11 @@ private fun teamName(m:MatchWorkspace,id:String)=m.teams.firstOrNull{it.optStrin
     if(m.lineupTeam!=null && d!=null){
         LineupForm(vm,s);return
     }
-    if(d!=null){MatchDetailScreen(vm,s,admin);return}
+    if(d!=null){MatchDetailScreen(vm,s,admin){
+        vm.matchTeams(true,d.getString("home_team_id"))
+        vm.matchTeams(false,d.getString("away_team_id"))
+        create=true
+    };return}
     RefreshList(s.refreshing,{vm.refreshWorkspace()},Modifier.fillMaxSize(),state=matchListState,contentPadding=PaddingValues(12.dp),verticalArrangement=Arrangement.spacedBy(8.dp)){
         item{Heading(w.org.name,human(w.org.role)){
             if(admin)FilledTonalButton(onClick={create=true},enabled=!s.busy && w.loaded){Text("Schedule match")}
@@ -82,58 +86,73 @@ private fun teamName(m:MatchWorkspace,id:String)=m.teams.firstOrNull{it.optStrin
 }
 @Composable private fun ScheduleMatchForm(vm:CricketViewModel,s:CricketState,back:()->Unit){
     val m=s.matchWorkspace
-    var homeSquad by androidx.compose.runtime.saveable.rememberSaveable(m.homeChoice){mutableStateOf("")}
-    var awaySquad by androidx.compose.runtime.saveable.rememberSaveable(m.awayChoice){mutableStateOf("")}
-    var venue by androidx.compose.runtime.saveable.rememberSaveable{mutableStateOf("")}
-    var format by androidx.compose.runtime.saveable.rememberSaveable{mutableStateOf("T20")}
-    var kind by androidx.compose.runtime.saveable.rememberSaveable{mutableStateOf("FRIENDLY")}
-    val pitch=rememberPitchOptions()
+    val original=m.detail
+    val fixed=original!=null && m.lineups.isNotEmpty()
+    fun initialSquad(home:Boolean):String{
+        val side=if(home)"home" else "away"
+        val team=if(home)m.homeChoice else m.awayChoice
+        return original?.takeIf{it.optString(side+"_team_id")==team && !it.isNull(side+"_squad_id")}?.optString(side+"_squad_id").orEmpty()
+    }
+    var homeSquad by androidx.compose.runtime.saveable.rememberSaveable(m.homeChoice){mutableStateOf(initialSquad(true))}
+    var awaySquad by androidx.compose.runtime.saveable.rememberSaveable(m.awayChoice){mutableStateOf(initialSquad(false))}
+    var venue by androidx.compose.runtime.saveable.rememberSaveable{mutableStateOf(original?.optString("venue_id").orEmpty())}
+    var format by androidx.compose.runtime.saveable.rememberSaveable{mutableStateOf(original?.optString("format")?:"T20")}
+    var kind by androidx.compose.runtime.saveable.rememberSaveable{mutableStateOf(original?.optString("kind")?:"FRIENDLY")}
+    val pitch=rememberPitchOptions(original)
     val accountId=s.account?.id.orEmpty()
     var sharing by androidx.compose.runtime.saveable.rememberSaveable(accountId){mutableIntStateOf(s.account?.sharing ?: 0)}
-    var overs by androidx.compose.runtime.saveable.rememberSaveable{mutableStateOf("20")}
-    var size by androidx.compose.runtime.saveable.rememberSaveable{mutableStateOf("11")}
-    var start by androidx.compose.runtime.saveable.rememberSaveable{mutableStateOf("")}
-    var end by androidx.compose.runtime.saveable.rememberSaveable{mutableStateOf("")}
+    var overs by androidx.compose.runtime.saveable.rememberSaveable{mutableStateOf(original?.optString("overs")?:"20")}
+    var size by androidx.compose.runtime.saveable.rememberSaveable{mutableStateOf(original?.optString("team_size")?:"11")}
+    var start by androidx.compose.runtime.saveable.rememberSaveable{mutableStateOf(localSchedule(original?.optString("scheduled_start").orEmpty()))}
+    var end by androidx.compose.runtime.saveable.rememberSaveable{mutableStateOf(localSchedule(original?.optString("scheduled_end").orEmpty()))}
     val from=runCatching{matchInstant(start)}.getOrNull()
     val to=runCatching{matchInstant(end)}.getOrNull()
     val valid=pitch.validLimits(format,overs,size) && m.homeChoice.isNotBlank() && m.awayChoice.isNotBlank() && m.homeChoice!=m.awayChoice && venue.isNotBlank() &&
         (overs.toIntOrNull()?.let{it in 1..50}==true) && (size.toIntOrNull()?.let{it in teamSizes(format)}==true) &&
         from!=null && to!=null && to.isAfter(from) && Duration.between(from,to)<=Duration.ofDays(1)
     // Leave form after successful scheduling, not on a rejected request.
-    LaunchedEffect(m.detail?.optString("id")){if(m.detail!=null)back()}
+    val editing=androidx.compose.runtime.saveable.rememberSaveable{original!=null}
+    LaunchedEffect(m.detail?.optString("id")){if(!editing && m.detail!=null)back()}
+    if(editing && original==null)return
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(12.dp),verticalArrangement=Arrangement.spacedBy(8.dp)){
         if(s.offline)Text(if(m.teams.size<2 || m.venues.isEmpty())"Connect once to load two teams and a venue for offline scheduling." else "This match will sync when you reconnect.",style=MaterialTheme.typography.bodySmall)
+        if(fixed)Text("Lineups saved · Teams, squads and player count are locked.",style=MaterialTheme.typography.bodySmall)
+        else {
         Choice("Home team",m.homeChoice,options(m.teams)){if(!s.busy)vm.matchTeams(true,it)}
         Choice("Away team",m.awayChoice,options(m.teams).filter{it.first!=m.homeChoice}){if(!s.busy)vm.matchTeams(false,it)}
         if(m.homeChoice.isNotEmpty())Choice("Home squad (optional)",homeSquad,listOf("" to "Any active roster player")+options(m.homeSquads)){homeSquad=it}
         if(m.awayChoice.isNotEmpty())Choice("Away squad (optional)",awaySquad,listOf("" to "Any active roster player")+options(m.awaySquads)){awaySquad=it}
+        }
         if(s.pendingTeams.isNotEmpty())SmallProgress()
         Choice("Venue",venue,options(m.venues)){venue=it}
         Choice("Match type",kind,listOf("FRIENDLY" to "Friendly","PRACTICE" to "Practice")){kind=it}
         Choice("Format",format,gameFormats){format=it;formatOvers(it)?.let{n->overs=n.toString()}}
         if(format=="CUSTOM" || format==SHORT_PITCH)CompactField(overs,{overs=it},"Overs") else Text("Overs: "+overs)
         if(format==SHORT_PITCH)PitchEditor(pitch)
-        Choice("Players per team",size,teamSizes(format).map{it.toString() to it.toString()}){size=it}
+        if(!fixed)Choice("Players per team",size,teamSizes(format).map{it.toString() to it.toString()}){size=it}
         LimitEditor(format,overs,size,pitch)
         if(teamSizes(format).first==5)Text("At least 5 players per side. For smaller teams choose Custom or Short pitch.",
             style=MaterialTheme.typography.bodySmall,color=if(size.toInt() !in teamSizes(format))MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant)
         Text("Local time zone: "+ZoneId.systemDefault().id,style=MaterialTheme.typography.labelMedium)
         SchedulePicker("Start",start){start=it}
         SchedulePicker("End",end,start){end=it};if(end.isNotEmpty() && from!=null && to!=null && (!to.isAfter(from) || java.time.Duration.between(from,to)>java.time.Duration.ofDays(1)))Text("Choose an end within 24 hours after the start.",color=MaterialTheme.colorScheme.error)
-        SharingControl(sharing,schedule=true){sharing=it}
-        if(sharing==2)Text("Scheduling publishes player names and stats. Check player permissions first.",style=MaterialTheme.typography.bodySmall)
+        if(!editing)SharingControl(sharing,schedule=true){sharing=it}
+        if(!editing && sharing==2)Text("Scheduling publishes player names and stats. Check player permissions first.",style=MaterialTheme.typography.bodySmall)
         if(listOf(m.teams,m.venues).any{it.size>=500})Text("Selection limited to first 500 records.")
         Button(enabled=valid && !s.busy && s.pendingTeams.isEmpty(),onClick={
             val b=JSONObject().put("homeTeamId",m.homeChoice).put("awayTeamId",m.awayChoice).put("venueId",venue)
                 .put("homeSquadId",homeSquad.takeIf{it.isNotBlank()}?:JSONObject.NULL).put("awaySquadId",awaySquad.takeIf{it.isNotBlank()}?:JSONObject.NULL)
                 .put("kind",kind).put("format",format).put("overs",overs.toInt()).put("teamSize",size.toInt()).withPitchOptions(format,pitch)
                 .put("scheduledStart",requireNotNull(from).toString()).put("scheduledEnd",requireNotNull(to).toString())
-            if(sharing>0)b.put("publishMatch",true).put("publicPlayerNames",sharing==2)
-            vm.scheduleMatch(b,back)
-        },modifier=Modifier.fillMaxWidth()){if(s.saving=="schedule")SmallProgress();Text(if(s.offline)"Save on device" else "Schedule match")}
+            if(editing)vm.updateMatch(requireNotNull(original),b,back)
+            else{
+                if(sharing>0)b.put("publishMatch",true).put("publicPlayerNames",sharing==2)
+                vm.scheduleMatch(b,back)
+            }
+        },modifier=Modifier.fillMaxWidth()){if(s.saving=="schedule")SmallProgress();Text(if(s.offline)"Save on device" else if(editing)"Save match" else "Schedule match")}
     }
 }
-@Composable private fun MatchDetailScreen(vm:CricketViewModel,s:CricketState,admin:Boolean){
+@Composable private fun MatchDetailScreen(vm:CricketViewModel,s:CricketState,admin:Boolean,edit:()->Unit){
     val m=s.matchWorkspace;val d=m.detail?:return
     val lifecycle=LocalLifecycleOwner.current.lifecycle
     val account=s.account?.id
@@ -186,8 +205,12 @@ private fun teamName(m:MatchWorkspace,id:String)=m.teams.firstOrNull{it.optStrin
                             TextButton(enabled=!s.busy,onClick={action="Cancel match"}){Text("Cancel match",color=MaterialTheme.colorScheme.error)}
                     }
                     if(admin && !m.recovered && status in setOf("SCHEDULED","READY")){
-                        val draft=s.drafts.firstOrNull{it.kind=="reschedule" && it.target==match}
-                        if(draft==null)OutlinedButton(enabled=!s.busy,onClick={moving=true}){Text("Edit schedule")}
+                        val draft=s.drafts.firstOrNull{it.kind in setOf("reschedule","editMatch") && it.target==match}
+                        if(draft==null)Actions{
+                            if(status=="SCHEDULED" && d.optString("kind")!="TOURNAMENT")
+                                OutlinedButton(enabled=!s.busy && drafts.isEmpty(),onClick=edit){Text("Edit match")}
+                            TextButton(enabled=!s.busy,onClick={moving=true}){Text("Edit schedule")}
+                        }
                         else Text(if(draft.problem.isBlank())"Schedule waiting to sync" else draft.problem+" Open Club changes.",style=MaterialTheme.typography.bodySmall)
                     }
                     ClubScores(vm,s,d,m.scorecard)

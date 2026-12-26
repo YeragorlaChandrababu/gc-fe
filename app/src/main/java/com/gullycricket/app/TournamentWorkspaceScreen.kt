@@ -72,7 +72,7 @@ private fun choices(rows:List<JSONObject>)=rows.map{it.getString("id") to it.opt
                 Text(formatLabel(d.optString("format"))+" · "+d.optInt("overs")+" overs · "+d.optInt("team_size")+" a side",style=MaterialTheme.typography.labelLarge)
                 PitchSummary(d)
                 if(admin)Actions{
-                    TextButton(enabled=!s.busy && pending.isEmpty(),onClick={action="Edit"}){Text(if(status=="REGISTRATION")"Edit tournament" else "Edit name & season")}
+                    TextButton(enabled=!s.busy && pending.isEmpty(),onClick={action="Edit"}){Text(if(status=="REGISTRATION")"Edit tournament" else "Edit details")}
                     TextButton(enabled=!s.busy,onClick={vm.openAwards("tournaments",d.getString("id"))}){Text("Awards")}
                 }
             }
@@ -96,7 +96,7 @@ private fun choices(rows:List<JSONObject>)=rows.map{it.getString("id") to it.opt
                         OutlinedButton(onClick={action="Generate"},enabled=!s.busy && pending.isEmpty()){Text("Generate fixtures")}
                 }}
             }
-            if(admin && status=="IN_PROGRESS")item{Button(onClick={action=if(type in setOf("KNOCKOUT","GROUP_KNOCKOUT"))"Advance" else "Finish"},enabled=!s.busy && pending.isEmpty()){Text(if(type in setOf("KNOCKOUT","GROUP_KNOCKOUT"))"Advance competition" else "Finish league")}}
+            if(admin && status=="IN_PROGRESS" && changes.none{it.kind in progressChanges})item{Button(onClick={action=if(type in setOf("KNOCKOUT","GROUP_KNOCKOUT"))"Advance" else "Finish"},enabled=!s.busy && pending.isEmpty()){Text(if(type in setOf("KNOCKOUT","GROUP_KNOCKOUT"))"Advance competition" else "Finish league")}}
             when(page){
                 "Overview"->item{Column(verticalArrangement=Arrangement.spacedBy(8.dp)){TournamentOverview(d,t.entries,t.standings,t.teams)}}
                 "Bracket"->item{Column(verticalArrangement=Arrangement.spacedBy(6.dp)){
@@ -144,7 +144,7 @@ private fun choices(rows:List<JSONObject>)=rows.map{it.getString("id") to it.opt
                         Text("Win "+d.optInt("win_points")+" pts · Tie "+d.optInt("tie_points")+" pts",style=MaterialTheme.typography.titleMedium)
                         Text("Points and net run rate use approved results.",style=MaterialTheme.typography.bodySmall)
                         Actions{
-                            if(admin && status=="REGISTRATION")TextButton(onClick={action="Edit"},enabled=!s.busy && pending.isEmpty()){Text("Edit points")}
+                            if(admin && status!="COMPLETED" && (d.optJSONArray("bracket")?.length()?:0)==0)TextButton(onClick={action="Edit"},enabled=!s.busy && pending.isEmpty()){Text("Edit points")}
                             TextButton(onClick={page="Fixtures"}){Text("Review fixtures")}
                             TextButton(onClick={vm.tournamentRefresh()},enabled=!s.refreshing){Text("Recalculate")}
                         }
@@ -196,7 +196,13 @@ private fun choices(rows:List<JSONObject>)=rows.map{it.getString("id") to it.opt
             when(action){
                 "Create","Edit"->{
                     item{CompactField(name,{name=it},"Name")};item{CompactField(season,{season=it},"Season")}
-                    if(locked)item{Text("Competition rules are locked after fixture generation.")}
+                    if(locked){
+                        if(original?.optString("status")=="IN_PROGRESS" && type!="KNOCKOUT" && (original.optJSONArray("bracket")?.length()?:0)==0){
+                            item{Text("Point changes recalculate the table for all approved results. Match scores stay unchanged.")}
+                            item{Choice("Win points",win,(1..10).map{it.toString() to it.toString()}){win=it;if(tie.toInt()>it.toInt())tie=it}}
+                            item{Choice("Tie points",tie,(0..win.toInt()).map{it.toString() to it.toString()}){tie=it}}
+                        }else item{Text("Competition rules are locked.")}
+                    }
                     else {
                     item{Choice("Competition",type,listOf("ROUND_ROBIN","GROUP_LEAGUE","KNOCKOUT","GROUP_KNOCKOUT").map{it to human(it)}){type=it;groups=if(it.startsWith("GROUP"))"2" else "1"}}
                     if(t.entries.any{it.optInt("group_number")>groups.toInt()})item{Text("Move entries to the remaining groups first.",color=MaterialTheme.colorScheme.error)}

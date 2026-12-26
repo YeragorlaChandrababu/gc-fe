@@ -271,7 +271,7 @@ internal class ClubStore(context:Context,private val api:ApiClient,private val o
                 writableDatabase.execSQL("UPDATE pages SET stamp=0 WHERE owner=? AND path='organizations'",arrayOf(user))
                 return
             }
-            "reschedule"->listOf("matches","tournaments","venues")
+            "editMatch","reschedule"->listOf("matches","tournaments","venues")
             "lineup"->listOf("matches")
             "claim","withdraw"->listOf("players","player-claims")
             "entry",in tournamentChanges->listOf("tournaments","matches")
@@ -308,7 +308,7 @@ internal class ClubStore(context:Context,private val api:ApiClient,private val o
                         404,405->if(draft.isDirectoryEdit())"Edit could not be confirmed. Check the club and retry the saved edit." else if(version>=2)"Record no longer available. Refresh the club." else break
                         400,413,422->"Check the entered details."
                         403->"Permission changed. Contact the club owner."
-                        409->if(draft.kind=="generate")"Registration changed or squads are not ready. Check Entries before generating again." else if(draft.kind in setOf("schedule","reschedule"))"Check team and ground availability or refresh the match schedule." else if(draft.kind=="portrait")"Your profile photo changed on another device. Review it before trying again." else "The record changed or conflicts with another entry. Review the latest club data."
+                        409->if(draft.kind=="generate")"Registration changed or squads are not ready. Check Entries before generating again." else if(draft.kind in setOf("schedule","reschedule","editMatch"))"Check team and ground availability or refresh the match schedule." else if(draft.kind=="portrait")"Your profile photo changed on another device. Review it before trying again." else "The record changed or conflicts with another entry. Review the latest club data."
                         else->break
                     }
                     expireAffected(owner(account),entry.first,draft.kind)
@@ -354,7 +354,7 @@ internal fun changeLevel(kind:String)=when(kind){
 }
 
 internal val progressChanges=setOf("generate","advance","finish")
-internal val managementEdits=setOf("clubEdit","editTournament","editEntry","removeEntry","reschedule")
+internal val managementEdits=setOf("clubEdit","editMatch","editTournament","editEntry","removeEntry","reschedule")
 internal val tournamentChanges=progressChanges+setOf("schedule","review","editTournament","editEntry","removeEntry")
 
 internal fun withClubScore(row:JSONObject,card:JSONObject):JSONObject {
